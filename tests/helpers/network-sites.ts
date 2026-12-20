@@ -1,4 +1,4 @@
-// Finds every place code under a folder makes a network call (docs/plans/extension-modules.md A17): a call of
+// Finds every place code under a folder makes a network call (docs/plans/archive/extension-modules.md A17): a call of
 // `fetch` (bare, or any `x.fetch`), `http(s).request` or `.get`, a `connect` or `createConnection` imported from
 // node:net or node:tls (or called on them), `new WebSocket`, and any import of node:dgram — each by file and by the
 // chain of its enclosing named functions, methods and classes. Parsed with the TypeScript compiler, so a comment or a

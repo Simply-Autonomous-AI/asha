@@ -1,4 +1,4 @@
-// The marker scan (docs/plans/oss-release.md R9, R10; A8): with a temporary markers file of fabricated values, one of
+// The marker scan (docs/plans/archive/oss-release.md R9, R10; A8): with a temporary markers file of fabricated values, one of
 // each kind, each value planted in turn in a file's text, a binary file, a file's name, a commit message, an author's
 // name, a committer's email, a tag's message and a tagger's email is found, named by its kind and a location that
 // cannot carry it, and no output holds the value; and every refusal — the variable unset, the file missing, its mode

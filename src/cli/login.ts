@@ -11,10 +11,11 @@
 import { hostname } from 'node:os';
 
 import { BindingCorrupt, type Binding, type BindingStore, type BoundHost } from '../daemon/cloud/binding.js';
+import { AGREEMENT_NUMBER, agreementAccepted, storedAgreement } from '../daemon/cloud/agreement-number.js';
 import {
-  AGREEMENT_NUMBER,
   ChannelFiles,
   agreementText,
+  effectiveMode,
   sayUserProblem,
   type ChannelSettings,
 } from '../daemon/cloud/channel-settings.js';
@@ -183,7 +184,7 @@ export interface LoginIo {
    */
   readonly hostFacts?: Pick<HostFactsFile, 'write' | 'remove'>;
   /**
-   * An application's launch switch (docs/plans/applications.md R64): `ASHA_HOME/cloud/apps.json`. Absent, `--cloud`
+   * An application's launch switch (docs/plans/archive/applications.md R64): `ASHA_HOME/cloud/apps.json`. Absent, `--cloud`
    * knows no `apps` verb, `--cloud status` prints no `apps` line and `--login` neither says nor stores it.
    */
   readonly apps?: Pick<AppsFiles, 'stored' | 'write'>;
@@ -219,7 +220,9 @@ async function offFeatures(io: LoginIo, hostId: string): Promise<string[]> {
   if (io.relay === undefined) return [];
   try {
     const relay = await io.relay.settings(hostId);
-    const channels = io.channels === undefined || (await io.channels.stored(hostId))?.mode === 'on';
+    // The mode in force, not the stored one: a mode of on whose agreement does not count is off (R2).
+    const stored = io.channels === undefined ? undefined : await io.channels.stored(hostId);
+    const channels = io.channels === undefined || (stored !== undefined && effectiveMode(stored).mode === 'on');
     const files = io.artifacts === undefined || (await io.artifacts.stored(hostId))?.on === true;
     const apps = io.apps === undefined || (await io.apps.stored(hostId))?.on === true;
     const each: readonly (readonly [string, boolean])[] = [
@@ -327,7 +330,8 @@ function loginWords(ctx: Ctx, args: readonly string[]): LoginWords | undefined {
 
 /**
  * Cloud Connect 2's telemetry lines (the web plan's Telemetry, R27), printed before the code where `relay` is true; its
- * second line names CPU use and GPU use since 2026-12-02 (docs/plans/archive/host-facts.md R10), the text of AGREEMENT_NUMBER.
+ * second line names CPU use and GPU use since 2026-12-02 (docs/plans/archive/host-facts.md R10), with text 3; text 4 (since
+ * 2026-12-16) leaves them as they were.
  */
 export const TELEMETRY_LINES = [
   "While you have this server's page open, the account you bind can also see its load:",
@@ -535,7 +539,7 @@ class LoginRun {
     this.out(agreementText(this.user.user));
     const at = (): string => new Date(this.ctx.now()).toISOString();
     if (this.agree) {
-      this.agreement = { number: AGREEMENT_NUMBER, at: at(), how: 'flag' };
+      this.agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: at(), how: 'flag' };
       return 'agreed';
     }
     // cloud-connect-all R9: nothing is agreed to silently, so nothing is bound; the line names the word that agrees.
@@ -545,7 +549,7 @@ class LoginRun {
     }
     const pressed = await this.enter();
     if (pressed !== 'enter') return pressed === INTERRUPTED ? INTERRUPTED : 'failed';
-    this.agreement = { number: AGREEMENT_NUMBER, at: at(), how: 'terminal' };
+    this.agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: at(), how: 'terminal' };
     return 'agreed';
   }
 
@@ -720,7 +724,7 @@ class LoginRun {
       return 'failed';
     }
     if (await this.ctx.pathExists(this.paths.daemonFile))
-      this.out('The daemon running now checks in from its next start (asha --stop; any command starts it again).');
+      this.out('The daemon running now checks in from its next start (asha --stop, then asha --start).');
     if (this.offered.relay !== true) {
       this.out(`Bound to ${visible(value.userName)}.`);
       await this.storeTelemetry(value.hostId, false);
@@ -792,7 +796,7 @@ class LoginRun {
     await this.io.hostFacts?.write({
       hostId,
       notice: HARDWARE_NOTICE_NUMBER,
-      usageText: telemetry ? AGREEMENT_NUMBER : null,
+      usageText: telemetry ? storedAgreement(AGREEMENT_NUMBER) : null,
     });
     // Applications R64: this login printed the launch switch's line, so the binding it made starts with it on; where
     // the last question was asked, only with a yes (cloud-connect-all R8).
@@ -955,10 +959,14 @@ const SWITCH_NAMES: Readonly<Record<Switch, string>> = { live: 'Live', telemetry
  * what, what an operator can send, what the agents can be made to do, the two statements of D-0040 (a), the sentence
  * on shared agents, and what each person can notice of the others). Drafted with the invitation's sentences in setup
  * `legal/terms-and-privacy/cloud-connect-5.md` (its section 6 holds these six); approved by the owner as written on 2026-11-29 at 10:52 PM US Central (harness decision record `web-cc5-legal-sentences`, answer (a)).
+ * The second statement has one more sentence, on the applications that have an API of their own and the outside services
+ * an operator may use, approved by the owner as written on 2026-12-16 (harness decision record
+ * `chat-api-legal-sentences`, answer (a)); the website's `INVITE_FORM_SENTENCES[1]` holds the same string byte for byte. The
+ * marks around the command in the owner's text are Markdown's, and no neighbour in either list has them, so it has none here.
  */
 export const SHARING_STATEMENTS: readonly string[] = [
   'Sharing lets the accounts you invite on the SimplyAutonomous.AI website, and no others, open sessions on this server as operators. Turning it off ends their sessions within 5 seconds.',
-  "An operator can send messages to this server's agents, answer them when they ask, and stop a channel, which stops its work for everyone on it.",
+  "An operator can send messages to this server's agents, answer them when they ask, and stop a channel, which stops its work for everyone on it. An operator can also use the applications on this server that have an API of their own, which may start their team when the operator sends them a message, and use outside services you have set up on this server, at your cost; asha --cloud apps off turns that off.",
   "The agents act on an operator's messages with every tool their recipes give them: they can run code on this machine in their containers, read, change and delete the channel's files and their workspaces, use the network, use this machine's GPU, memory and disk for as long as the work takes, add to the files and downloads counted against your account on the website, and start further agents where a recipe allows.",
   "The SimplyAutonomous.AI website shows each person only the conversations they started themselves: you will not see an operator's there, nor they yours. You can read everything at this machine, an operator's conversations included, in its local portal and its records.",
   'The agents on a shared server keep one working state for everyone who uses them, and may tell one person, or use in their work for them, what they learned from or made for another, you included. Sharing covers the whole server.',
@@ -1063,8 +1071,7 @@ async function telemetryOn(
   relay: NonNullable<LoginIo['relay']>,
   hostId: string,
 ): Promise<number> {
-  const agreed =
-    io.channels === undefined || (await io.channels.stored(hostId))?.agreement?.number === AGREEMENT_NUMBER;
+  const agreed = io.channels === undefined || agreementAccepted((await io.channels.stored(hostId))?.agreement?.number);
   if (agreed) return setSwitch(ctx, io, relay, 'telemetry', true);
   ctx.stderr('✗ telemetry is not turned on: the text that names it, the channels agreement, is not agreed to\n');
   return EXIT.failed;
@@ -1137,6 +1144,16 @@ async function setAll(
   );
 }
 
+/**
+ * A switch asked for what it already holds: nothing would change, a plain success (the owner, 2026-12-01). Sharing asked
+ * on when it is on says its six statements again (R213), so an owner who agreed before their words grew is told them.
+ */
+function alreadyHolds(ctx: Ctx, which: Switch, on: boolean): number {
+  ctx.stdout(`✓ ${which} already ${on ? 'on' : 'off'}\n`);
+  if (which === 'sharing' && on) ctx.stdout(`\n${SHARING_STATEMENTS.join('\n\n')}\n`);
+  return EXIT.ok;
+}
+
 /** Stores one switch for this binding (R21, R27): the daemon reads it within 2 s and, for `live`, checks in at once. */
 async function setSwitch(
   ctx: Ctx,
@@ -1159,11 +1176,7 @@ async function setSwitch(
     ctx.stderr(`✗ ${visible(error.message)}\n`);
     return EXIT.failed;
   }
-  // Asked for what already holds, nothing would change: a plain success (the owner, 2026-12-01).
-  if (settings[which] === on) {
-    ctx.stdout(`✓ ${which} already ${on ? 'on' : 'off'}\n`);
-    return EXIT.ok;
-  }
+  if (settings[which] === on) return alreadyHolds(ctx, which, on);
   // CC5's R13: the six statements come before sharing takes effect.
   if (which === 'sharing' && on) ctx.stdout(`${SHARING_STATEMENTS.join('\n\n')}\n\n`);
   await relay.writeSettings({ ...settings, [which]: on });

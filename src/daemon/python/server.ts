@@ -1,4 +1,4 @@
-// A `host` environment's server (docs/plans/nonneural-3d-modeler.md R7, B6): the daemon starts the environment's serve.py —
+// A `host` environment's server (docs/plans/archive/nonneural-3d-modeler.md R7, B6): the daemon starts the environment's serve.py —
 // the pack's pinned code in its venv, as a child of the daemon under Apple's App Sandbox (bundle.ts, verified before
 // every start) — on the first call that needs it, and stops it at the daemon's stop and after 600,000 ms with no
 // call. The server's own canaries exit `not sandboxed` if the sandbox does not hold, and the daemon refuses a server
@@ -44,7 +44,7 @@ export const START_WINDOW_MS = 600_000;
 /**
  * A start or call refused, with the detail the log keeps. Its reason is always `module_unavailable`, the one the
  * plugin runner reports for every server failure — a bundle that does not verify included, never `prerequisite`,
- * which is not in the tools' closed failure set (docs/plans/nonneural-3d-modeler.md R7 as amended 2026-10-27).
+ * which is not in the tools' closed failure set (docs/plans/archive/nonneural-3d-modeler.md R7 as amended 2026-10-27).
  */
 export class PythonServerFailed extends Error {
   readonly reason = 'module_unavailable';
@@ -321,7 +321,7 @@ interface Running {
   inFlight: number;
   /**
    * The calls posted and not yet settled, each with its tag — its call folder's name, the last segment of the `dir` it
-   * posted — and where its step lines go, if anywhere (docs/plans/image-generation.md R25). A step line names its call
+   * posted — and where its step lines go, if anywhere (docs/plans/archive/image-generation.md R25). A step line names its call
    * by that tag and goes to that call alone: a call that timed out may still be sampling in the server, and its lines
    * are no later call's.
    */
@@ -329,7 +329,7 @@ interface Running {
   /** Cancels the server's one live idle check: re-arming cancels the last, and every stop or drop cancels it (R2-RELIABILITY-001). */
   cancelIdle: () => void;
   /**
-   * The calls it has answered whose rung is not yet recorded (docs/plans/film-crew.md R33): {@link PythonServer.completed}
+   * The calls it has answered whose rung is not yet recorded (docs/plans/archive/film-crew.md R33): {@link PythonServer.completed}
    * records a rung only against one, so a call refused before it was ever posted here records nothing.
    */
   answered: number;
@@ -357,7 +357,7 @@ function stoppingFailure(id: string): PythonServerFailed {
 export class PythonServer implements HostHoldings {
   private readonly running = new Map<string, Running>();
   /**
-   * What each server still holds of the last call it completed (docs/plans/film-crew.md R33), by its id, with the
+   * What each server still holds of the last call it completed (docs/plans/archive/film-crew.md R33), by its id, with the
    * server that holds it: kept while that server's process lives, and dropped at its exit — its own, never the exit of
    * an older server of the same id that a stop left to die while a new one started.
    */
@@ -709,10 +709,10 @@ export class PythonServer implements HostHoldings {
 
   /**
    * One call (R7, B6): `POST /call {command, args, dir}` with the key, bounded by the command's timeoutMs; an argument's
-   * value is a string, or — for a `paths` argument (docs/plans/film-crew.md R24b) — a list of them. A server that
+   * value is a string, or — for a `paths` argument (docs/plans/archive/film-crew.md R24b) — a list of them. A server that
    * exits mid-call is dropped by its exit's own handler ({@link watchExit}), so the next call starts a new one. Each
    * step line the server prints naming this call — by `dir`'s last segment, its call folder's name, which each call has
-   * its own of — goes to `onStep` while the call is in flight (docs/plans/image-generation.md R25); none once it has
+   * its own of — goes to `onStep` while the call is in flight (docs/plans/archive/image-generation.md R25); none once it has
    * settled. A laddered call's `rungPeakGiB` is admitted before it is posted, by raising the environment's holder to it
    * (resource-scheduler R11): a refusal is PythonServerRefused with R7's detail, the call not posted. The rung is held
    * while the call is in flight; once its server has answered, the holder keeps it as the rung last completed (R6),
@@ -793,7 +793,7 @@ export class PythonServer implements HostHoldings {
   }
 
   /**
-   * Records what `held.env`'s server holds after a call of it returned (docs/plans/film-crew.md R33): the rung the call
+   * Records what `held.env`'s server holds after a call of it returned (docs/plans/archive/film-crew.md R33): the rung the call
    * named. Only for a call this environment's running server answered: one refused before it was posted — a path
    * refused, a read set too large, a copy that failed — never loaded its rung, and one that could start no server
    * leaves nothing recorded, since no exit would ever clear it.

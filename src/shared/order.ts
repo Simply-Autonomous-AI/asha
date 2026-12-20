@@ -1,4 +1,4 @@
-// One shared comparator, for the `sonarjs/no-alphabetical-sort` fixes (docs/plans/lint-format.md R12): the order
+// One shared comparator, for the `sonarjs/no-alphabetical-sort` fixes (docs/plans/archive/lint-format.md R12): the order
 // the code has today, kept everywhere. UTF-16 code-unit order for strings — never `localeCompare`, whose order
 // depends on the ICU locale — and numeric order for numbers. A comparator returned by one of these functions is
 // pure and total on its input type, so `Array.prototype.sort` is deterministic and stable (ES2023).

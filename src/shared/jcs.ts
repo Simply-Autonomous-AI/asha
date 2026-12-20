@@ -1,4 +1,4 @@
-// RFC 8785, the JSON Canonicalization Scheme (docs/plans/extension-modules.md R12): one byte string per JSON value,
+// RFC 8785, the JSON Canonicalization Scheme (docs/plans/archive/extension-modules.md R12): one byte string per JSON value,
 // so the CLI and the daemon hash exactly what the user was shown. Object members sorted by their names' UTF-16 code
 // units, no whitespace, numbers as ECMAScript prints them, strings escaped as JSON.stringify escapes them (which is
 // RFC 8785's escaping: \b \t \n \f \r \" \\ and \u00xx, lowercase, for the other controls). A lone surrogate or a

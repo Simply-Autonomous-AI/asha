@@ -11,7 +11,7 @@ import { createHash, type Hash } from 'node:crypto';
 import { present } from '../../shared/assert-present.js';
 import { headerFor, padOf, TAR_BLOCK } from '../../shared/tar-write.js';
 
-// The writer, one for the harness and its images, is src/shared/tar-write.ts (docs/plans/coding-team.md Answered 36):
+// The writer, one for the harness and its images, is src/shared/tar-write.ts (docs/plans/archive/coding-team.md Answered 36):
 // the normaliser writes its headers with it, and its names are re-exported here for the files that import them here.
 export {
   STATE_OWNER,
@@ -27,7 +27,14 @@ export {
 /** One entry of a normalised tar: a directory, or a file with its size and sha256. Names carry no trailing `/`. */
 export type TarEntry =
   | { readonly name: string; readonly type: 'directory' }
-  | { readonly name: string; readonly type: 'file'; readonly size: number; readonly sha256: string };
+  | {
+      readonly name: string;
+      readonly type: 'file';
+      readonly size: number;
+      readonly sha256: string;
+      /** Its mode had an executable bit, which the normalised tar keeps as 0755 (absent: 0644). */
+      readonly executable?: true;
+    };
 
 /** Why a normalised read stopped: an entry it refuses (`invalid_entry`, R11) or one past a bound (`over_bound`, R6). */
 export type NormaliseFailure = {
@@ -308,7 +315,7 @@ export class TarParser {
 export class TarNormaliser implements TarReader {
   private readonly parser = new TarParser(this);
   /** The regular file whose data is passing through. */
-  private file: { name: string; hash: Hash; size: number; pad: number } | undefined;
+  private file: { name: string; hash: Hash; size: number; pad: number; executable: boolean } | undefined;
   /** The entry being read past (props.skip): its data is not written. */
   private skipping = false;
   private failed: NormaliseFailure | undefined;
@@ -407,13 +414,14 @@ export class TarNormaliser implements TarReader {
     if (name.endsWith('/')) return { entry: name, detail: 'a regular file whose name ends in /' };
     const over = this.overFileBounds(clean, size);
     if (over !== undefined) return over;
-    const out = headerFor(clean, (mode & 0o111) !== 0 ? 'executable' : 'file', size, mtime, pax);
+    const executable = (mode & 0o111) !== 0;
+    const out = headerFor(clean, executable ? 'executable' : 'file', size, mtime, pax);
     if (out === undefined) return { entry: clean, detail: USTAR_NAME_LIMIT };
     await this.props.write(out);
     this.counted += 1;
     this.files += 1;
     this.bytes += size;
-    this.file = { name: clean, hash: createHash('sha256'), size, pad: padOf(size) };
+    this.file = { name: clean, hash: createHash('sha256'), size, pad: padOf(size), executable };
     return undefined;
   }
 
@@ -439,7 +447,13 @@ export class TarNormaliser implements TarReader {
     if (file === undefined) return undefined;
     this.file = undefined;
     if (file.pad > 0) await this.props.write(Buffer.alloc(file.pad));
-    this.entries.push({ name: file.name, type: 'file', size: file.size, sha256: file.hash.digest('hex') });
+    this.entries.push({
+      name: file.name,
+      type: 'file',
+      size: file.size,
+      sha256: file.hash.digest('hex'),
+      ...(file.executable ? { executable: true as const } : {}),
+    });
     return undefined;
   }
 

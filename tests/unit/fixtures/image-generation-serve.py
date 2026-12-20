@@ -1,5 +1,5 @@
 """serve.py's request handler and argv parser in process, on a fake engine.run (docs/plans/archive/text-to-image.md R3, A3;
-docs/plans/image-generation.md R10).
+docs/plans/archive/image-generation.md R10).
 
 ``python3 -I -B image-generation-serve.py <serve.py's folder>`` — imports serve.py (and so engine.py and the pipeline
 registry) from that folder and replaces ``engine.run`` with a fake that records its command, its args, whether it was

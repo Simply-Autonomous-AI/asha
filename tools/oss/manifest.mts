@@ -1,4 +1,4 @@
-// The public export's manifest, tools/oss/manifest.json (docs/plans/oss-release.md R1, R2): which tracked paths ship
+// The public export's manifest, tools/oss/manifest.json (docs/plans/archive/oss-release.md R1, R2): which tracked paths ship
 // and which stay in the internal repository. An entry ending in `/` names a folder, any other entry one file; a path's
 // class is the list of its longest matching entry, so `docs/` ships while `docs/plans/` does not. A path that no entry
 // matches is unclassified: the export refuses it, and the manifest's test names it. The same entry in both lists is
@@ -6,6 +6,8 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { HELD_BACK, isHeldBack } from '../release/held-back.mjs';
 
 export interface Manifest {
   readonly ship: readonly string[];
@@ -62,8 +64,13 @@ export function readManifest(root: string): Manifest {
 const matches = (entry: string, path: string): boolean =>
   entry.endsWith('/') ? path.startsWith(entry) : path === entry;
 
-/** The class of a tracked path: its longest matching entry's list, or undefined when no entry matches it. */
-export function classify(manifest: Manifest, path: string): PathClass | undefined {
+/**
+ * The class of a tracked path: `exclude` when the list of what is held back holds it (tools/release/held-back.mts: the
+ * manifest's entries then no longer matter, so a held path is left out whatever the manifest says of its folder), else its
+ * longest matching entry's list, or undefined when no entry matches it. `held` is that list, which a test plants.
+ */
+export function classify(manifest: Manifest, path: string, held: readonly string[] = HELD_BACK): PathClass | undefined {
+  if (isHeldBack(held, path)) return 'exclude';
   let best: { readonly length: number; readonly cls: PathClass } | undefined;
   for (const cls of ['ship', 'exclude'] as const)
     for (const entry of manifest[cls])

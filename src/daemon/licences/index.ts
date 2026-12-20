@@ -1,4 +1,4 @@
-// The user's licence agreement (docs/plans/licence-agreement.md R1–R4): one file per home, `licence-agreement.json`,
+// The user's licence agreement (docs/plans/archive/licence-agreement.md R1–R4): one file per home, `licence-agreement.json`,
 // holding one entry per yes, each with exactly what that yes was shown; the known items — every model of the tree's
 // catalogue/, of every pack under the tree's modules/ and of the home's installed packs, under its licence, and every
 // such pack's notice — each with its fingerprint, and the entries that do not load, which refuse only a launch that
@@ -6,8 +6,8 @@
 // items the launch would use); and the one writer, which appends a yes, keeping every earlier entry byte for byte.
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import {
   AGREEMENT_HOWS,
@@ -39,6 +39,7 @@ import {
 import { loadPackRoots } from '../definitions/packs.js';
 import type { Logger } from '../log.js';
 import type { InstalledModule } from '../modules/images.js';
+import { LockHeld, acquirePidLock, isAlive } from '../process/index.js';
 import { writePrivateFile } from '../private-file/index.js';
 import { THUMBNAILER_PACK, noticeOwner } from '../../shared/lines.js';
 import { THUMBNAILER_NOTICE } from './thumbnailer.js';
@@ -414,7 +415,9 @@ export async function thumbnailerAgreed(file: string): Promise<boolean> {
 /**
  * The one writer of the agreement (R1): `entry` appended after every earlier entry, which are kept byte for byte, the
  * file written whole with writePrivateFile (0600). A file that does not parse is refused (LicenceAgreementInvalid) and
- * left as it is. Returns the file as it now stands. Callers serialize their writes (the daemon's LicenceAgreements).
+ * left as it is. Returns the file as it now stands. It does not lock: its callers hold the file's lock (`LicenceAgreements.agree`,
+ * which the daemon's route and every CLI command that agrees go through), so that two processes' writes are one after the other
+ * and neither's entry is lost.
  */
 export async function writeLicenceAgreement(file: string, entry: AgreementEntry): Promise<LicenceAgreementFile> {
   const line = JSON.stringify(parseEntry(entry, 'the entry'));
@@ -577,6 +580,49 @@ function isEmpty(lists: AgreementLists): boolean {
   return lists.licences.length === 0 && lists.notices.length === 0;
 }
 
+/**
+ * What a writer of the agreement takes its lock with: its pid, the liveness probe, the clock the wait is measured by, the
+ * pause between tries, and how long it waits for another writer to let go (as `FoldersLock` does for folders.json). The
+ * lock is `<file>.lock`, an `acquirePidLock` file: one process at a time reads the agreement, checks the yes against it, and
+ * replaces it, so a daemon's yes and the CLI's (`asha --accept-all-licenses`, `--cloud artifacts on`) cannot lose each other's.
+ */
+export interface AgreementLock {
+  readonly pid: number;
+  readonly isAlive: (pid: number) => boolean;
+  readonly waitMs: number;
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+/** How long a writer waits for another's lock: a yes is one read and one rename, so this is long past any live holder. */
+const AGREEMENT_LOCK_WAIT_MS = 10_000;
+const AGREEMENT_LOCK_POLL_MS = 20;
+
+/** This process's lock: its pid, the real clock and the real wait. */
+function ownLock(): AgreementLock {
+  return {
+    pid: process.pid,
+    isAlive,
+    waitMs: AGREEMENT_LOCK_WAIT_MS,
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}
+
+/** Another live process held the agreement's lock for the whole wait: the lock, its holder and the wait, named. */
+export class LicenceAgreementLocked extends Error {
+  constructor(
+    readonly file: string,
+    readonly holderPid: number,
+    readonly waitedMs: number,
+  ) {
+    super(
+      `${file} is held by live process ${String(holderPid)}, which is writing the licence agreement; waited ${String(waitedMs)} ms for it: nothing was written, run it again`,
+    );
+    this.name = 'LicenceAgreementLocked';
+  }
+}
+
 /** The daemon's licence agreement (R1–R4) over one home: the launch's check, and the route's yes, writes serialized. */
 export class LicenceAgreements {
   /** The last write's end (R4): each waits for the one before it. */
@@ -593,6 +639,8 @@ export class LicenceAgreements {
       /** agreedAt's clock. */
       readonly clock: () => Date;
       readonly logger: Logger;
+      /** What the file's lock is taken with: this process's own unless a test says otherwise. */
+      readonly lock?: AgreementLock;
     },
   ) {}
 
@@ -624,6 +672,27 @@ export class LicenceAgreements {
   }
 
   /**
+   * Every known item the home has not agreed to, as the one yes `asha --accept-all-licenses` gives alone, launching
+   * nothing: a home with no agreement is offered every known item (R2), the lists R4 requires of its first yes; a home
+   * that has agreed, each known item it has not — one added, or changed, since. Undefined when none is outstanding. An
+   * invalid file throws LicenceAgreementInvalid. A catalogue entry that does not load is no known item (as in `check`).
+   */
+  async everythingOutstanding(): Promise<AgreementOffer | undefined> {
+    const agreement = await readLicenceAgreement(this.props.file);
+    const known = await knownItems(this.props.root, this.props.installed);
+    if (agreement === undefined) {
+      const every = everyKnownItem(known);
+      return isEmpty(every) ? undefined : offerOf(every);
+    }
+    const agreed = agreedIn(agreement);
+    const lists = listsOf(
+      [...known.models.values()].filter((m) => !agreed.models.has(modelKey(m.id, m.fingerprint))),
+      [...known.notices.values()].filter((n) => !agreed.notices.has(modelKey(n.pack, n.fingerprint))),
+    );
+    return isEmpty(lists) ? undefined : offerOf(lists);
+  }
+
+  /**
    * R4's yes: `request.agreement`'s items, recomputed from the known items now, appended as one entry through
    * writeLicenceAgreement — or, when one is no longer known as listed or is already agreed, the digest is not the
    * lists', (a home with no agreement) the lists are not every known item, or (a home that has agreed) they are empty,
@@ -636,9 +705,36 @@ export class LicenceAgreements {
     this.lastWrite = new Promise<void>((resolve) => (done = resolve));
     try {
       await before;
-      return await this.agreeNow(request, harnessVersion);
+      const release = await this.takeLock();
+      try {
+        return await this.agreeNow(request, harnessVersion);
+      } finally {
+        await release();
+      }
     } finally {
       done();
+    }
+  }
+
+  /**
+   * `<file>.lock` held, waiting up to the lock's `waitMs` for a live holder (LicenceAgreementLocked after it): the read, the
+   * check and the replacing rename of one yes are then this process's alone. The folder is made as the home is (0700) when it
+   * is not there yet, since the lock is the first file a first yes puts in it.
+   */
+  private async takeLock(): Promise<() => Promise<void>> {
+    const lock = this.props.lock ?? ownLock();
+    const file = `${this.props.file}.lock`;
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    const started = lock.now();
+    for (;;) {
+      try {
+        return await acquirePidLock({ file, pid: lock.pid, isAlive: lock.isAlive, logger: this.props.logger });
+      } catch (error) {
+        if (!(error instanceof LockHeld)) throw error;
+        const waited = lock.now() - started;
+        if (waited >= lock.waitMs) throw new LicenceAgreementLocked(file, error.holderPid, waited);
+        await lock.sleep(AGREEMENT_LOCK_POLL_MS);
+      }
     }
   }
 

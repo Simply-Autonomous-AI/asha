@@ -1,0 +1,38 @@
+/* TEST-ONLY, never shipped: Notes' page (docs/plans/chat.md, step 12). Plain, and scoped under the root the host mounts it in. */
+.asha-app .notes-page {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.asha-app .notes-page textarea,
+.asha-app .notes-page input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.asha-app .notes-list,
+.asha-app .notes-tags,
+.asha-app .notes-steps,
+.asha-app .notes-feed {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.asha-app .notes-item {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.asha-app .notes-text {
+  flex: 1;
+}
+
+.asha-app .notes-problem {
+  min-height: 1.25rem;
+  margin: 0;
+  color: #ff9a9a;
+}

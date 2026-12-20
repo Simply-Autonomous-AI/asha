@@ -1,4 +1,4 @@
-// The vocabulary of a change (docs/plans/model-training-team.md R13, R3c, R35; its build notes "The vocabulary of a
+// The vocabulary of a change (docs/plans/archive/model-training-team.md R13, R3c, R35; its build notes "The vocabulary of a
 // change"): closed — a pre-registration names nothing else — with what reverses what, and a finding's key, the one
 // form an iteration's finding and an imported one share.
 

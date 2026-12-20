@@ -1,4 +1,4 @@
-// The intake's proposal, judged by rule (docs/plans/model-training-team.md R35, R36; its build notes "The intake's
+// The intake's proposal, judged by rule (docs/plans/archive/model-training-team.md R35, R36; its build notes "The intake's
 // proposal"): the listing `inspect` wrote, the proposal the intake wrote, and the director's decision — the proposal
 // refused naming its fault, or accepted with each finding imported or listed with the rule it failed. The record has
 // no field of free text; any key outside its shape refuses it. What fixed code then finds of each file by its class

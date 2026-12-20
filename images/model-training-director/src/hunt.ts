@@ -1,4 +1,4 @@
-// The defect-hunter's turn of an iteration (docs/plans/model-training-team.md R7, R32; the team table's forms), read
+// The defect-hunter's turn of an iteration (docs/plans/archive/model-training-team.md R7, R32; the team table's forms), read
 // from the ledger: after an iteration's verdict, the director writes its numbers by position into the channel's space
 // (Answered 69), asks the defect-hunter for a lab script, runs it as one `lab` job on one iteration's `train`, `fuse`,
 // `delta` or `influence` job, gives it the script's numbers alone, and takes its `PATTERN` and `GAP`, screened. Pure:

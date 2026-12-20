@@ -200,17 +200,17 @@ export interface Member {
   /** Its recipe names `nestedCalls: true` (R33, R34): holding a call's question, it may consult others. Not when absent. */
   readonly nestedCalls?: boolean;
   /**
-   * Its recipe names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): each gather to it carries its earlier calls
+   * Its recipe names `singleConsult: true` (docs/plans/archive/nonneural-3d-modeler.md R15a): each gather to it carries its earlier calls
    * in the conversation (`earlier`). Not when absent: every other member's gathers are as before.
    */
   readonly singleConsult?: boolean;
   /**
-   * Its recipe names `selfDelivery: true` (docs/plans/film-crew.md R3a): its internal message addressed to itself is
+   * Its recipe names `selfDelivery: true` (docs/plans/archive/film-crew.md R3a): its internal message addressed to itself is
    * posted, and delivered to it once it acks the delivery it posted it from. Not when absent: refused, as ever.
    */
   readonly selfDelivery?: boolean;
   /**
-   * Its recipe names `progressBound: true` (docs/plans/coding-team.md R27, the owner's record
+   * Its recipe names `progressBound: true` (docs/plans/archive/coding-team.md R27, the owner's record
    * `coding-team-production-bounds` (b)): `deliveryTimeoutMs` bounds the time between its statuses, not the whole
    * delivery. Each status it posts in the conversation of a delivery it holds restarts that delivery's bound. Not when
    * absent: a status restarts nothing, as ever.
@@ -272,7 +272,7 @@ interface Pending {
   /** How many times a restart has sent it again (patterns-phase-3 R12). */
   resends: number;
   /**
-   * A message its member addressed to itself (docs/plans/film-crew.md R3a), not yet given to it: the id of the delivery
+   * A message its member addressed to itself (docs/plans/archive/film-crew.md R3a), not yet given to it: the id of the delivery
    * it was posted from. It has no bound while held, and is delivered, its bound starting then, when that delivery is acked.
    */
   heldFor?: string;
@@ -310,6 +310,9 @@ export interface Resend {
   readonly savedAt: string;
   /** Whether the original was addressed to this agent; else to everyone. */
   readonly addressed: boolean;
+  /** The `thread` and `key` the original was sent with, when it had them (chat step 9, R17): given to the re-send. */
+  readonly thread?: string;
+  readonly key?: string;
 }
 
 type Watcher = (event: ConversationEvent) => void;
@@ -369,7 +372,7 @@ export type CallAnswer = { readonly text: string } | { readonly pass: string };
 /**
  * A conversation's budget, set when its input is posted (patterns-phase-3 R15): its agent posts, and its model tokens or
  * none. Fixed from then on, but for the posts of a production whose team declares an allowance, which its `size` calls
- * raise (docs/plans/film-crew.md R32; {@link Channel.raisePosts}).
+ * raise (docs/plans/archive/film-crew.md R32; {@link Channel.raisePosts}).
  */
 export interface ConversationBudget {
   readonly posts: number;
@@ -378,6 +381,8 @@ export interface ConversationBudget {
 
 interface ConversationState {
   readonly asker: string;
+  /** The label its application chose for it (chat step 9, R17), on every message and event of it; undefined for none. */
+  readonly thread: string | undefined;
   /** Its budget (R15); replaced, its posts raised, by an allowance's `size` call (film-crew R32). */
   budget: ConversationBudget;
   /** Model tokens its calls have used so far, counted only under a tokens budget (R17). */
@@ -401,7 +406,7 @@ interface ConversationState {
   /**
    * Its singleConsult callers' gathered calls, in order, each by its caller, requests (each text cut to
    * GATHER_EARLIER_ASKED_CHARS) and answers, at most the last
-   * GATHER_EARLIER_MAX (docs/plans/nonneural-3d-modeler.md R15a): a gather to such a caller carries its earlier ones, each turn
+   * GATHER_EARLIER_MAX (docs/plans/archive/nonneural-3d-modeler.md R15a): a gather to such a caller carries its earlier ones, each turn
    * being context-free. Emptied when the conversation settles or the harness ends it.
    */
   readonly callsSoFar: {
@@ -482,6 +487,16 @@ export interface PostProps {
   readonly topic?: string;
   /** An agent's output only: it asks the user, and the conversation waits for their answer (R24). */
   readonly asks?: true;
+  /**
+   * A user's input only (chat step 9, R17): the label its application chose for the conversation it begins, given back on
+   * every message of it and on the events of its calls. Checked by the route that posts it; the channel gives it no meaning.
+   */
+  readonly thread?: string;
+  /**
+   * A user's input only (chat step 9, R17): the key its sender gave it, which the agent is given with it and nobody else is
+   * told: not the watchers, the transcript, the log or the message the post returns. Checked by the route that posts it.
+   */
+  readonly key?: string;
 }
 
 /**
@@ -520,7 +535,7 @@ export class Channel {
   private readonly settledCallbacks = new Map<string, (() => void)[]>();
   /** The conversation this run re-sends each original message in, by the original's id (R9 (e)). */
   private readonly resent = new Map<string, string>();
-  /** The input of each conversation a re-send started, by conversation: a later member's re-send of it joins it. */
+  /** The input of each conversation a re-send started, by message id: a later member's re-send of it joins it. */
   private readonly resentInputs = new Map<string, ConversationMessage>();
   /** Members whose agent is being restarted (patterns-phase-3 R12): kept under their handle, their deliveries held. */
   private readonly suspended = new Set<string>();
@@ -633,7 +648,7 @@ export class Channel {
     const member = this.members.get(handle);
     if (member === undefined) throw new Error(`resume: ${handle} is not on channel "${this.name}"`);
     this.suspended.delete(handle);
-    // A message it addressed to itself and was not yet given (docs/plans/film-crew.md R3a) is not sent again: it stays
+    // A message it addressed to itself and was not yet given (docs/plans/archive/film-crew.md R3a) is not sent again: it stays
     // held for the delivery it was posted from, which is.
     const held = [...this.pending.entries()].filter(([, p]) => p.handle === handle && p.heldFor === undefined);
     for (const [id, p] of held) {
@@ -696,7 +711,14 @@ export class Channel {
       detail,
       error: new Error(`${reason}: ${detail}`),
     });
-    this.props.transcript?.conversationEnded({ channel: this.name, conversation, user: state.asker, reason, detail });
+    this.props.transcript?.conversationEnded({
+      channel: this.name,
+      conversation,
+      user: state.asker,
+      ...this.threadOf(conversation),
+      reason,
+      detail,
+    });
     this.notify(conversation, { type: 'error', reason, detail });
     this.conclude(conversation);
     this.settleIfDone(conversation);
@@ -723,7 +745,7 @@ export class Channel {
   }
 
   /**
-   * Raises a conversation's posts budget to `posts` when that is more than it has (docs/plans/film-crew.md R32): an
+   * Raises a conversation's posts budget to `posts` when that is more than it has (docs/plans/archive/film-crew.md R32): an
    * allowance's `size` call, the one thing that lifts a budget past the 32 its input may name. Never lowers it, and
    * leaves its tokens budget as it is. The posts budget as it then is.
    */
@@ -816,6 +838,36 @@ export class Channel {
     return this.conversations.get(conversation)?.asker;
   }
 
+  /**
+   * The conversations of `user` in `thread` this channel holds, ended or not, in the order they began: what a transcript
+   * erase of that thread stops writing lines of (chat step 11, R53). Conversations are never deleted, so this is every
+   * one of this run; an earlier run's are found in the files.
+   */
+  conversationsOf(user: string, thread: string): string[] {
+    return [...this.conversations.entries()]
+      .filter(([, state]) => state.asker === user && state.thread === thread)
+      .map(([conversation]) => conversation);
+  }
+
+  /**
+   * The input of `user` in `thread` that a re-send began, forgotten (chat step 11, R61): the channel keeps it, text and
+   * all, so a later member's re-send of the same original joins its conversation, and nothing else clears it. The count
+   * of those forgotten. A conversation already begun, and the deliveries made in it, are not touched.
+   */
+  forgetThread(user: string, thread: string): number {
+    const gone = [...this.resentInputs.entries()]
+      .filter(([, message]) => message.user === user && message.thread === thread)
+      .map(([id]) => id);
+    for (const id of gone) this.resentInputs.delete(id);
+    for (const [original, id] of [...this.resent.entries()]) if (gone.includes(id)) this.resent.delete(original);
+    return gone.length;
+  }
+
+  /** Whether `handle` holds a delivery in a conversation of `user` now (chat step 11, R55). */
+  holdsDeliveryOf(handle: string, user: string): boolean {
+    return this.heldConversations(handle).some((conversation) => this.askerOf(conversation) === user);
+  }
+
   /** User IDs online now, sorted. */
   users(): string[] {
     return [...this.onlineUsers.keys()].sort(byCodeUnit);
@@ -832,7 +884,7 @@ export class Channel {
   }
 
   /**
-   * The harness's word that `handle` is down (docs/plans/demo-scene-refresh.md R6, R16): online, it went offline
+   * The harness's word that `handle` is down (docs/plans/archive/demo-scene-refresh.md R6, R16): online, it went offline
    * without a stop being begun (AGENT_FAILURE_STATUS, the default), or its restart is under way, failed or reached its
    * limit (`text`). A status from it outside any conversation, marked `failure`, to the channel's watchers only, as every
    * status — never delivered to an agent, counted toward no bound. Called while it is a member, suspended or not.
@@ -938,7 +990,7 @@ export class Channel {
       kind === 'input' ? this.inputRecipient(props, from, to) : this.agentRecipient(props, kind, from, to);
     this.validatePostShape(props, kind, to);
     const heldFor = this.assertValidTo(kind, from, to, props.conversation);
-    // docs/plans/nonneural-3d-modeler.md R15c: a singleConsult member's send_message takes exactly one named addressee — its
+    // docs/plans/archive/nonneural-3d-modeler.md R15c: a singleConsult member's send_message takes exactly one named addressee — its
     // tool's enum names members only, and the daemon refuses the broadcast at its own layer too, so the rule holds
     // whatever called it (the same rule the consult path enforces on a singleConsult caller's requests).
     if (kind === 'internal' && to === undefined && this.members.get(from)?.singleConsult === true)
@@ -948,6 +1000,8 @@ export class Channel {
     const id = this.props.newId();
     const conversation = props.conversation ?? id;
     const message = this.buildMessage(id, conversation, from, kind, recipient, text, props);
+    // What the agent is given: the message with the key its sender gave it, which no other copy has (chat step 9, R17).
+    const given: ConversationMessage = props.key === undefined ? message : { ...message, key: props.key };
     // A reply for the user goes to no agent; anything else goes to its addressee, or to every other agent — or, for a
     // topic, to every member subscribed to it, framed as a message to everyone (patterns-phase-3 R21).
     const topic = props.topic;
@@ -955,7 +1009,7 @@ export class Channel {
     // R22: nothing is posted to a topic no online member subscribes to.
     if (topic !== undefined && recipients.length === 0) throw new UnknownTopic(this.name, topic);
     // Each persisted recipient's record must hold one more entry, or nothing is posted (R9 (a)).
-    const deliveryIds = this.admit(recipients, message, (detail) => this.refuseFor(kind, detail));
+    const deliveryIds = this.admit(recipients, given, (detail) => this.refuseFor(kind, detail));
     this.registerPost(kind, id, conversation, from, props);
     this.logPosted(id, message, from, kind, text, topic, props.asks === true);
     this.notifyChannel({ type: 'message', message });
@@ -974,7 +1028,7 @@ export class Channel {
     recipients.forEach((handle, i) =>
       this.deliverTo(
         handle,
-        message,
+        given,
         parentSpanId,
         present(deliveryIds[i], 'a delivery id at this recipient index'),
         false,
@@ -1060,7 +1114,7 @@ export class Channel {
     }
   }
 
-  /** The shape rules every post must satisfy: attachments, a budget and a topic are a user's input alone to carry; returned files and an ask are an agent's output alone. */
+  /** The shape rules every post must satisfy: attachments, a budget, a topic, a thread and a key are a user's input alone to carry; returned files and an ask are an agent's output alone. */
   private validatePostShape(props: PostProps, kind: MessageKind, to: string | undefined): void {
     if (props.attachments !== undefined && kind !== 'input') throw new Error("only a user's input carries attachments");
     if (props.budget !== undefined && kind !== 'input') throw new Error("only a user's input carries a budget");
@@ -1068,11 +1122,13 @@ export class Channel {
       throw new Error("only a user's input to no one agent carries a topic");
     if (props.files !== undefined && kind !== 'output') throw new Error('only an output carries returned files');
     if (props.asks !== undefined && kind !== 'output') throw new Error("only an agent's output asks the user");
+    if ((props.thread !== undefined || props.key !== undefined) && kind !== 'input')
+      throw new Error("only a user's input carries a thread and a key");
   }
 
   /**
    * An explicit "to" on anything but an output must name an online member other than the sender — but for the one
-   * self-address there is (docs/plans/film-crew.md R3a): an internal message from a member whose recipe names
+   * self-address there is (docs/plans/archive/film-crew.md R3a): an internal message from a member whose recipe names
    * `selfDelivery: true`, in a conversation it holds a delivery in. Returns, for that one, the id of the delivery it is
    * held for: the one the sender is working on, which is the one it was given first of those it holds in the
    * conversation, since an agent handles its deliveries one at a time and in the order given — not the one posted
@@ -1114,6 +1170,8 @@ export class Channel {
     text: string,
     props: PostProps,
   ): ConversationMessage {
+    // The conversation's label: the input's own, which begins it, or the one its conversation was begun with.
+    const thread = kind === 'input' ? props.thread : this.threadOf(conversation).thread;
     return {
       id,
       channel: this.name,
@@ -1129,7 +1187,22 @@ export class Channel {
       ...(props.files === undefined ? {} : { files: props.files }),
       ...(props.topic === undefined ? {} : { topic: props.topic }),
       ...(props.asks === true ? { asks: true as const } : {}),
+      ...(thread === undefined ? {} : { thread }),
     };
+  }
+
+  /**
+   * The `thread` of a conversation as the field a message, an event or a transcript line takes: none for a conversation with
+   * none (chat step 9; step 11, R53).
+   */
+  threadOf(conversation: string | null): { readonly thread?: string } {
+    const thread = conversation === null ? undefined : this.conversations.get(conversation)?.thread;
+    return thread === undefined ? {} : { thread };
+  }
+
+  /** `event` with the thread of its conversation, which its publisher need not know (chat step 9, R17). */
+  private threaded<T extends { readonly conversation: string }>(event: T): T {
+    return { ...event, ...this.threadOf(event.conversation) };
   }
 
   /** The message's deliverees: `to` alone, or every member but the sender — narrowed to a topic's subscribers, if any. */
@@ -1163,6 +1236,7 @@ export class Channel {
     });
     this.conversations.set(id, {
       asker: from,
+      thread: props.thread,
       budget: this.budgetOf(props.budget),
       tokens: 0,
       posts: 0,
@@ -1274,7 +1348,7 @@ export class Channel {
     const pending: Pending = { handle, delivery, timer: undefined, span, resends: 0 };
     this.pending.set(delivery.deliveryId, pending);
     // A message a member addressed to itself is held, with no bound, until it acks the delivery it posted it from
-    // (docs/plans/film-crew.md R3a). A persisted member's waits in its queue, which releases one delivery at a time, and
+    // (docs/plans/archive/film-crew.md R3a). A persisted member's waits in its queue, which releases one delivery at a time, and
     // only after the ack's checkpoint: the same hold, by the queue's own rule.
     if (heldFor !== undefined && member.journal === undefined) {
       pending.heldFor = heldFor;
@@ -1388,6 +1462,7 @@ export class Channel {
       channel: this.name,
       user: present(this.conversations.get(fields.conversation), 'conversation').asker,
       at: this.props.clock().toISOString(),
+      ...this.threadOf(fields.conversation),
       ...fields,
     };
     this.props.logger.info('channel.posted', {
@@ -1438,7 +1513,7 @@ export class Channel {
         'too_many_addressees',
         `${String(requests.length)} addressees; a call has at most ${String(CALL_MAX_ADDRESSEES)}`,
       );
-    // docs/plans/nonneural-3d-modeler.md R15a: a singleConsult caller's consult names one addressee, whatever its image offered —
+    // docs/plans/archive/nonneural-3d-modeler.md R15a: a singleConsult caller's consult names one addressee, whatever its image offered —
     // the SDK's one-request consult enforced here too, so an image that ignores the flag is refused loudly.
     if (this.members.get(caller)?.singleConsult === true && requests.length > 1)
       throw new CallRefused(
@@ -1785,7 +1860,7 @@ export class Channel {
   }
 
   /**
-   * A singleConsult caller's earlier calls in the conversation, for its gather's `earlier` (docs/plans/nonneural-3d-modeler.md
+   * A singleConsult caller's earlier calls in the conversation, for its gather's `earlier` (docs/plans/archive/nonneural-3d-modeler.md
    * R15a), and this call recorded after them, keeping the conversation's last GATHER_EARLIER_MAX: the gather holds
    * the calls before it, never itself. None for any other caller, whose gathers are as before and nothing is kept.
    */
@@ -1858,6 +1933,7 @@ export class Channel {
             kind: 'status',
             conversation,
             user: present(this.conversations.get(conversation), 'conversation').asker,
+            ...this.threadOf(conversation),
           };
     this.props.logger.info('channel.status', { channel: this.name, from, conversation: message.conversation, text });
     this.progressed(from, message.conversation, text);
@@ -1874,7 +1950,7 @@ export class Channel {
   }
 
   /**
-   * A progressBound member's status in `conversation`, none for a presence (docs/plans/coding-team.md R27): each delivery it holds there
+   * A progressBound member's status in `conversation`, none for a presence (docs/plans/archive/coding-team.md R27): each delivery it holds there
    * whose bound is running has that bound restarted at its full length. A held or suspended delivery has no running
    * bound and stays as it is; a member without the flag restarts nothing.
    */
@@ -1952,7 +2028,7 @@ export class Channel {
   }
 
   /**
-   * Gives a member each message it addressed to itself from the delivery `acked` (docs/plans/film-crew.md R3a), in
+   * Gives a member each message it addressed to itself from the delivery `acked` (docs/plans/archive/film-crew.md R3a), in
    * posting order, each one's bound starting now. A member suspended meanwhile keeps them held, by its suspension,
    * for its restarted agent (patterns-phase-3 R12).
    */
@@ -1984,7 +2060,7 @@ export class Channel {
   }
 
   /**
-   * Drops each message a member addressed to itself from the delivery `expired` (docs/plans/film-crew.md R3a): that
+   * Drops each message a member addressed to itself from the delivery `expired` (docs/plans/archive/film-crew.md R3a): that
    * delivery passed its bound, so its holder is killed and leaves, and the next unit it asked for is never started.
    * Dropped here, not left for the leave, so nothing waits without a bound on the kill.
    */
@@ -2113,6 +2189,8 @@ export class Channel {
             originalConversation: resend.originalConversation,
             originalMessage: resend.originalMessage,
           },
+          ...(resend.thread === undefined ? {} : { thread: resend.thread }),
+          ...(resend.key === undefined ? {} : { key: resend.key }),
         });
         this.resent.set(resend.originalMessage, message.id);
         this.resentInputs.set(message.id, message);
@@ -2124,7 +2202,7 @@ export class Channel {
   }
 
   /**
-   * A relaunched team's entry member resumed (docs/plans/film-crew.md R29a): one `input` from `user` — online or not,
+   * A relaunched team's entry member resumed (docs/plans/archive/film-crew.md R29a): one `input` from `user` — online or not,
    * never claimed — to `to` alone, the first message of a new conversation with the default budget, carrying
    * `redelivered`, which only the channel sets: when the member's resume record was written, and the conversation and
    * message it was working for then. The daemon posts it from its own record; nothing an agent wrote reaches it. A
@@ -2169,13 +2247,17 @@ export class Channel {
   /**
    * A user's input the daemon posts again, the first message of a new conversation with the default budget (helper of
    * {@link redeliver} and {@link postResume}): its span opened, its state made, the message — carrying `redelivered`
-   * — logged `channel.posted` and told to the channel's watchers. Its delivery is the caller's.
+   * and the `thread` of the original — logged `channel.posted` and told to the channel's watchers. Its delivery is the
+   * caller's, and it is returned with the original's `key`, which the watchers were not told (chat step 9, R17).
    */
   private openRedelivered(props: {
     readonly user: string;
     readonly to: string | null;
     readonly text: string;
     readonly redelivered: NonNullable<ConversationMessage['redelivered']>;
+    /** The `thread` and `key` the original was sent with (chat step 9, R17), given again. */
+    readonly thread?: string;
+    readonly key?: string;
   }): ConversationMessage {
     const id = this.props.newId();
     const span = this.props.tracer.start({
@@ -2187,6 +2269,7 @@ export class Channel {
     });
     this.conversations.set(id, {
       asker: props.user,
+      thread: props.thread,
       budget: this.budgetOf(undefined),
       tokens: 0,
       posts: 0,
@@ -2212,6 +2295,7 @@ export class Channel {
       text: props.text,
       at: this.props.clock().toISOString(),
       redelivered: props.redelivered,
+      ...(props.thread === undefined ? {} : { thread: props.thread }),
     };
     this.props.logger.info('channel.posted', {
       channel: this.name,
@@ -2224,11 +2308,11 @@ export class Channel {
       redelivered: true,
     });
     this.notifyChannel({ type: 'message', message });
-    return message;
+    return props.key === undefined ? message : { ...message, key: props.key };
   }
 
   /**
-   * asha's message giving an agent the result of the call its user approved (docs/plans/extension-modules.md R12 (d)):
+   * asha's message giving an agent the result of the call its user approved (docs/plans/archive/extension-modules.md R12 (d)):
    * the first message of a new conversation belonging to `user` — online or not, never claimed — from HARNESS_HANDLE,
    * of kind `internal`, addressed and delivered to `to` alone, carrying `approved`, which only the channel sets. Throws
    * UnknownHandle when `to` has left, and PendingFull when its record of unsaved deliveries is full: nothing is posted.
@@ -2263,6 +2347,7 @@ export class Channel {
     });
     this.conversations.set(id, {
       asker: props.user,
+      thread: undefined,
       budget: this.budgetOf(undefined),
       tokens: 0,
       posts: 0,
@@ -2333,6 +2418,7 @@ export class Channel {
       text,
       at: this.props.clock().toISOString(),
       answers: { ask: wait.message, text: wait.text },
+      ...this.threadOf(conversation),
     };
     const deliveryIds = this.admit([wait.agent], message, (detail) => new PendingFull(detail));
     this.endWait(state);
@@ -2400,6 +2486,7 @@ export class Channel {
             kind: 'status',
             conversation: present(conversation, 'conversation, since state was found by it above'),
             user: state.asker,
+            ...(state.thread === undefined ? {} : { thread: state.thread }),
           };
     this.props.logger.info('channel.notice', { channel: this.name, conversation: conversation ?? null, text });
     this.notifyChannel({ type: 'message', message });
@@ -2441,6 +2528,7 @@ export class Channel {
       kind: 'output',
       text: noReplyText(this.name, state.involved),
       at: this.props.clock().toISOString(),
+      ...this.threadOf(conversation),
     };
     this.props.logger.info('channel.no_reply', {
       channel: this.name,
@@ -2502,24 +2590,27 @@ export class Channel {
    * watcher of the channel. Never logged (R8: no record carries delta text) and never delivered to an agent.
    */
   publishModel(event: ModelDeltaEvent | ModelDoneEvent): void {
-    this.notify(event.conversation, event);
-    this.notifyChannel(event);
+    const told = this.threaded(event);
+    this.notify(told.conversation, told);
+    this.notifyChannel(told);
   }
 
   /**
-   * A model call begun (docs/plans/applications.md R125): to every watcher of the channel, before the call's first
+   * A model call begun (docs/plans/archive/applications.md R125): to every watcher of the channel, before the call's first
    * delta; not to the conversation's stream, whose readers have its pieces. Never logged, never delivered to an agent.
    */
   publishModelStart(event: ModelStartEvent): void {
-    this.notifyChannel(event);
+    this.notifyChannel(this.threaded(event));
   }
 
   /**
-   * A module tool call's start, progress or end (docs/plans/portal-agent-activity.md R3; image-generation R25), as
+   * A module tool call's start, progress or end (docs/plans/archive/portal-agent-activity.md R3; image-generation R25), as
    * publishModel's: to the conversation's watchers and every watcher of the channel; never logged here and never
    * delivered to an agent.
    */
-  publishTool(event: ToolStartEvent | ToolProgressEvent | ToolDoneEvent): void {
+  publishTool(given: ToolStartEvent | ToolProgressEvent | ToolDoneEvent): void {
+    // With the conversation's thread (chat step 9, R17), before it is kept for a watcher that comes later.
+    const event = this.threaded(given);
     if (event.type === 'tool_start') this.running.set(event.call, { start: event, progress: undefined });
     else if (event.type === 'tool_done') this.running.delete(event.call);
     else {

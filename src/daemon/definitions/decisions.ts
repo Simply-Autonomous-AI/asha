@@ -1,4 +1,4 @@
-// A recipe's `decisions` (docs/plans/decider-tool.md R10): the questions its agent may put to the decision model
+// A recipe's `decisions` (docs/plans/archive/decider-tool.md R10): the questions its agent may put to the decision model
 // through the `decide` tool, each a choice among named options or a set of yes/no checks, with the threshold the code
 // decides by. The model supplies only a decision's name and the text; the question, the options and the thresholds
 // are the recipe's ("the model classifies, the code decides"). Validated here, once, where the recipe enters.

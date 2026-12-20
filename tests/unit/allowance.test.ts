@@ -1,4 +1,4 @@
-// A team's allowance and the arithmetic of `size` (docs/plans/film-crew.md R32; A7): team.json's `allowance` as a
+// A team's allowance and the arithmetic of `size` (docs/plans/archive/film-crew.md R32; A7): team.json's `allowance` as a
 // closed object, a call's counts refused naming the figure, each figure the larger of its current value and what is
 // held plus the base plus every counted unit, the largest returned file and its return bound, the bounds every party
 // is told, and the post a lead makes when a unit would leave colima's disk short. Pure functions, exact values.

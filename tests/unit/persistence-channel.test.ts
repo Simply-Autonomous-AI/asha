@@ -924,7 +924,10 @@ describe('team launches, resets and stops on one channel (the cleanup review R1-
       'start asha-main-ann',
       'stop asha-main-kim kill',
       'stop asha-main-ann kill',
+      // The last of the two to fail removes the space made for them; the next team's is its own.
+      ...SPACE_REMOVED,
       'ensureReady 4321',
+      ...spaceMade(tagOf(h, 'pat')),
       'start asha-main-pat',
     ]);
     // Each exit before coming online, and its team's failure for it: no startup bound passed.

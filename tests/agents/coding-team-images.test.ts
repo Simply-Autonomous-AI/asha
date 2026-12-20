@@ -1,4 +1,4 @@
-// The coding team's two images, built (docs/plans/coding-team.md R11, A11's built-image half): each staged as the
+// The coding team's two images, built (docs/plans/archive/coding-team.md R11, A11's built-image half): each staged as the
 // daemon stages it (stageAgentImage, the 31 vendored Alpine files checked against their pins in the home's vendor
 // cache, compose.ts's downloader) and built in asha's own VM by ColimaRuntime.ensureImage, to the tag a launch would
 // run. Then, in a container of each with no network: the six tools of Q8 answer with their pinned versions, each

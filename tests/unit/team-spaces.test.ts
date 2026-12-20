@@ -1,4 +1,4 @@
-// A team's spaces (docs/plans/model-training-team.md R29, A32's parser half): `team.json` may declare 1 to 4 spaces
+// A team's spaces (docs/plans/archive/model-training-team.md R29, A32's parser half): `team.json` may declare 1 to 4 spaces
 // {name, members, bytes, entries}, each private to the members it names. The mounts, the `space:` path argument and the
 // save and restore are not here: they are step 7's later pieces.
 
@@ -104,7 +104,7 @@ describe('parseTeam: dataFolder (model-training-team R21, Answered 34)', () => {
   });
 });
 
-// docs/plans/image-generation.md R40 (the short review of 2026-12-06, R1-DESIGN-001): a team may declare that its
+// docs/plans/archive/image-generation.md R40 (the short review of 2026-12-06, R1-DESIGN-001): a team may declare that its
 // channel evicts its oldest files to make room; only "oldest", and never beside an allowance, which drops none.
 describe('parseTeam: evict (image-generation R40)', () => {
   const base = { id: FOLDER, description: 'd', entry: 'director', members: MEMBERS };

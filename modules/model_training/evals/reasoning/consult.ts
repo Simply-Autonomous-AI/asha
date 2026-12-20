@@ -1,4 +1,4 @@
-// The consults of the reasoning eval (docs/plans/model-training-team.md R23): each case asked of its member exactly as
+// The consults of the reasoning eval (docs/plans/archive/model-training-team.md R23): each case asked of its member exactly as
 // the director asks it, through the director's own asks and answer readers, and scored by score.ts. An answer out of
 // its forms is asked once more with the reason, as the director asks; a second ends the case as a fail.
 //

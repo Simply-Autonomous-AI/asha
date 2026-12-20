@@ -1,4 +1,4 @@
-// The written item's schema and the `behaviour` scorer (docs/plans/model-training-team.md R30, R37, A33): each
+// The written item's schema and the `behaviour` scorer (docs/plans/archive/model-training-team.md R30, R37, A33): each
 // assertion at its edges, the three rules that fail any item, the four numbers, and a scorer that imports no model
 // client. The scorer is the `train` environment's Python (modules/model_training/python/train/scorer/), run here under
 // the host's Python 3.14 as the twin's blocks are.

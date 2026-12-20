@@ -1,4 +1,4 @@
-// The steps of extension-modules A38 (a), R38 (docs/plans/extension-modules.md): a daemon start with no
+// The steps of extension-modules A38 (a), R38 (docs/plans/archive/extension-modules.md): a daemon start with no
 // ASHA_HOME/modules/, a hello-world launch and one message, recorded as the calls the daemon made — the container
 // runtime's (the fake's call list, the images it ensured, the containers it started), the model server's, and every
 // model request byte for byte — with each run-specific value (the home's id, ports, tokens, temporary paths)
@@ -16,6 +16,7 @@ import { runCli, type CliContext } from '../../src/cli/commands.js';
 // The start agrees in its home first, through the production writer (licence-agreement R7).
 import { startDaemon } from './agreed-daemon.js';
 import { present } from '../../src/shared/assert-present.js';
+import { containerTimeZone, hostResolvedTimeZone } from '../../src/daemon/agents/time-zone.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
@@ -51,6 +52,20 @@ export interface UnusedPathRecord {
  */
 export function nameDaemonPort(text: string, port: number): string {
   return text.replace(new RegExp(`(ensureReady |//[^/\\s"]+:)${String(port)}(?![0-9A-Za-z])`, 'g'), '$1<daemon-port>');
+}
+
+/** The zone the daemon gives every agent container as `TZ` (src/daemon/agents/time-zone.ts), computed as it computes it. */
+const HOST_ZONE = containerTimeZone(hostResolvedTimeZone()).zone;
+
+/**
+ * A container start's environment value as the record writes it: the token as `<token>`, the time zone as `<host zone>`
+ * when it is the host's (the studio's and a Mac's differ, so no zone is recorded; any other zone is written as it is, and
+ * the comparison fails on it), and anything else with its run's names taken out.
+ */
+function startValue(key: string, value: string, name: (text: string) => string): string {
+  if (key === 'ASHA_AGENT_TOKEN') return '<token>';
+  if (key === 'TZ' && value === HOST_ZONE) return '<host zone>';
+  return name(value);
 }
 
 export async function recordUnusedPath(): Promise<UnusedPathRecord> {
@@ -223,7 +238,7 @@ export async function recordUnusedPath(): Promise<UnusedPathRecord> {
       env: Object.fromEntries(
         Object.keys(s.env)
           .sort(byCodeUnit)
-          .map((k) => [k, k === 'ASHA_AGENT_TOKEN' ? '<token>' : name(present(s.env[k], `s.env[${k}]`))]),
+          .map((k) => [k, startValue(k, present(s.env[k], `s.env[${k}]`), name)]),
       ),
     })),
     served: [...modelServer.served],

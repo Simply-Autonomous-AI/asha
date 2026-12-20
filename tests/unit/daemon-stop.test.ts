@@ -1,4 +1,4 @@
-// The daemon's stop order (the stop-time race: docs/plans/enterprise-targets.md, F2).
+// The daemon's stop order (the stop-time race: docs/plans/archive/enterprise-targets.md, F2).
 // An agent's work in flight when the daemon stops — here a background model call
 // after its reply, as the memory image's remember makes — must complete: the
 // daemon stops its agents first, while it still answers them and the model
@@ -404,6 +404,8 @@ const greeterSpec = (port: number, home: string, container: string, space: strin
   env: {
     ASHA_URL: `http://127.0.0.1:${String(port)}`,
     ASHA_AGENT_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+    // The host's zone (src/daemon/agents/time-zone.ts).
+    TZ: new Intl.DateTimeFormat('en-US').resolvedOptions().timeZone,
   },
   logFile: join(home, 'logs', 'agents', `${container}.log`),
   files: [],

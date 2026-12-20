@@ -16,6 +16,7 @@ import { byCodeUnit } from '../../src/shared/order.js';
 import { agentSuite, containerOf, outputs, type AgentSuite } from './support.js';
 import { ashaDockerHost } from '../helpers/asha-vm.js';
 import { ExecCommandRunner } from '../../src/daemon/process/index.js';
+import { containerTimeZone, hostResolvedTimeZone } from '../../src/daemon/agents/time-zone.js';
 
 const PICO = 'pico-v2-q8_0';
 const QWEN = 'qwen3-8b-q4_k_m';
@@ -23,6 +24,11 @@ const QWEN = 'qwen3-8b-q4_k_m';
 const MESSAGE_TIMEOUT_MS = 60_000;
 /** The most model calls one turn can make (R3): 6 tool rounds, 2 answered list_agents rounds, 2 corrections, the final one. */
 const MAX_CALLS_PER_TURN = 11;
+/**
+ * The zone the daemon gives every agent container as `TZ`, computed for this host as the daemon computes it (the suite's
+ * daemon inherits this process's environment): the host's own when its runtime knows it, else UTC (time-zone.ts).
+ */
+const HOST_ZONE = containerTimeZone(hostResolvedTimeZone()).zone;
 
 async function run(
   command: string,
@@ -306,13 +312,15 @@ describe('agent tools on the real models', () => {
     ]);
   });
 
-  it('every agent container holds no harness variable but ASHA_URL and ASHA_AGENT_TOKEN (A12)', async (ctx) => {
+  // R301 (the lead's ruling, 2026-12-19): TZ, the standard POSIX time-zone variable, is not a harness variable; since
+  // 738c32693 every agent container gets the host's validated zone in it, so the dates an agent states are the server's
+  // local ones. It is allowed here with exactly that value, and nothing else new.
+  it('every agent container holds no harness variable but ASHA_URL and ASHA_AGENT_TOKEN, and TZ the host zone the daemon computes (A12, R301)', async (ctx) => {
     suite.begin(ctx, {
       id: 'environment',
       title: 'The variables the harness sets on each agent container',
       agents: [],
-      expectation:
-        "For every container this suite started, its Config.Env less its image's Config.Env is exactly ASHA_URL and ASHA_AGENT_TOKEN.",
+      expectation: `For every container this suite started, its Config.Env less its image's Config.Env is exactly ASHA_URL, ASHA_AGENT_TOKEN and TZ, and TZ is ${HOST_ZONE}, the zone the daemon computes for this host (R301).`,
     });
     const containers = daemonLog()
       .filter((r) => r['event'] === 'agent.starting')
@@ -337,10 +345,13 @@ describe('agent tools on the real models', () => {
       const imageEnv = JSON.parse(
         (await run('docker', ['image', 'inspect', '--format', '{{json .Config.Env}}', image])).stdout,
       ) as string[];
-      const names = (JSON.parse(envJson) as string[])
-        .filter((v) => !imageEnv.includes(v))
-        .map((v) => present(v.split('=')[0], "an env entry's name"));
-      expect(names.toSorted(byCodeUnit), container).toEqual(['ASHA_AGENT_TOKEN', 'ASHA_URL']);
+      const set = (JSON.parse(envJson) as string[]).filter((v) => !imageEnv.includes(v));
+      const names = set.map((v) => present(v.split('=')[0], "an env entry's name"));
+      expect(names.toSorted(byCodeUnit), container).toEqual(['ASHA_AGENT_TOKEN', 'ASHA_URL', 'TZ']);
+      expect(
+        set.filter((v) => v.startsWith('TZ=')),
+        container,
+      ).toEqual([`TZ=${HOST_ZONE}`]);
     }
   });
 });

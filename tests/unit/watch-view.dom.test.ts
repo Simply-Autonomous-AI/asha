@@ -196,7 +196,7 @@ function watchPage(props: { readonly user?: string; readonly stored?: string; re
   demoForm.append(
     demoSelect,
     make('button', 'demo-run', { disabled: '' }),
-    make('button', 'demo-stop', { hidden: '' }),
+    make('button', 'demo-stop', { hidden: '', type: 'button' }),
   );
   const workflowSelect = make('select', 'workflow-select');
   workflowSelect.append(option(''));
@@ -965,7 +965,7 @@ describe('the message box (portal-scene-chat R15)', () => {
   });
 });
 
-describe("the message box's files (docs/plans/image-generation.md R20, A15)", () => {
+describe("the message box's files (docs/plans/archive/image-generation.md R20, A15)", () => {
   const CAT = '/channel/upload-0123456789abcdef/cat.png';
   const NOTES = '/channel/upload-0123456789abcdef/notes.txt';
   /** The sha256 of each file's bytes, `png` and `notes`, as the page hashes them for the upload's manifest. */
@@ -974,8 +974,8 @@ describe("the message box's files (docs/plans/image-generation.md R20, A15)", ()
   const ANSWER: UploadResponse = {
     upload: 'u-1',
     files: [
-      { name: 'cat.png', path: CAT, size: 3, sha256: SHA_OF_PNG },
-      { name: 'notes.txt', path: NOTES, size: 5, sha256: SHA_OF_NOTES },
+      { name: 'cat.png', size: 3, sha256: SHA_OF_PNG },
+      { name: 'notes.txt', size: 5, sha256: SHA_OF_NOTES },
     ],
   };
   /** A drag event carrying `dataTransfer`, as a browser's dragover and drop do. */
@@ -1697,7 +1697,7 @@ describe('the pattern demos (portal-scene-chat R16, R17; portal-demo-stop R5, R6
   });
 });
 
-describe("a tool call's live line on the page's clock (docs/plans/portal-agent-activity.md R6)", () => {
+describe("a tool call's live line on the page's clock (docs/plans/archive/portal-agent-activity.md R6)", () => {
   it('shows the line from the watch stream, rewrites its elapsed time on the window’s timer, and notes its end', async () => {
     const { win, thread, entries, watch, lines } = watchPage();
     const live = await watch('main', ['director-1']);

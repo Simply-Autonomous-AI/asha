@@ -1,4 +1,4 @@
-// What reaches the model from a module or a plugin (docs/plans/extension-modules.md R10 (a), R33): at most 8,192 bytes
+// What reaches the model from a module or a plugin (docs/plans/archive/extension-modules.md R10 (a), R33): at most 8,192 bytes
 // of JSON, counted as the agent SDK counts a tool's result (`resultBytes`: the UTF-8 bytes of its JSON), cut by the
 // harness before it answers, with a marker naming the bytes cut — never left for the SDK, which treats a larger result
 // as a crash of the tool. An object's longest string fields are cut first (a plugin's stdout and stderr); anything else

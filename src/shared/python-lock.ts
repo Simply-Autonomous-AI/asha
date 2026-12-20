@@ -1,4 +1,4 @@
-// A TeamPack Python environment's lock and licences (docs/plans/nonneural-3d-modeler.md R8): every distribution pinned with
+// A TeamPack Python environment's lock and licences (docs/plans/archive/nonneural-3d-modeler.md R8): every distribution pinned with
 // `==` and at least one `--hash=sha256:`, every distribution's licence on the owner's allow-list at the version the
 // lock pins, and the four OpenCascade-based distributions refused by name (the owner's answer to
 // `modeler-occt-licence`, 2026-10-24). `parseLock` is the harness's reader: the installer's pack step (R2 (b)), the

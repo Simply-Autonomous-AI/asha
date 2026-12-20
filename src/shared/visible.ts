@@ -1,4 +1,4 @@
-// Characters a reader cannot see, or that change how the text around them is shown (docs/plans/extension-modules.md
+// Characters a reader cannot see, or that change how the text around them is shown (docs/plans/archive/extension-modules.md
 // R12 (b), R10 (b)): every code point of Unicode general category Cc, Cf, Co, Cn, Zl or Zp, every Zs but U+0020, and
 // the fillers and variation selectors that render as nothing (U+034F, U+115F, U+1160, U+3164, U+FFA0, U+180B–U+180F,
 // U+FE00–U+FE0F, U+E0100–U+E01EF). The categories are Node's own \p{…} tables.

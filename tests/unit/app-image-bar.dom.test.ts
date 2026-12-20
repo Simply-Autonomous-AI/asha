@@ -12,9 +12,15 @@ import { describe, expect, it } from 'vitest';
 import type { ApplicationHost, Done, RunState } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
 import { contrast } from '../../src/app-kit/colours.js';
-import { mount } from '../../modules/app_image_generation/src/app.js';
+import { mountImageGeneration } from '../../modules/app_image_generation/src/app.js';
 import { AppWindow, asHtml, type AppElement } from '../fixtures/apps/app-dom.js';
 import { RUN_DOWN, RUN_UP, USER } from '../fixtures/apps/generation.js';
+
+/**
+ * The page as the hosts mount it but for its start on opening (R285), which these cases of its other behaviours leave out:
+ * each begins from a team that is down and nothing under way. The start on opening has its own cases (app-image-page).
+ */
+const mount = mountImageGeneration({ startOnOpening: false });
 
 /** The bar's parts: the name, the views and Stop. */
 const BAR_PARTS = 3;

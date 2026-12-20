@@ -8,7 +8,7 @@ import { join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../src/shared/assert-present.js';
-import { boundedSignal, withTimeout } from '../../src/shared/abort.js';
+import { boundOf, boundedSignal, withTimeout } from '../../src/shared/abort.js';
 import { collectGarbage } from '../helpers/gc.js';
 
 /** Whether `signal` aborts within `ms`, and its reason's name. */
@@ -115,6 +115,22 @@ function hazards(source: string): string[] {
   return found;
 }
 
+// What a timed-out request's log names as its limit (src/agent-sdk/http-fetch.ts, harness.request_timeout).
+describe('boundOf', () => {
+  it('is the bound boundedSignal and withTimeout were given; of a composite, its source’s that ends first', () => {
+    expect(boundOf(boundedSignal(2_995.15))).toBe(2_996);
+    expect(boundOf(withTimeout(10_000))).toBe(10_000);
+    expect(boundOf(withTimeout(10_000, new AbortController().signal))).toBe(10_000);
+    expect(boundOf(withTimeout(10_000, boundedSignal(50)))).toBe(50);
+    expect(boundOf(withTimeout(50, withTimeout(10_000)))).toBe(50);
+  });
+
+  it('is undefined for a signal neither made', () => {
+    expect(boundOf(new AbortController().signal)).toBeUndefined();
+    expect(boundOf(AbortSignal.any([new AbortController().signal]))).toBeUndefined();
+  });
+});
+
 describe('no shipped code combines a timeout signal with AbortSignal.any by hand', () => {
   const root = resolve(import.meta.dirname, '..', '..');
   const files = (dir: string): string[] =>
@@ -139,7 +155,7 @@ describe('no shipped code combines a timeout signal with AbortSignal.any by hand
 
   it('finds every such call of the tree before withTimeout (049eb99~1), the variable-held one in callSignal included', () => {
     // The files as they stood at 049eb99~1, copied under tests/fixtures/ (its README), since a published clone holds
-    // no internal history (docs/plans/oss-release.md R12).
+    // no internal history (docs/plans/archive/oss-release.md R12).
     const before = (path: string): string =>
       readFileSync(join(root, 'tests', 'fixtures', 'source-before-withTimeout', `${path}.txt`), 'utf8');
     expect(

@@ -1,7 +1,7 @@
 // A host pack's catalogue entries and whether an installed host pack works in a home (host-pack-auto-install R7),
 // over the repository's own image_generation pack: its manifest, lock and catalogue as shipped, its models' files
 // made sparse at their catalogue sizes, and codesign scripted. Shipped with the image_generation pack from 0.2.11
-// (docs/plans/oss-release.md R2, R12; until then an internal twin, its subject the pack the export left out); the
+// (docs/plans/archive/oss-release.md R2, R12; until then an internal twin, its subject the pack the export left out); the
 // shipped half is host-catalogue.test.ts.
 
 import { createHash } from 'node:crypto';
@@ -23,7 +23,7 @@ import { FakeRunner, fail, ok } from '../helpers/fakes.js';
 const REPO = join(import.meta.dirname, '..', '..');
 const PACK = join(REPO, 'modules', 'image_generation');
 
-/** The install budget of a pack that declares no ladder: never asked (docs/plans/image-generation.md R6). */
+/** The install budget of a pack that declares no ladder: never asked (docs/plans/archive/image-generation.md R6). */
 const NO_LADDER = (): Promise<number> => Promise.reject(new Error('the pack declares no ladder'));
 /** The engine tools of a pack none of whose commands names one (model-builds R26). */
 const NO_TOOLS = (): Promise<readonly string[]> => Promise.resolve([]);
@@ -50,7 +50,7 @@ async function packManifest(): Promise<TeamPackManifest> {
 describe('hostCatalogueEntries', () => {
   it("is the pack's hosted entries its environment serves, and none for another environment or no catalogue folder", async () => {
     const entries = await hostCatalogueEntries(join(PACK, 'catalogue'), 'images');
-    // The pack's twenty-three entries (docs/plans/image-generation.md R7, and birefnet for P2's method (c)), all hosted and all the images environment's, in code-unit order of file name (hidream-i1-fast-text-encoders.json before hidream-i1-fast.json).
+    // The pack's twenty-three entries (docs/plans/archive/image-generation.md R7, and birefnet for P2's method (c)), all hosted and all the images environment's, in code-unit order of file name (hidream-i1-fast-text-encoders.json before hidream-i1-fast.json).
     const ids = (await readdir(join(PACK, 'catalogue'))).sort(byCodeUnit).map((f) => f.replace(/\.json$/, ''));
     expect(ids).toHaveLength(23);
     expect(entries.map((e) => ({ id: e.id, kind: e.kind, env: e.serve.env }))).toEqual(
@@ -393,7 +393,7 @@ describe('hostPackMissing (R7)', () => {
       ]);
     });
 
-    it("a laddered environment needs only the models of the rungs the install's budget takes: one a skipped rung alone names is never missing (docs/plans/image-generation.md R6; A5)", async () => {
+    it("a laddered environment needs only the models of the rungs the install's budget takes: one a skipped rung alone names is never missing (docs/plans/archive/image-generation.md R6; A5)", async () => {
       // h1 laddered: small (9.6 GiB) names m-small, big (41 GiB) names m-big; m-small is cached, m-big is not.
       const shipped = present(manifest.commands[0], "the pack's first command");
       const rung = (value: string, peakGiB: number, models: string[]) => ({

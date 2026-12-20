@@ -122,7 +122,7 @@ export function memoryAgent(props: MemoryAgentProps): DeliveryHandler {
       guidance: context.guidance,
       tools: context.tools.definitions,
       ...(context.nestedCalls ? { nestedCalls: true } : {}),
-      // Its consults name one member each (docs/plans/nonneural-3d-modeler.md R15a), as hello-world's persona does.
+      // Its consults name one member each (docs/plans/archive/nonneural-3d-modeler.md R15a), as hello-world's persona does.
       ...(context.singleConsult ? { singleConsult: true } : {}),
       ...(context.answerSchema === undefined ? {} : { answerSchema: context.answerSchema }),
     };

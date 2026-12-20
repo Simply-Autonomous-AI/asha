@@ -1,4 +1,4 @@
-"""The mesh environment's host server (docs/plans/nonneural-3d-modeler.md B6, R7).
+"""The mesh environment's host server (docs/plans/archive/nonneural-3d-modeler.md B6, R7).
 
 Launched by the daemon as ``<venv>/Python.app/Python -I -B serve.py --key-file
 <path> --model <id>=<folder>…`` inside the App Sandbox bundle: it first runs

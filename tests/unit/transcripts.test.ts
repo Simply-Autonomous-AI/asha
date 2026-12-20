@@ -727,6 +727,21 @@ describe('no secret in any file (R4; A4)', () => {
     expect(pieces.filter((p) => text.includes(p) || text.includes(JSON.stringify(p).slice(1, -1)))).toEqual([]);
   });
 
+  it('redacts a secret in every form it takes escaped: a Python repr, JSON written in ASCII (security review 3)', async () => {
+    const secret = 'it\'s "q"\\clé-über-xyz';
+    const { dir, writer } = await built({ secrets: () => [secret] });
+    const python = 'it\\\'s "q"\\\\clé-über-xyz';
+    const ascii = JSON.stringify(secret)
+      .slice(1, -1)
+      .replace(/[^ -~]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    writer.moduleCall(
+      moduleCall({ arguments: { repr: `{'k': '${python}'}`, ascii: `{"k":"${ascii}"}` }, result: 'ok' }),
+    );
+    const text = (await everyFile(dir)).join('\n');
+    expect(text).toContain('[redacted]');
+    for (const piece of ['ber-xyz', 'u00fcber', 'q\\"', "it\\'s"]) expect(text).not.toContain(piece);
+  });
+
   it('writes no line, and logs log.transcript_write_failed, when a secrets file is corrupt', async () => {
     const home = await mkdtemp(join(tmpdir(), 'asha-transcript-corrupt-'));
     const secretsDir = join(home, 'secrets');

@@ -1,6 +1,6 @@
 // The Homebrew formulas a release writes (tools/release/pack.mts), from the one template beside this file (asha.rb.in):
 // the local tap's, whose url is the tarball on disk (docs/plans/archive/brew-install.md R7), and, since the owner's
-// answer `console-public-tap-release` (a) of 2026-11-27 (docs/plans/oss-release.md R31 as amended), the public tap's,
+// answer `console-public-tap-release` (a) of 2026-11-27 (docs/plans/archive/oss-release.md R31 as amended), the public tap's,
 // whose url is the GitHub Release's asset. Both pin the same tarball's sha256, so the public formula is the one the
 // release whose tarball is uploaded wrote: the release oss:check runs in the export's clone (Deployments § publish).
 

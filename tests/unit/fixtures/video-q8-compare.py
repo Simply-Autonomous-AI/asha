@@ -1,4 +1,4 @@
-"""P1 run14's tools on synthetic runs (docs/plans/video-generation.md, the Q8 amendment of 2026-11-15):
+"""P1 run14's tools on synthetic runs (docs/plans/archive/video-generation.md, the Q8 amendment of 2026-11-15):
 evals/probes/video-generation-2026-11-15/tools/compare_q8.py, whole and by its pure functions, and the pure pieces of
 evals/probes/video-generation-2026-11-14-prep/vace_extend.py's `weights=q8` (the manifest check and the GGUF shape
 restore), each under the standard library's coverage recorder (tests/unit/fixtures/py-cover.py's `recording`).

@@ -1,7 +1,9 @@
 // A scripted daemon client for unit tests of the portal's views (src/portal/*-view.ts), in place of DaemonClient: every
 // JSON route answers from a table the test fills, by its path with its query; every stream runs the next script the
 // test queued, and a stream with none queued throws, naming its path; report, download, upload and health are mocks
-// whose calls a test asserts, health's answers queued by the test. `cut` is the real client's, so a stream cut is
+// whose calls a test asserts, health's answers queued by the test, and `apiCall` (an application's API call, chat step 9)
+// likewise: its answers queued by the test with mockResolvedValueOnce; and the applications' list, an application's run
+// and an opening code (`getApps`, `getRun`, `openApp`, chat step 17) the same. `cut` is the real client's, so a stream cut is
 // reported as the page reports it. Nothing here reaches the network.
 
 import { vi } from 'vitest';
@@ -22,7 +24,12 @@ export type StreamAnswer = StreamOutcome | { readonly status: number; readonly t
 /** One stream the view opened: its path, its method and body, its signal and the statuses it answers as data. */
 export interface StreamCall {
   readonly path: string;
-  readonly init: { readonly method: 'GET' | 'POST'; readonly body?: unknown };
+  readonly init: {
+    readonly method: 'GET' | 'POST';
+    readonly body?: unknown;
+    /** Request headers beyond the credential and the content type: an application API stream's `last-event-id` (chat R36). */
+    readonly headers?: Readonly<Record<string, string>>;
+  };
   readonly signal: AbortSignal | undefined;
   readonly answers: readonly number[];
 }
@@ -131,6 +138,16 @@ export class FakeDaemonClient {
       cancel?: AbortSignal,
     ) => Promise<UploadAnswer>
   >(() => Promise.reject(new Error('no upload scripted')));
+  /** An application's API call (chat step 9, R40): each answer the test queues with mockResolvedValueOnce. */
+  readonly apiCall = vi.fn<DaemonClient['apiCall']>(() => Promise.reject(new Error('no api call scripted')));
+  /** `GET /v1/apps` (chat step 17): the answer the test queues with mockResolvedValueOnce or mockResolvedValue. */
+  readonly getApps = vi.fn<DaemonClient['getApps']>(() =>
+    Promise.reject(new Error('no applications listing scripted')),
+  );
+  /** `GET /v1/apps/run?app=` (chat step 17): each answer the test queues. */
+  readonly getRun = vi.fn<DaemonClient['getRun']>(() => Promise.reject(new Error('no run scripted')));
+  /** `POST /v1/apps/open` (chat step 17): each opening code the test queues. */
+  readonly openApp = vi.fn<DaemonClient['openApp']>(() => Promise.reject(new Error('no opening code scripted')));
   /** The stop view's polls of the daemon's health (R14): each answer the test queues with mockResolvedValueOnce. */
   readonly health = vi.fn<() => Promise<HealthState>>(() => Promise.reject(new Error('no health scripted')));
   private readonly real = new DaemonClient({ credential: 'test', leaving: { stayed: () => Promise.resolve() } });

@@ -1,4 +1,4 @@
-// What the stage shows, with no canvas (docs/plans/applications.md, Version 1, R66; the umbrella's R39 to R41): each
+// What the stage shows, with no canvas (docs/plans/archive/applications.md, Version 1, R66; the umbrella's R39 to R41): each
 // node at its place with its colour and whether it is busy, a line between two parties from their first message or
 // call (its weight rising one a message, to a bound), a burst a live message from sender to reader, and a stream a call
 // in flight from its agent to its model's dot. The stage (stage.ts) animates this; this file only decides it.

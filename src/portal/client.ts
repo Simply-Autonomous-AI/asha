@@ -19,12 +19,15 @@
 
 import { parseRefusal, uploadRefusalLine } from '../shared/lines.js';
 import { present } from '../shared/assert-present.js';
+import { isOpeningCode } from '../shared/opening-code.js';
 import { STOPPING_LINE, UNAUTHORIZED_LINE } from './messages.js';
 
 export { UNREACHABLE_LINE } from './messages.js';
 import {
+  API_CALL_MAX_MS,
   Routes,
   UPLOAD_REFUSALS,
+  type AppOpenResponse,
   type AppRunEvent,
   type AppRunRequest,
   type AppRunResponse,
@@ -70,6 +73,13 @@ export class PortalFailure extends Error {
   }
 }
 
+/** A streaming request: its method and body, and headers beyond the credential and the content type (`last-event-id`). */
+interface StreamInit {
+  readonly method: 'GET' | 'POST';
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
 /** What a stream's reading came to: the handler said it is done, the body ended first, or the caller aborted it. */
 export type StreamOutcome = 'done' | 'ended' | 'aborted';
 
@@ -78,6 +88,27 @@ export interface JsonAnswer<T> {
   readonly status: number;
   readonly body: T;
 }
+
+/**
+ * What an application's API call came to (chat step 9, R40): the application's own answer, whatever its status, or the
+ * daemon's own failure, which it marks with the header `asha-failure: 1` and a container can never set.
+ */
+export interface ApiAnswer {
+  /** True for an answer the daemon wrote as its own failure: its body is then design 5.11's failure. */
+  readonly marked: boolean;
+  readonly status: number;
+  /** The answer's JSON body; undefined for an answer that has none. */
+  readonly body: unknown;
+}
+
+/**
+ * How long an API call is waited for: the 15 s the daemon gives the application, and the 3 s of a JSON route more, so
+ * that the daemon's own `timeout` answers first and this bound is the page's last resort.
+ */
+export const API_CALL_WAIT_MS = API_CALL_MAX_MS + HEALTH_TIMEOUT_MS;
+
+/** The header that marks an answer on an application's API path as the daemon's own failure (R40). */
+const FAILURE_HEADER = 'asha-failure';
 
 /** An upload's answer (R8a): accepted, or a refusal of UPLOAD_REFUSALS as the CLI prints it. */
 export type UploadAnswer =
@@ -141,10 +172,17 @@ export class PageLeaving implements Leaving {
   }
 }
 
-/** A client's inputs: the page's credential, and its leaving. */
+/** A client's inputs: the page's credential, its leaving, and what it says of a refused credential. */
 export interface DaemonClientProps {
   readonly credential: string;
   readonly leaving: Leaving;
+  /**
+   * The line shown when the daemon refuses the credential (HTTP 401), where the page's own words are not the portal's
+   * UNAUTHORIZED_LINE: an application's page, which holds an application key that ends, says to open it again.
+   */
+  readonly unauthorizedLine?: string;
+  /** Told each time the daemon refuses the credential (HTTP 401): an application's page lets go of its key. */
+  readonly onUnauthorized?: () => void;
 }
 
 export class DaemonClient {
@@ -175,7 +213,10 @@ export class DaemonClient {
         detailOf({ path: pathOf(path), errorName: nameOf(error) }),
       );
     }
-    if (response.status === 401) throw new PortalFailure('unauthorized', UNAUTHORIZED_LINE);
+    if (response.status === 401) {
+      this.props.onUnauthorized?.();
+      throw new PortalFailure('unauthorized', this.props.unauthorizedLine ?? UNAUTHORIZED_LINE);
+    }
     return response;
   }
 
@@ -201,15 +242,17 @@ export class DaemonClient {
 
   /**
    * A JSON route (health, telemetry, state, a reset, a report), bounded by HEALTH_TIMEOUT_MS. `answers` lists the
-   * statuses the route answers as data (200, and 409 for a reset's refusal); any other is a failure.
+   * statuses the route answers as data (200, and 409 for a reset's refusal); any other is a failure. `boundMs` is a
+   * longer bound for a route that does work before it answers (an application setup's test search).
    */
   async json<T>(
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
     answers: readonly number[] = [200],
+    boundMs: number = HEALTH_TIMEOUT_MS,
   ): Promise<JsonAnswer<T>> {
-    const bound = bounded(HEALTH_TIMEOUT_MS);
+    const bound = bounded(boundMs);
     try {
       const response = await this.send(
         path,
@@ -229,7 +272,7 @@ export class DaemonClient {
         if (bound.signal.aborted)
           throw new PortalFailure(
             'report',
-            `✗ timeout: ${pathOf(path)} did not answer in ${String(HEALTH_TIMEOUT_MS)} ms\n`,
+            `✗ timeout: ${pathOf(path)} did not answer in ${String(boundMs)} ms\n`,
             'timeout',
             detailOf({ path: pathOf(path) }),
           );
@@ -247,10 +290,119 @@ export class DaemonClient {
     }
   }
 
+  /**
+   * One call to an application's API (chat step 9; design 5.6; R40), bounded by {@link API_CALL_WAIT_MS}: the answer
+   * whatever its status (a container's own 401 or 403 among them, the application's to read), told apart by the daemon's
+   * mark. Only a marked 401, the key's end, is the refused credential (`PortalFailure` `unauthorized`). `body` is the
+   * request's JSON text, already built and measured; `signal` ends the call, answered 'aborted'. A request that cannot
+   * be sent, or an answer cut short or too slow, is a failure as every route's is, naming the API and never what is
+   * under it.
+   */
+  async apiCall(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    options: { readonly body?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<ApiAnswer | 'aborted'> {
+    const { body, signal } = options;
+    // Read through a call: the type checker would otherwise keep the first check's narrowing past the awaits.
+    const callerAborted = (): boolean => signal?.aborted === true;
+    if (callerAborted()) return 'aborted';
+    const bound = bounded(API_CALL_WAIT_MS);
+    // One signal for the request, ended by the page's own bound or by the caller's.
+    const controller = new AbortController();
+    const stop = (): void => {
+      controller.abort();
+    };
+    signal?.addEventListener('abort', stop, { once: true });
+    bound.signal.addEventListener('abort', stop, { once: true });
+    try {
+      const response = await this.apiResponse(method, path, body, controller.signal, bound.signal, callerAborted);
+      if (response === 'aborted') return 'aborted';
+      const marked = response.headers.get(FAILURE_HEADER) === '1';
+      if (marked && response.status === 401) {
+        await response.body?.cancel();
+        this.props.onUnauthorized?.();
+        throw new PortalFailure('unauthorized', this.props.unauthorizedLine ?? UNAUTHORIZED_LINE);
+      }
+      const read = await DaemonClient.apiText(path, response, bound.signal, callerAborted);
+      if (read === 'aborted') return 'aborted';
+      // An answer that is not JSON throws SyntaxError: the page's exception, reported by its name alone.
+      return {
+        marked,
+        status: response.status,
+        body: read.text === '' ? undefined : (JSON.parse(read.text) as unknown),
+      };
+    } finally {
+      bound.clear();
+      signal?.removeEventListener('abort', stop);
+    }
+  }
+
+  /** The fetch of an API call: its response, 'aborted' for the caller's own end, or the failure of a request that fails. */
+  private async apiResponse(
+    method: string,
+    path: string,
+    body: string | undefined,
+    request: AbortSignal,
+    bound: AbortSignal,
+    callerAborted: () => boolean,
+  ): Promise<Response | 'aborted'> {
+    try {
+      return await fetch(path, {
+        method,
+        headers: this.headers(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(body === undefined ? {} : { body }),
+        signal: request,
+      });
+    } catch (error) {
+      if (callerAborted()) return 'aborted';
+      if (bound.aborted)
+        throw new PortalFailure(
+          'report',
+          `✗ timeout: ${pathOf(path)} did not answer in time\n`,
+          'timeout',
+          detailOf({ path: pathOf(path) }),
+        );
+      throw new PortalFailure(
+        'report',
+        `✗ request_failed: ${pathOf(path)} could not be sent (${nameOf(error)})\n`,
+        'request_failed',
+        detailOf({ path: pathOf(path), errorName: nameOf(error) }),
+      );
+    }
+  }
+
+  /** The text of an API call's answer, within the call's bound: 'aborted' for the caller's own end. */
+  private static async apiText(
+    path: string,
+    response: Response,
+    bound: AbortSignal,
+    callerAborted: () => boolean,
+  ): Promise<{ readonly text: string } | 'aborted'> {
+    try {
+      return { text: await response.text() };
+    } catch (error) {
+      if (callerAborted()) return 'aborted';
+      if (bound.aborted)
+        throw new PortalFailure(
+          'report',
+          `✗ timeout: ${pathOf(path)} did not answer in ${String(API_CALL_WAIT_MS)} ms\n`,
+          'timeout',
+          detailOf({ path: pathOf(path) }),
+        );
+      throw new PortalFailure(
+        'report',
+        `✗ stream_cut: ${pathOf(path)}'s answer was cut short (${nameOf(error)})\n`,
+        'stream_cut',
+        detailOf({ path: pathOf(path), errorName: nameOf(error) }),
+      );
+    }
+  }
+
   /** `send` for a stream (its fetch and the send-level failures): the response, or 'aborted' for the caller's own. */
   private async sendForStream(
     path: string,
-    init: { readonly method: 'GET' | 'POST'; readonly body?: unknown },
+    init: StreamInit,
     controllerSignal: AbortSignal,
     signal: AbortSignal | undefined,
     isIdle: () => boolean,
@@ -261,7 +413,10 @@ export class DaemonClient {
         path,
         {
           method: init.method,
-          headers: this.headers(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+          headers: this.headers({
+            ...init.headers,
+            ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+          }),
           ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
           signal: controllerSignal,
         },
@@ -332,7 +487,7 @@ export class DaemonClient {
    */
   async stream(
     path: string,
-    init: { readonly method: 'GET' | 'POST'; readonly body?: unknown },
+    init: StreamInit,
     onEvent: (raw: unknown) => boolean,
     signal?: AbortSignal,
     answers: readonly number[] = [],
@@ -378,9 +533,32 @@ export class DaemonClient {
     }
   }
 
-  /** `GET /v1/apps` (docs/plans/applications.md R58): the contract, the capabilities and the applications. */
+  /** `GET /v1/apps` (docs/plans/archive/applications.md R58): the contract, the capabilities and the applications. */
   async getApps(): Promise<AppsResponse> {
     return (await this.json<AppsResponse>('GET', Routes.apps)).body;
+  }
+
+  /**
+   * `POST /v1/apps/open` (docs/plans/chat.md R3, R36): a one-time opening code for `app`, working once and for 60 s, for
+   * `user` when one is named and this Mac's account otherwise. An application with an API takes no user: the daemon
+   * refuses one, so a caller names none for it. The code is checked to be one (64 lowercase hex characters) before it is
+   * handed on, and a failure's line names the route and the application, never the answer.
+   */
+  async openApp(app: string, user?: string): Promise<AppOpenResponse> {
+    const answer = await this.json<Partial<AppOpenResponse>>(
+      'POST',
+      Routes.appsOpen,
+      user === undefined ? { app } : { app, user },
+    );
+    const { code } = answer.body;
+    if (!isOpeningCode(code))
+      throw new PortalFailure(
+        'report',
+        `✗ bad_status: ${Routes.appsOpen} did not answer an opening code for ${app}\n`,
+        'bad_status',
+        detailOf({ path: Routes.appsOpen, status: answer.status }),
+      );
+    return { code };
   }
 
   /**
@@ -646,7 +824,10 @@ export class DaemonClient {
     }
     await response.body?.cancel();
     if (response.status === 204) return 'reported';
-    if (response.status === 401) return { line: UNAUTHORIZED_LINE };
+    if (response.status === 401) {
+      this.props.onUnauthorized?.();
+      return { line: this.props.unauthorizedLine ?? UNAUTHORIZED_LINE };
+    }
     return { line: `✗ the failure could not be reported to the daemon: it answered HTTP ${String(response.status)}\n` };
   }
 }
@@ -668,9 +849,16 @@ function bounded(ms: number): { readonly signal: AbortSignal; clear(): void } {
   };
 }
 
-/** A path without its query: what a report's detail may name. */
+/**
+ * An application's API (chat step 9): `/v1/apps/<slug>/api`, and what a path under it holds is the application's own
+ * (an id, a name), never named in a report or a line.
+ */
+const API_PATH = /^(\/v1\/apps\/[^/]+\/api)(?:\/|$)/;
+
+/** A path without its query, and an application's API's without what is under it: what a report's detail may name. */
 function pathOf(path: string): string {
-  return present(path.split('?')[0], 'path.split("?")[0]');
+  const bare = present(path.split('?')[0], 'path.split("?")[0]');
+  return API_PATH.exec(bare)?.[1] ?? bare;
 }
 
 /** An error's name, never its message (R6). */

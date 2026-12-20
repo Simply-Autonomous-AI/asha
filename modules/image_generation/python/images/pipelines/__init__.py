@@ -1,4 +1,4 @@
-"""The pipeline registry (docs/plans/image-generation.md R10): every rung of the two ladders, one module each, in the
+"""The pipeline registry (docs/plans/archive/image-generation.md R10): every rung of the two ladders, one module each, in the
 ladder's rank order, rank 1 first.
 
 Each module exposes `PIPELINE` (its id, the `pipeline` argument's value), `COMMAND` (`"generate"` or `"edit"`),
@@ -73,7 +73,7 @@ REVISIONS: dict[str, str] = {
 
 #: Catalogue entries no rung loads, which the daemon downloads and passes all the same (src/daemon/modules/ladder.ts
 #: rungDownloads: an entry no rung names is always wanted): BiRefNet, the background remover of P2's method (c)
-#: (docs/plans/film-crew.md R24a (c); its code vendored under vendor/birefnet), which the film-crew probe loads and the
+#: (docs/plans/archive/film-crew.md R24a (c); its code vendored under vendor/birefnet), which the film-crew probe loads and the
 #: server never does.
 UNLADDERED: tuple[str, ...] = ("birefnet",)
 

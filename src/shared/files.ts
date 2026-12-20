@@ -24,7 +24,7 @@ export const MAX_INLINE_PREVIEWS = 8;
 const PREVIEWABLE_IMAGE_PATTERN = /^.+\.(?:png|jpe?g)$/i;
 /** A name the portal plays as a video: an extension a browser plays from the bytes' own container (video-generation R20). */
 const PREVIEWABLE_VIDEO_PATTERN = /^.+\.(?:mp4|webm)$/i;
-/** A name the portal plays as a sound: a WAV, as R38's listening pieces and mixes are (docs/plans/film-crew.md R26). */
+/** A name the portal plays as a sound: a WAV, as R38's listening pieces and mixes are (docs/plans/archive/film-crew.md R26). */
 const PREVIEWABLE_AUDIO_PATTERN = /^.+\.wav$/i;
 
 /** An upload's own folder in the space: `upload-` and 64 random bits as 16 hex characters (R3a). */
@@ -52,7 +52,7 @@ export function isPreviewableImage(name: string): boolean {
   return PREVIEWABLE_IMAGE_PATTERN.test(name);
 }
 
-/** A previewable image's media type, by its extension (docs/plans/portal-agent-activity.md R1). */
+/** A previewable image's media type, by its extension (docs/plans/archive/portal-agent-activity.md R1). */
 export type PreviewImageType = 'image/png' | 'image/jpeg';
 
 /**
@@ -78,7 +78,7 @@ export function previewVideoType(name: string): PreviewVideoType {
   return /\.mp4$/i.test(name) ? 'video/mp4' : 'video/webm';
 }
 
-/** Whether the portal plays a returned file inline as a sound (docs/plans/film-crew.md R26): a `.wav`, by its name. */
+/** Whether the portal plays a returned file inline as a sound (docs/plans/archive/film-crew.md R26): a `.wav`, by its name. */
 export function isPreviewableAudio(name: string): boolean {
   return PREVIEWABLE_AUDIO_PATTERN.test(name);
 }
@@ -98,7 +98,7 @@ export function previewAudioType(name: string): PreviewAudioType {
  */
 export type PreviewMediaType = PreviewImageType | PreviewVideoType | PreviewAudioType;
 
-/** A name the portal's thread draws as text (docs/plans/film-crew.md R26): a Markdown document, by its extension. */
+/** A name the portal's thread draws as text (docs/plans/archive/film-crew.md R26): a Markdown document, by its extension. */
 const PREVIEWABLE_DOCUMENT_PATTERN = /^.+\.md$/i;
 /** The most bytes of a document the thread draws (film-crew R26); a longer one says how many remain. */
 export const DOCUMENT_PREVIEW_MAX_BYTES = 65_536;

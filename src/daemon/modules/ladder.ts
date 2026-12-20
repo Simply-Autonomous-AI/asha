@@ -1,4 +1,4 @@
-// A pack command's ladder at launch and at install (docs/plans/image-generation.md R3–R6): the memory a launch has for
+// A pack command's ladder at launch and at install (docs/plans/archive/image-generation.md R3–R6): the memory a launch has for
 // a laddered command's environment — the launch's memory rule's own arithmetic, deterministic, the same at launch and
 // at call — which rungs fit it, the refusal of one that does not, and which rungs' models an install downloads. Pure:
 // the machine's figures, the launch's residents and the cache's answer are given.
@@ -8,7 +8,7 @@ import type { OfferedLadder } from '../../shared/protocol.js';
 import type { VmAllocations } from '../container-runtime/index.js';
 import type { HostTiming } from './rung-timings.js';
 
-/** The system's share of the machine's memory, beside what the harness holds resident (docs/plans/nonneural-3d-modeler.md R11). */
+/** The system's share of the machine's memory, beside what the harness holds resident (docs/plans/archive/nonneural-3d-modeler.md R11). */
 export const SYSTEM_MEMORY_GIB = 4;
 
 /** Bytes in a GiB, 2^30. */
@@ -128,7 +128,7 @@ export type FreeAtLaunch =
   { readonly freeGiB: number; readonly heldGiB: number } | { readonly freeGiB: number; readonly container: true };
 
 /**
- * What a host environment's server still holds of the last call it completed (docs/plans/film-crew.md R33): the rung
+ * What a host environment's server still holds of the last call it completed (docs/plans/archive/film-crew.md R33): the rung
  * that call named, at its declared peak, beside the environment's own floor (`memoryGiB`). A pipeline stays loaded in
  * its server after its call, so another environment's rung has that much less than the launch's budget says.
  */

@@ -1,4 +1,4 @@
-// The vitest reporter of the gate's vitest steps (docs/plans/gate-modes.md R11): keeps one JSON file, named by
+// The vitest reporter of the gate's vitest steps (docs/plans/archive/gate-modes.md R11): keeps one JSON file, named by
 // ASHA_GATE_PROGRESS, current as the run goes — files done of total, tests passed, failed and skipped, the failures and
 // the errors outside tests — which the runner reads for its page (R5) and its digests (R3). The decisions are plain
 // functions over a GateProgress; the class only feeds them vitest's events and writes the file.

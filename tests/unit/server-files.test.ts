@@ -6,24 +6,26 @@
 // tests/unit/channel.test.ts ("Channel spans").
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { NoAgentToRead, type AgentSupervisor } from '../../src/daemon/agents/index.js';
+import type { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { ContainerRuntimeError } from '../../src/daemon/container-runtime/index.js';
 import { FileUserLedger } from '../../src/daemon/channel/index.js';
 import { UnknownRecipe } from '../../src/daemon/definitions/index.js';
 import { savedFiles as fillOf } from '../../src/daemon/agents/persisted.js';
+import { HELD_MS, type HeldUploads } from '../../src/daemon/files/held.js';
 import {
   downloadBoundMs,
   type ChannelFileSpaces,
   type DownloadResult,
   type DownloadSink,
 } from '../../src/daemon/files/index.js';
+import { makeThumbnail } from '../../src/daemon/cloud/thumbnail.js';
 import { SavedDownloads } from '../../src/daemon/files/saved.js';
 import type { LogFields } from '../../src/daemon/log.js';
 import type { DaemonServerProps } from '../../src/daemon/server.js';
@@ -169,14 +171,15 @@ const VOLUME = 'asha-abcd1234-0123abcd-lab';
 const HOLDER = `${VOLUME}-files`;
 /** The spaces' labels (16 random bytes each), the upload's folder (8) and id (16), and a returned file's id (16). */
 const LAB_LABEL = '1a'.repeat(16);
-const OTHER_LABEL = '2b'.repeat(16);
 const FOLDER_HEX = '0123456789abcdef';
 const FOLDER = `upload-${FOLDER_HEX}`;
 const UPLOAD = 'fedcba98765432100123456789abcdef';
+/** The id the space keeps its copy by until the message is posted. */
+const PLACED = '00112233445566778899aabbccddeeff';
 const FILE_ID = '0f'.repeat(16);
-/** The randomBytes sizes of a space's label, an upload's folder and its id: what the file spaces ask for, in order. */
+/** The randomBytes sizes of a space's label and of a file's copy into it (its folder, its id), in order; a kept upload's id is LABEL_BYTES' size. */
 const LABEL_BYTES = [16];
-const UPLOAD_BYTES = [[8], [16]];
+const PLACED_BYTES = [[8], [16]];
 const shaOf = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 /** A space's own record of its creation (files-spaces.test.ts verifies the creation's calls). */
 const created = (channel: string, volume: string) => ({
@@ -209,17 +212,14 @@ const upload = (query: string, bytes: Buffer, type = 'application/octet-stream')
     body: bytes,
   });
 
-/** An upload of the one file `a` (content "a") to lab by alice, drawing FOLDER and UPLOAD: its 200 answer, checked. */
+/** The one file `a` (content "a") sent to `channel` by alice, kept as UPLOAD: its 200 answer, checked. */
 async function uploadedA(channel = 'lab'): Promise<void> {
-  drawing(FOLDER_HEX, UPLOAD);
+  drawing(UPLOAD);
   expect(
     await answered(
       await upload(`channel=${channel}&user=alice`, uploadBody([{ name: 'a', content: Buffer.from('a') }])),
     ),
-  ).toEqual({
-    status: 200,
-    body: { upload: UPLOAD, files: [{ name: 'a', path: `/channel/${FOLDER}/a`, size: 1, sha256: shaOf('a') }] },
-  });
+  ).toEqual({ status: 200, body: { upload: UPLOAD, files: [{ name: 'a', size: 1, sha256: shaOf('a') }] } });
 }
 
 /** The runtime calls of one accepted upload into lab's space: its measurement and its copy (R3a). */
@@ -245,30 +245,28 @@ const ONLINE_SINK = {
   resent: expect.any(Function) as unknown,
 };
 
-describe('the upload route (R3a, A4)', () => {
-  it('copies the files into the space and answers their paths; a conversation naming the upload delivers them as attachments', async () => {
+describe('the upload route (R3a, A4; applications R81a)', () => {
+  it('keeps the files, whoever is on the channel, making nothing; the conversation naming the upload copies them into the space and delivers them', async () => {
     // The channel's clock, and the file spaces', pinned: the message's `at` is a literal.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-22T12:00:00.000Z') });
     h = await serverHarness({});
-    await spaceReady('lab', LAB_LABEL);
-    drawing(FOLDER_HEX, UPLOAD);
+    drawing(UPLOAD);
     const response = await upload(
       'channel=lab&user=alice',
       uploadBody([{ name: 'notes.txt', content: Buffer.from('n\n') }]),
     );
-    const path = `/channel/${FOLDER}/notes.txt`;
     expect(await answered(response)).toEqual({
       status: 200,
-      body: { upload: UPLOAD, files: [{ name: 'notes.txt', path, size: 2, sha256: shaOf('n\n') }] },
+      body: { upload: UPLOAD, files: [{ name: 'notes.txt', size: 2, sha256: shaOf('n\n') }] },
     });
-    // What the copy wrote, and where: the answered path's folder and file, the agents' 1000:1000, the file 0644.
-    expect([...present(h.runtime.volumes.get(VOLUME), 'the lab volume').entries]).toEqual([
-      [FOLDER, { type: 'dir', owner: '1000:1000' }],
-      [`${FOLDER}/notes.txt`, { type: 'file', content: Buffer.from('n\n'), owner: '1000:1000', mode: 0o644 }],
-    ]);
+    // Nobody was on the channel, and it has no space: none is made for it.
+    expect([h.runtime.calls, h.files.exists('lab')]).toEqual([[], false]);
+    await spaceReady('lab', LAB_LABEL);
+    const path = `/channel/${FOLDER}/notes.txt`;
     const lab = h.channels.get('lab');
     const delivered: unknown[] = [];
     lab.join('hewo', { deliver: (d) => delivered.push(d.message), deliveryTimeoutMs: 60_000 });
+    drawing(FOLDER_HEX, PLACED);
     const conversation = await post({
       channel: 'lab',
       user: 'alice',
@@ -292,197 +290,252 @@ describe('the upload route (R3a, A4)', () => {
     // Its stream up to posted is posted alone: hewo-1 holds the delivery, unacknowledged.
     expect(await readUntil(conversation, 'posted')).toEqual([{ type: 'posted', message, working: ['hewo-1'] }]);
     expect(delivered).toEqual([message]);
-    expect(h.logger.entries).toEqual([
-      created('lab', VOLUME),
-      { level: 'info', event: 'channel.joined', fields: { channel: 'lab', handle: 'hewo-1' } },
-      { level: 'info', event: 'channel.user_online', fields: { channel: 'lab', user: 'alice' } },
-      {
-        level: 'info',
-        event: 'channel.posted',
-        fields: { channel: 'lab', id: 'id1', conversation: 'id1', from: 'alice', to: null, kind: 'input', length: 22 },
-      },
-      {
-        level: 'info',
-        event: 'files.attached',
-        fields: { user: 'alice', channel: 'lab', agents: ['hewo-1'], name: 'notes.txt', size: 2, sha256: shaOf('n\n') },
-      },
-      {
-        level: 'info',
-        event: 'conversation.started',
-        fields: { channel: 'lab', conversation: 'id1', recipe: null },
-      },
+    // What the copy wrote, and where: the attachment's folder and file, the agents' 1000:1000, the file 0644.
+    expect([...present(h.runtime.volumes.get(VOLUME), 'the lab volume').entries]).toEqual([
+      [FOLDER, { type: 'dir', owner: '1000:1000' }],
+      [`${FOLDER}/notes.txt`, { type: 'file', content: Buffer.from('n\n'), owner: '1000:1000', mode: 0o644 }],
     ]);
-    // The upload's measurement and copy, and nothing after: a used upload is kept, never rolled back.
+    // It goes with that one message: the kept copy is gone.
+    await h.logged('files.held_removed');
+    expect(await h.uploads.find('lab', 'alice', UPLOAD)).toBeUndefined();
+    // Beside the test's own hang-up, which the log may hold before the removal or after it.
+    const logged = h.logger.entries.filter((entry) => entry.event !== 'conversation.closed');
+    expect(logged.map((entry) => [entry.event, entry.fields['why']])).toEqual([
+      ['files.held', undefined],
+      ['files.space_created', undefined],
+      ['channel.joined', undefined],
+      ['channel.user_online', undefined],
+      ['channel.posted', undefined],
+      ['files.attached', undefined],
+      ['conversation.started', undefined],
+      ['files.held_removed', 'sent'],
+    ]);
+    // The copy's measurement and its one copy, and nothing after: a used copy is kept, never rolled back.
     expect(h.runtime.calls).toEqual(UPLOAD_CALLS);
-    expect(vi.mocked(randomBytes).mock.calls).toEqual([LABEL_BYTES, ...UPLOAD_BYTES]);
+    expect(vi.mocked(randomBytes).mock.calls).toEqual([LABEL_BYTES, LABEL_BYTES, ...PLACED_BYTES]);
   });
 
   it.each([
-    ['an unknown upload id', 'unknown', `attachments ${'f'.repeat(32)} is unknown, expired or already used`],
-    ['an id already used', 'used', `attachments ${UPLOAD} is unknown, expired or already used`],
-    ["another channel's id", 'other', `attachments ${UPLOAD} was uploaded to another channel`],
-  ] as const)(
-    'a conversation naming %s is refused 400 with its own reason, nothing posted, logged or rolled back, and channel.users() does not hold its user',
-    async (_label, which, error) => {
+    ['an unknown upload id', 'f'.repeat(32), 'alice', 'lab'],
+    ["another channel's id", UPLOAD, 'alice', 'other'],
+    ["another person's id", UPLOAD, 'bea', 'lab'],
+  ])(
+    'a conversation naming %s is refused 400 upload_gone, nothing posted or copied, the upload as it was, and channel.users() does not hold its user',
+    async (_label, id, user, channel) => {
       h = await serverHarness({});
-      await spaceReady('lab', LAB_LABEL);
-      await spaceReady('other', OTHER_LABEL);
-      await uploadedA(which === 'other' ? 'other' : 'lab');
-      if (which === 'used') {
-        expect(h.files.claim('lab', UPLOAD)).toEqual({
-          ok: true,
-          attachments: [{ path: `/channel/${FOLDER}/a`, size: 1, sha256: shaOf('a') }],
-        });
-        h.files.used('lab', UPLOAD, { user: 'alice', agents: [] });
-      }
-      const calls = [...h.runtime.calls];
-      const id = which === 'unknown' ? 'f'.repeat(32) : UPLOAD;
-      expect(await answered(await post({ channel: 'lab', user: 'alice', message: 'hi', attachments: id }))).toEqual({
+      await spaceReady(channel, LAB_LABEL);
+      await uploadedA();
+      h.logger.entries.length = 0;
+      expect(await answered(await post({ channel, user, message: 'hi', attachments: id }))).toEqual({
         status: 400,
-        body: { error },
+        body: {
+          error: `attachments ${id} is no file this server keeps of yours for channel ${channel}`,
+          reason: 'upload_gone',
+        },
       });
-      expect(h.channels.get('lab').users()).toEqual([]);
-      // The whole log is the two spaces' creation and the used upload's use: the refused post logged nothing, and
-      // asked the runtime for nothing — no rollback of an upload it did not claim.
-      expect(h.logger.entries).toEqual([
-        created('lab', VOLUME),
-        created('other', 'asha-abcd1234-0123abcd-other'),
-        ...(which === 'used'
-          ? [
-              {
-                level: 'info',
-                event: 'files.attached',
-                fields: { user: 'alice', channel: 'lab', agents: [], name: 'a', size: 1, sha256: shaOf('a') },
-              },
-            ]
-          : []),
-      ]);
-      expect(h.runtime.calls).toEqual(calls);
-      expect(vi.mocked(randomBytes).mock.calls).toEqual([LABEL_BYTES, LABEL_BYTES, ...UPLOAD_BYTES]);
+      expect([h.channels.get(channel).users(), h.logger.entries, h.runtime.calls]).toEqual([[], [], []]);
+      expect((await h.uploads.find('lab', 'alice', UPLOAD))?.id).toBe(UPLOAD);
     },
   );
 
-  it('a conversation naming a valid upload and an unknown recipe fails its stream, and the upload is rolled back', async () => {
+  it('a conversation naming a valid upload and an unknown recipe fails its stream, nothing copied, and the upload goes', async () => {
     const ensureOnline = vi.fn<AgentSupervisor['ensureOnline']>(() => Promise.reject(new UnknownRecipe('nope')));
     h = await serverHarness({ ensureOnline });
-    await spaceReady('lab', LAB_LABEL);
     await uploadedA();
-    const response = await post({
-      channel: 'lab',
-      user: 'alice',
-      recipe: 'nope',
-      message: 'hi',
-      attachments: UPLOAD,
-    });
+    const response = await post({ channel: 'lab', user: 'alice', recipe: 'nope', message: 'hi', attachments: UPLOAD });
     expect(await events(response)).toEqual([
       { type: 'error', reason: 'unknown_recipe', detail: 'no recipe named "nope" (no recipes/nope.json)' },
     ]);
     expect(ensureOnline.mock.calls).toEqual([['nope', h.channels.get('lab'), ONLINE_SINK, {}]]);
-    // Rolled back before the stream's end was written: the rollback's own microtasks run before any byte is sent.
-    expect(h.runtime.rollbacks).toEqual([{ volume: VOLUME, image: IMAGE, folder: FOLDER }]);
-    expect(h.runtime.calls).toEqual([...UPLOAD_CALLS, `rollback ${VOLUME} ${FOLDER}`]);
-    expect(h.logger.entries).toEqual([
-      created('lab', VOLUME),
-      { level: 'info', event: 'channel.user_online', fields: { channel: 'lab', user: 'alice' } },
-      {
-        level: 'error',
-        event: 'conversation.agent_unavailable',
-        fields: {
-          channel: 'lab',
-          recipe: 'nope',
-          to: null,
-          reason: 'unknown_recipe',
-          error: new UnknownRecipe('nope'),
-        },
-      },
-      { level: 'info', event: 'files.upload_rolled_back', fields: { channel: 'lab', folder: FOLDER, why: 'refused' } },
-    ]);
-    expect(h.files.table('lab')).toEqual([]);
-    expect(h.channels.get('lab').users()).toEqual([]);
+    expect((await h.logged('files.held_removed')).fields).toEqual({
+      channel: 'lab',
+      files: 1,
+      bytes: 1,
+      why: 'refused',
+    });
+    expect([h.runtime.calls, h.channels.get('lab').users()]).toEqual([[], []]);
   });
 
-  it('a conversation whose user= is refused rolls its claimed upload back', async () => {
+  it("with nobody on the channel the message is refused in words, and on an application's the file waits for the next one", async () => {
     h = await serverHarness({});
-    await spaceReady('lab', LAB_LABEL);
-    await uploadedA();
+    await uploadedA('app-x');
+    const say = async () =>
+      events(await post({ channel: 'app-x', user: 'alice', message: 'make it red', attachments: UPLOAD }));
+    const nobody = {
+      type: 'error',
+      reason: 'attachment_failed',
+      detail: 'nobody is on channel app-x to read the file: start an agent or a team there, then send it again',
+    };
+    expect([await say(), await say()]).toEqual([[nobody], [nobody]]);
+    expect(h.channels.get('app-x').users()).toEqual([]);
+    expect((await h.uploads.find('app-x', 'alice', UPLOAD))?.sent).toBe(false);
+    expect(h.logger.entries.filter((entry) => entry.level !== 'info')).toEqual(
+      Array.from({ length: 2 }, () => ({
+        level: 'warn',
+        event: 'conversation.attachment_failed',
+        fields: { channel: 'app-x', why: nobody.detail },
+      })),
+    );
+  });
+
+  it('nor is one left to a space its agents have left: refused in the same words', async () => {
+    h = await serverHarness({});
+    await uploadedA('app-x');
+    await spaceReady('app-x', LAB_LABEL);
     expect(
-      await answered(await post({ channel: 'lab', user: 'Bad User', message: 'hi', attachments: UPLOAD })),
-    ).toEqual({
-      status: 400,
-      body: {
-        error:
-          '"Bad User" cannot be a user ID: a user ID is 1 to 32 characters: a lowercase letter, then lowercase letters, digits or hyphens',
-      },
+      await events(await post({ channel: 'app-x', user: 'alice', message: 'make it red', attachments: UPLOAD })),
+    ).toMatchObject([{ type: 'error', reason: 'attachment_failed' }]);
+    expect(h.runtime.calls).toEqual([]);
+  });
+
+  // The relay gives up on a request with no head within 10 s, and a large file takes longer than that to copy.
+  it('answers its head at once, before the file is copied; hung up on meanwhile, nothing is posted and the copy goes', async () => {
+    h = await serverHarness({}, { heartbeatMs: 60_000 });
+    await uploadedA('app-x');
+    await spaceReady('app-x', LAB_LABEL);
+    const channel = h.channels.get('app-x');
+    channel.join('hewo', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+    const posted = vi.spyOn(channel, 'postToConversation');
+    const copied = Promise.withResolvers<undefined>();
+    const copying = Promise.withResolvers<undefined>();
+    h.runtime.onCopyIn = async () => {
+      copying.resolve(undefined);
+      await copied.promise;
+      return undefined;
+    };
+    drawing(FOLDER_HEX, PLACED);
+    const response = await post({ channel: 'app-x', user: 'alice', message: 'make it red', attachments: UPLOAD });
+    expect(response.status).toBe(200);
+    await copying.promise;
+    await response.body?.cancel();
+    await vi.waitFor(() => {
+      expect(h?.activity).toEqual({ begun: 2, ended: 2 });
     });
-    // Rolled back before the 400 was sent (server.ts claimConversationUser): the rollback's own microtasks run first.
-    expect(h.runtime.rollbacks).toEqual([{ volume: VOLUME, image: IMAGE, folder: FOLDER }]);
-    expect(h.runtime.calls).toEqual([...UPLOAD_CALLS, `rollback ${VOLUME} ${FOLDER}`]);
-    expect(h.logger.entries).toEqual([
-      created('lab', VOLUME),
-      { level: 'info', event: 'files.upload_rolled_back', fields: { channel: 'lab', folder: FOLDER, why: 'refused' } },
+    copied.resolve(undefined);
+    await h.logged('files.upload_rolled_back');
+    expect(posted.mock.calls).toEqual([]);
+    expect((await h.uploads.find('app-x', 'alice', UPLOAD))?.sent).toBe(false);
+  });
+
+  it('a copy that throws refuses the message in words, logged with its error', async () => {
+    h = await serverHarness({});
+    await uploadedA();
+    await spaceReady('lab', LAB_LABEL);
+    h.channels.get('lab').join('hewo', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+    const error = new Error('spawn docker ENOENT');
+    vi.spyOn(h.files, 'upload').mockRejectedValue(error);
+    expect(await events(await post({ channel: 'lab', user: 'alice', message: 'hi', attachments: UPLOAD }))).toEqual([
+      {
+        type: 'error',
+        reason: 'attachment_failed',
+        detail:
+          "a could not be given to the team: copy_failed; the server's log says why. Send it again, or attach it again",
+      },
     ]);
-    expect(h.files.table('lab')).toEqual([]);
+    expect(h.logger.entries).toContainEqual({
+      level: 'error',
+      event: 'conversation.attachment_failed',
+      fields: { channel: 'lab', error },
+    });
+    expect((await h.logged('files.held_removed')).fields['why']).toBe('refused');
+  });
+
+  // The website's page shows these words: a read error names the kept file's place on this computer.
+  it('a kept file that cannot be read refuses the message by its name, its path in the log alone', async () => {
+    h = await serverHarness({});
+    await uploadedA();
+    await spaceReady('lab', LAB_LABEL);
+    h.channels.get('lab').join('hewo', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+    const path = join(h.uploadsDir, 'lab', UPLOAD, '0');
+    await rm(path);
+    drawing(FOLDER_HEX, PLACED);
+    expect(await events(await post({ channel: 'lab', user: 'alice', message: 'hi', attachments: UPLOAD }))).toEqual([
+      {
+        type: 'error',
+        reason: 'attachment_failed',
+        detail:
+          "a could not be given to the team: body_short; the server's log says why. Send it again, or attach it again",
+      },
+    ]);
+    const refused = h.logger.entries.find((entry) => entry.event === 'files.refused');
+    expect((refused?.fields['error'] as Error).message).toContain(path);
+  });
+
+  it("a space that refuses the copy refuses the message in its words, nothing posted; an application's file stays, and goes with the next", async () => {
+    h = await serverHarness({});
+    await uploadedA('app-x');
+    await spaceReady('app-x', LAB_LABEL);
+    h.channels.get('app-x').join('hewo', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+    h.runtime.diskFreeBytes = 1_000;
+    const message = { channel: 'app-x', user: 'alice', message: 'make it red', attachments: UPLOAD };
+    expect(await events(await post(message))).toEqual([
+      {
+        type: 'error',
+        reason: 'attachment_failed',
+        detail:
+          "a could not be given to the team: asha's VM disk has 0.00 GB free, and taking this 0.00 GB upload needs 1.07 GB: free some space in it and try again",
+      },
+    ]);
+    h.runtime.diskFreeBytes = 100_000_000_000;
+    drawing(FOLDER_HEX, PLACED);
+    const posted = await readUntil(await post(message), 'posted');
+    expect(posted).toMatchObject([
+      { type: 'posted', message: { attachments: [{ path: `/channel/${FOLDER}/a`, size: 1, sha256: shaOf('a') }] } },
+    ]);
+    // Nor does the copy that was refused keep it past its day.
+    await vi.waitFor(async () => {
+      expect((await h?.uploads.find('app-x', 'alice', UPLOAD))?.sent).toBe(true);
+    });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + HELD_MS + 1 });
+    drawing('e'.repeat(32));
+    await upload('channel=lab&user=alice', uploadBody([{ name: 'b', content: Buffer.from('b') }]));
+    expect((await h.logged('files.held_removed')).fields).toEqual({
+      channel: 'app-x',
+      files: 1,
+      bytes: 1,
+      why: 'expired',
+    });
+  });
+
+  it("on an application's channel one upload goes with every message that names it, each copied in anew (applications R82)", async () => {
+    h = await serverHarness({});
+    await uploadedA('app-x');
+    await spaceReady('app-x', LAB_LABEL);
+    h.channels.get('app-x').join('hewo', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+    const paths: unknown[] = [];
+    for (const [n, text] of ['make it red', 'now blue'].entries()) {
+      drawing(String(n).repeat(16), String(n).repeat(32));
+      const [posted] = (await readUntil(
+        await post({ channel: 'app-x', user: 'alice', message: text, attachments: UPLOAD }),
+        'posted',
+      )) as { readonly message: { readonly attachments: readonly { readonly path: string }[] } }[];
+      paths.push(posted?.message.attachments.map((each) => each.path));
+    }
+    expect(paths).toEqual([[`/channel/upload-${'0'.repeat(16)}/a`], [`/channel/upload-${'1'.repeat(16)}/a`]]);
+    await vi.waitFor(async () => {
+      expect((await h?.uploads.find('app-x', 'alice', UPLOAD))?.sent).toBe(true);
+    });
   });
 
   it.each([
     [
-      'no space',
-      'channel=lab&user=alice',
-      'application/octet-stream',
-      409,
-      {
-        error: 'channel lab has no file space in this daemon run: make it ready first (POST /v1/channel/space)',
-        reason: 'no_space',
-      },
-    ],
-    [
       'a bad channel',
       'channel=Lab&user=alice',
       'application/octet-stream',
-      400,
       { error: 'channel must be a channel name (/^[a-z][a-z0-9-]{0,31}$/)' },
     ],
     [
       'a bad user',
       'channel=lab&user=user-x-1',
       'application/octet-stream',
-      400,
       { error: 'user: only an issued ID (user-<n>) may end in -<number>' },
     ],
-    [
-      'JSON',
-      'channel=lab&user=alice',
-      'application/json',
-      400,
-      { error: 'an upload is sent as application/octet-stream' },
-    ],
-  ] as const)('%s: %s is refused %s with its own error, nothing copied', async (_label, query, type, status, body) => {
+    ['JSON', 'channel=lab&user=alice', 'application/json', { error: 'an upload is sent as application/octet-stream' }],
+  ] as const)('%s: %s is refused 400 with its own error, nothing kept or logged', async (_label, query, type, body) => {
     h = await serverHarness({});
     const response = await upload(query, uploadBody([{ name: 'a', content: Buffer.from('a') }]), type);
-    expect(await answered(response)).toEqual({ status, body });
-    expect(h.runtime.copyIns).toEqual([]);
-    expect(h.runtime.calls).toEqual([]);
-    // The whole log. The route's three checks refuse before the file spaces see the upload: nothing is logged (a 400
-    // is logged by nothing). No space refuses it there, logged, after its manifest was read; the rest of the body is
-    // then drained, after the answer (R8b): the whole body came in its one write, so the drain itself reads nothing.
-    if (status === 409) await h.logged('files.body_drained');
-    expect(h.logger.entries).toEqual(
-      status === 409
-        ? [
-            {
-              level: 'error',
-              event: 'files.refused',
-              fields: { channel: 'lab', reason: 'no_space', name: null, error: new Error(body.error) },
-            },
-            {
-              level: 'info',
-              event: 'files.body_drained',
-              fields: { channel: 'lab', status: 409, bytes: 0, outcome: 'ended' },
-            },
-          ]
-        : [],
-    );
-    expect(vi.mocked(randomBytes).mock.calls).toEqual([]);
+    expect(await answered(response)).toEqual({ status: 400, body });
+    expect([h.runtime.calls, h.logger.entries, vi.mocked(randomBytes).mock.calls]).toEqual([[], [], []]);
   });
 });
 
@@ -534,31 +587,6 @@ describe('the space route (R3a, R7; A4)', () => {
     ]);
     expect(prepareSpace.mock.calls).toEqual([
       [h.channels.get('lab'), 'r', { phase: expect.any(Function) as unknown }, { coding: 'mid-model' }],
-    ]);
-  });
-
-  it('ends with error bad_request for a channel with no agent and no recipe, logged at warn', async () => {
-    const prepareSpace = vi.fn<AgentSupervisor['prepareSpace']>((channel) =>
-      Promise.reject(new NoAgentToRead(channel.name)),
-    );
-    h = await serverHarness({ prepareSpace });
-    const response = await h.request(Routes.channelSpace, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ channel: 'lab' }),
-    });
-    expect(await events(response)).toEqual([
-      { type: 'error', reason: 'bad_request', detail: 'no agent on channel lab to read the file' },
-    ]);
-    expect(prepareSpace.mock.calls).toEqual([
-      [h.channels.get('lab'), undefined, { phase: expect.any(Function) as unknown }, {}],
-    ]);
-    expect(h.logger.entries).toEqual([
-      {
-        level: 'warn',
-        event: 'files.space_refused',
-        fields: { channel: 'lab', detail: 'no agent on channel lab to read the file' },
-      },
     ]);
   });
 
@@ -770,6 +798,63 @@ describe('the download route (R12a, A6)', () => {
     ]);
   });
 
+  // The stage run stg-mxir4fwr-328da7 (2026-12-11) logged a returned picture's download as an error though nothing
+  // failed: the daemon's own thumbnail check reads a picture's first bytes over this route, and hangs up.
+  it('a reader that takes the first bytes and hangs up, as the thumbnail check does, is logged files.download_ended at info, no error', async () => {
+    await returned();
+    const server = present(h, 'h');
+    // Larger than the sockets between them hold, so the route is still sending when the reader hangs up.
+    const picture = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(16_000_000),
+    ]);
+    present(server.runtime.volumes.get(VOLUME), 'the lab volume').entries.set('big.png', {
+      type: 'file',
+      content: picture,
+      owner: '1000:1000',
+      mode: 0o644,
+    });
+    const id = 'b'.repeat(32);
+    drawing(id);
+    await server.files.returnFiles({
+      channel: 'lab',
+      conversation: 'c',
+      user: 'alice',
+      handle: 'hewo-1',
+      paths: ['/channel/big.png'],
+    });
+    const before = server.logger.entries.length;
+    const thumbnails = new RecordingLogger();
+    const made = await makeThumbnail(
+      {
+        // No image: the check of the first bytes is the only read.
+        image: () => Promise.resolve(null),
+        runner: { run: () => Promise.reject(new Error('no container is started here')) },
+        logger: thumbnails,
+        name: () => 'unused',
+      },
+      {
+        id,
+        type: 'image/png',
+        size: picture.length,
+        open: async function* () {
+          const response = await server.request(`${Routes.channelFiles}/${id}`);
+          yield* present(response.body, 'the body') as unknown as AsyncIterable<Uint8Array>;
+        },
+      },
+    );
+    // The check passed: it went on to the image, so it read a PNG's signature.
+    expect(made).toEqual({ kind: 'none', code: 'unavailable' });
+    // How much the sockets took before the hang-up is the machine's: more than the signature, less than the file.
+    const { sent, ...ended } = (await server.logged('files.download_ended')).fields;
+    expect(ended).toEqual({ channel: 'lab', name: 'big.png', size: picture.length });
+    expect(sent).toBeGreaterThanOrEqual(12);
+    expect(sent).toBeLessThan(picture.length);
+    expect(server.logger.entries.slice(before).map(({ level, event }) => [level, event])).toEqual([
+      ['info', 'files.download_ended'],
+    ]);
+  });
+
   // image-generation R39 (the short review of 2026-12-06, R1-COVERAGE-001): the saved files of a channel with no space
   // are asked only when the spaces answer `unknown` — once, with the id — never after a refusal, and what they stream
   // is the answer.
@@ -937,7 +1022,7 @@ describe('the download route (R12a, A6)', () => {
   });
 });
 
-describe('the delete route (docs/plans/files-delete-rename.md R14, R17, R18, R20; A8)', () => {
+describe('the delete route (docs/plans/archive/files-delete-rename.md R14, R17, R18, R20; A8)', () => {
   const RESULT_SHA = shaOf('the result\n');
   /** A recording stand-in for the saved files: each delete asked and each live delete recorded. */
   function savedStub(
@@ -1181,7 +1266,7 @@ describe("an agent's reply with files (R12, A6)", () => {
     expect(h.logger.entries).toEqual([]);
   });
 
-  // docs/plans/film-crew.md R32a.
+  // docs/plans/archive/film-crew.md R32a.
   it('a reply the allowance has no room for is 409 {error, reason: returned_full, file, rule}, nothing posted', async () => {
     const isAgentToken = vi.fn<AgentSupervisor['isAgentToken']>(() => true);
     const rule =
@@ -1372,17 +1457,17 @@ describe('conversation.closed (found by agent-files A9, 2026-09-30)', () => {
 
 describe('a handler failure logs the path, never the query (completion review, finding 4)', () => {
   it('an upload whose handler throws: 500, and http.handler_failed carries /v1/channel/files without its user=', async () => {
-    const files = {
-      upload: vi.fn<ChannelFileSpaces['upload']>(() => Promise.reject(new Error('a defect in the handler'))),
+    const uploads = {
+      take: vi.fn<HeldUploads['take']>(() => Promise.reject(new Error('a defect in the handler'))),
     };
-    h = await serverHarness({}, { files: files as never });
+    h = await serverHarness({}, { uploads: uploads as never });
     const response = await upload(
       'channel=lab&user=alice-smith',
       uploadBody([{ name: 'a.txt', content: Buffer.from('a') }]),
     );
     expect(await answered(response)).toEqual({ status: 500, body: { error: 'internal error; see the daemon log' } });
     // The route passed the query's channel and user, and the request as the body.
-    expect(files.upload.mock.calls).toEqual([
+    expect(uploads.take.mock.calls).toEqual([
       [{ channel: 'lab', user: 'alice-smith', body: expect.any(IncomingMessage) as unknown }],
     ]);
     // The whole log: one http.handler_failed, its url the path alone — never the query that holds the user.

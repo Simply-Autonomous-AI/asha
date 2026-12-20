@@ -1,4 +1,4 @@
-// What the coding team's two studio files share (docs/plans/coding-team.md R30, R31; A30, A31): the pack's state as
+// What the coding team's two studio files share (docs/plans/archive/coding-team.md R30, R31; A30, A31): the pack's state as
 // the tree holds it, a fresh demo repository set as the team's folder with R29's watch around it, and a case run read
 // back into evals/coding-team/score.ts's observation — the reply, the user's repository, the tip's files, the hidden
 // test and the coverage command run on the tip in a container of asha's VM with no network (the model's code never runs

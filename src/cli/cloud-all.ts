@@ -1,4 +1,4 @@
-// `asha --cloud all on|off` (docs/plans/cloud-connect-all.md R1 to R5): every Cloud Connect switch of a bound server
+// `asha --cloud all on|off` (docs/plans/archive/cloud-connect-all.md R1 to R5): every Cloud Connect switch of a bound server
 // in one command. It stores nothing itself: each step is the function the switch's own command runs, given by the
 // caller, so every text printed, every question asked and every agreement recorded is that command's. `on` covers
 // live, channels, telemetry, file storage, apps and sharing (the owner's answer (b) to `cloud-all-includes-sharing`,

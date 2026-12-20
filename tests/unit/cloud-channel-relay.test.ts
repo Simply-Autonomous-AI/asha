@@ -1,13 +1,13 @@
 // Cloud Connect 3's channel relay against a fake daemon that records each request (the web plan
 // cloud-connect-live-channels.md; R2, R3, R5, R8–R14, R27, R29–R33, R37; A1, A3–A6, A13, A14).
 
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AGREEMENT_NUMBER, storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import {
   CONTROL_ROUTES,
   LoopbackControl,
@@ -22,9 +22,7 @@ import { FILES_AGREEMENT_NUMBER } from '../../src/daemon/cloud/artifacts-setting
 import type { UploadRequest } from '../../src/daemon/cloud/artifacts-cloud.js';
 import { readFile } from 'node:fs/promises';
 import {
-  AGREEMENT_NUMBER,
   ChannelFiles,
-  agreementText,
   channelHistory,
   HISTORY_TAIL_BYTES,
   sayUserProblem,
@@ -176,7 +174,7 @@ function message(over: Record<string, unknown>): Record<string, unknown> {
 const AGREED: ChannelSettings = {
   hostId: 'h',
   mode: 'on',
-  agreement: { number: AGREEMENT_NUMBER, at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
+  agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
   user: 'alice',
 };
 
@@ -186,6 +184,8 @@ interface World {
   logger: RecordingLogger;
   relay: ChannelRelay;
   settings: ChannelSettings | undefined;
+  /** Reads the settings in place of `settings` when set: a test gives the real file's reader. */
+  read: (() => Promise<ChannelSettings | undefined>) | undefined;
   stage: boolean;
   grants: Grant[];
   files: FilesHook | undefined;
@@ -193,7 +193,7 @@ interface World {
   historyReads: string[];
   sent: Map<string, Record<string, unknown>[]>;
   open: (sid: string, who?: { role: Role; cal: string }) => void;
-  act: (sid: string, id: number, action: ChannelAction) => Promise<void>;
+  act: (sid: string, id: number, action: ChannelAction, n?: number) => Promise<void>;
   frames: (sid: string, kind?: string) => Record<string, unknown>[];
   events: (sid: string) => Record<string, unknown>[];
   started: MemoryStarted;
@@ -208,11 +208,13 @@ function world(): World {
   const history = new Map<string, unknown[]>();
   const historyReads: string[] = [];
   const sent = new Map<string, Record<string, unknown>[]>();
+  let counter = 0;
   const w: World = {
     clock,
     daemon,
     logger,
     settings: AGREED,
+    read: undefined,
     stage: true,
     grants: [],
     files: undefined,
@@ -228,6 +230,7 @@ function world(): World {
         sid,
         cal: who?.cal ?? `cal-${sid}`,
         role: who?.role ?? 'owner',
+        waiting: () => 0,
         send: (frame: HostFrame) => {
           if (!('body' in frame)) throw new Error('not a channel frame');
           sent.get(sid)?.push({ k: frame.kind, ...frame.body });
@@ -235,10 +238,11 @@ function world(): World {
         },
       });
     },
-    act: async (sid, id, action) => {
+    act: async (sid, id, action, n) => {
       const frame: { readonly kind: 'ch_action' } & ActionFrame = { kind: 'ch_action', id, action };
       w.relay.heard(sid);
-      w.relay.frame(sid, frame);
+      counter = Math.max(counter + 1, n ?? 0);
+      w.relay.frame(sid, frame, n ?? counter);
       await clock.advance(0);
     },
     frames: (sid, kind) => (sent.get(sid) ?? []).filter((each) => kind === undefined || each['k'] === kind),
@@ -253,9 +257,18 @@ function world(): World {
     clock,
     logger,
     api: daemon,
-    readSettings: () => Promise.resolve(w.settings),
+    readSettings: () => (w.read === undefined ? Promise.resolve(w.settings) : w.read()),
     stageAllows: () => w.stage,
     grants: () => w.grants,
+    access: {
+      loginUser: 'local-user',
+      hasApi: () => false,
+      minted: () => [],
+      changed: () => undefined,
+      left: () => undefined,
+      sharing: () => true,
+      writes: () => undefined,
+    },
     files: {
       returned: (channel, relayed, files) => w.files?.returned(channel, relayed, files) ?? Promise.resolve(),
       recall: (channel, records) => w.files?.recall(channel, records) ?? Promise.resolve(),
@@ -299,19 +312,28 @@ describe('relay off (R2, A1)', () => {
     ['no agreement', { ...AGREED, agreement: null }, true, 'not_agreed'],
     [
       'an agreement for an older text',
-      { ...AGREED, agreement: { number: 0, at: '2026-11-28T10:00:00.000Z', how: 'terminal' as const } },
+      {
+        ...AGREED,
+        agreement: { number: storedAgreement(0), at: '2026-11-28T10:00:00.000Z', how: 'terminal' as const },
+      },
       true,
       'not_agreed',
     ],
     [
       'text 1, agreed before it named applications and their jobs',
-      { ...AGREED, agreement: { number: 1, at: '2026-11-28T10:00:00.000Z', how: 'terminal' as const } },
+      {
+        ...AGREED,
+        agreement: { number: storedAgreement(1), at: '2026-11-28T10:00:00.000Z', how: 'terminal' as const },
+      },
       true,
       'not_agreed',
     ],
     [
       'text 2, agreed before it named CPU use and GPU use (host-facts R12)',
-      { ...AGREED, agreement: { number: 2, at: '2026-12-02T10:00:00.000Z', how: 'terminal' as const } },
+      {
+        ...AGREED,
+        agreement: { number: storedAgreement(2), at: '2026-12-02T10:00:00.000Z', how: 'terminal' as const },
+      },
       true,
       'not_agreed',
     ],
@@ -328,6 +350,71 @@ describe('relay off (R2, A1)', () => {
       ACTIONS.map((_action, index) => ({ k: 'ch_reply', id: index, ok: false, why: 'relay_off', reason })),
     );
     expect(w.daemon.requests).toEqual([]);
+  });
+
+  it('closes when channels.json becomes unreadable under a running relay, says so once, and opens again when the file is whole', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asha-channels-'));
+    try {
+      const files = new ChannelFiles(dir);
+      const file = join(dir, 'channels.json');
+      await files.write(AGREED);
+      const w = world();
+      // The relay reads the real file; a poll of its mode ends when the read has, which no fake clock can tell.
+      let reads = 0;
+      w.read = async () => {
+        try {
+          return await files.settings('h', 'alice');
+        } finally {
+          reads += 1;
+        }
+      };
+      const poll = async (): Promise<void> => {
+        const before = reads;
+        await w.clock.advance(2_000);
+        await vi.waitFor(() => {
+          expect(reads).toBe(before + 1);
+        });
+        await w.clock.advance(0);
+      };
+      const unreadable = () => w.logger.entries.filter((entry) => entry.event === 'cloud.channel_settings_unreadable');
+      const modes = () => w.logger.entries.filter((entry) => entry.event === 'cloud.channel_mode').map((e) => e.fields);
+      await w.relay.start();
+      w.open('s1');
+      await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
+
+      // The file is damaged while the relay runs: the next read closes it, as a mode of off does.
+      await writeFile(file, '{"hostId":');
+      await poll();
+      expect(w.frames('s1', 'ch_list')).toEqual([{ k: 'ch_list', mode: 'off', reason: 'off', channels: [] }]);
+      expect(w.daemon.requests.at(-1)).toBe('unwatch chat');
+      await w.act('s1', 2, { a: 'say', channel: 'chat', text: 'hi' });
+      expect(w.frames('s1', 'ch_reply').at(-1)).toEqual({
+        k: 'ch_reply',
+        id: 2,
+        ok: false,
+        why: 'relay_off',
+        reason: 'off',
+      });
+      // Said once, with its cause, however many reads follow; and it is no failure of the poll's own.
+      await poll();
+      await poll();
+      expect(unreadable().map((entry) => [entry.level, entry.fields['error']])).toEqual([
+        ['error', new RelayFileCorrupt(file)],
+      ]);
+      expect(w.logger.entries.filter((entry) => entry.event === 'cloud.channel_relay_failed')).toEqual([]);
+
+      // The file made whole again opens it; damaged again, it closes and says so again.
+      await files.write(AGREED);
+      await poll();
+      await writeFile(file, 'not json');
+      await poll();
+      expect([unreadable().length, modes()]).toEqual([
+        2,
+        [{ mode: 'on' }, { mode: 'off', reason: 'off' }, { mode: 'on' }, { mode: 'off', reason: 'off' }],
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('sends a list of mode off and no channels at once when the mode drops, and drops every subscription', async () => {
@@ -703,7 +790,7 @@ describe('subscribing and history (R5, R9, R10, R11, A3, A4)', () => {
     await w.relay.start();
     w.open('s1');
     w.relay.heard('s1');
-    w.relay.frame('s1', { kind: 'ch_action', id: 1, action: { a: 'subscribe', channel: 'chat', details: false } });
+    w.relay.frame('s1', { kind: 'ch_action', id: 1, action: { a: 'subscribe', channel: 'chat', details: false } }, 1);
     await settle();
     w.daemon.emit('chat', { type: 'message', message: posted as never });
     w.daemon.emit('chat', { type: 'message', message: message({ id: 'live-2' }) as never });
@@ -759,7 +846,7 @@ describe('subscribing and history (R5, R9, R10, R11, A3, A4)', () => {
       'unwatch work',
     ]);
     const before = w.frames('s2').length;
-    w.relay.frame('s2', { kind: 'ch_action', id: 3, action: { a: 'list' } });
+    w.relay.frame('s2', { kind: 'ch_action', id: 3, action: { a: 'list' } }, 3);
     await w.clock.advance(5_000);
     expect(w.frames('s2')).toHaveLength(before);
   });
@@ -1056,6 +1143,41 @@ describe('say, answer and stop (R12, R13, R27, R30, R31, A5, A13)', () => {
         { action: 'stop', cal: BEA.cal, role: 'operator', user: BEA_USER, channel: 'chat', outcome: 'asked' },
         { action: 'stop', cal: BEA.cal, role: 'operator', user: BEA_USER, channel: 'chat', outcome: 'ok' },
       ]);
+    });
+
+    it("refuses an operator's stop of an application's team, asking the daemon nothing, and the owner's stops it (R255)", async () => {
+      w.daemon.agents = [
+        ...w.daemon.agents,
+        { handle: 'artist-1', channel: 'app-image-generation', recipe: 'a', image: 'i' },
+      ];
+      await w.act('bea', 1, { a: 'stop', channel: 'app-image-generation' });
+      await w.clock.advance(1_000);
+      expect(w.frames('bea', 'ch_reply')).toEqual([
+        {
+          k: 'ch_reply',
+          id: 1,
+          ok: false,
+          why: 'refused',
+          detail: "Stopping an application's team is the owner's alone; a shared person stops only their own reply.",
+        },
+      ]);
+      expect(w.daemon.requests.filter((each) => each.startsWith('stop '))).toEqual([]);
+      expect(w.logger.entries.filter((each) => each.event === 'cloud.channel_stop').map((each) => each.fields)).toEqual(
+        [
+          {
+            action: 'stop',
+            cal: BEA.cal,
+            role: 'operator',
+            user: BEA_USER,
+            channel: 'app-image-generation',
+            outcome: 'refused',
+          },
+        ],
+      );
+      await w.act('s1', 2, { a: 'stop', channel: 'app-image-generation' });
+      await w.clock.advance(1_000);
+      expect(w.frames('s1', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 2, ok: true }]);
+      expect(w.daemon.requests.filter((each) => each.startsWith('stop '))).toEqual(['stop app-image-generation']);
     });
   });
 
@@ -1729,7 +1851,7 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
     expect(w.events('owner').filter((each) => each['type'] === 'message')).toHaveLength(7);
     const ask = async (id: number): Promise<void> => {
       w.relay.heard('owner');
-      w.relay.frame('owner', { kind: 'file_req', id, form: 'list', page: 0 });
+      w.relay.frame('owner', { kind: 'file_req', id, form: 'list', page: 0 }, id);
       await w.clock.advance(1_000);
     };
     await ask(1);
@@ -1740,6 +1862,66 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
     expect(Buffer.byteLength(JSON.stringify(infos[0]), 'utf8')).toBeLessThanOrEqual(61_440);
     expect(Buffer.byteLength(JSON.stringify(infos[0]), 'utf8')).toBeGreaterThan(57_344);
     expect(Buffer.byteLength(JSON.stringify(infos[2]), 'utf8')).toBeLessThanOrEqual(1_024);
+  });
+
+  it.each([
+    ['replies', 'ch_reply', 5],
+    ['lists', 'ch_list', 2],
+  ] as const)(
+    'holds a file_info behind %s waiting for their rate, as behind events (the review of 2196edc6b, M2)',
+    async (_name, kind, count) => {
+      const w = await filesRelay();
+      await w.clock.advance(3_000);
+      const before = (w.sent.get('owner') ?? []).length;
+      // The queue as the relay fills it: a reply's rate is a burst of 2 and one each 0.5 s, a list's one each 2 s.
+      const relay = w.relay as unknown as {
+        states: Map<string, unknown>;
+        enqueue: (state: unknown, kind: string, body: Record<string, unknown>) => void;
+      };
+      const state = relay.states.get('owner');
+      for (let id = 0; id < count; id += 1)
+        relay.enqueue(state, kind, kind === 'ch_reply' ? { id, ok: true } : { mode: 'on', channels: [], id });
+      w.relay.announce('alice', { k: 'file_info', form: 'refused', message: 'r', file: 'f', why: 'busy' });
+      await w.clock.advance(5_000);
+      const kinds = (w.sent.get('owner') ?? []).slice(before).map((each) => each['k']);
+      expect(kinds).toEqual([...Array.from({ length: count }, () => kind), 'file_info']);
+    },
+  );
+
+  it("sends the model's output waiting for its tick before a file_info that waits with it (the review of 2196edc6b, M1)", async () => {
+    const w = await filesRelay();
+    await w.act('owner', 1, { a: 'subscribe', channel: 'chat', details: true });
+    await w.clock.advance(3_000);
+    const call = (id: string): void => {
+      w.daemon.emit('chat', {
+        type: 'model_delta',
+        handle: 'hewo-1',
+        conversation: null,
+        call: id,
+        seq: 0,
+        part: 'text',
+        text: id,
+      } as never);
+      w.daemon.emit('chat', {
+        type: 'model_done',
+        handle: 'hewo-1',
+        conversation: null,
+        call: id,
+        outcome: 'ok',
+        model: 'chat-model',
+      } as never);
+    };
+    call('k1');
+    const before = (w.sent.get('owner') ?? []).length;
+    // The next output waits for the next tick, model output being one frame a tick; the file_info comes in the same one.
+    call('k2');
+    w.relay.announce('alice', { k: 'file_info', form: 'refused', message: 'r', file: 'f', why: 'busy' });
+    await w.clock.advance(1_000);
+    expect((w.sent.get('owner') ?? []).slice(before).map((each) => each['k'])).toEqual([
+      'ch_event',
+      'ch_delta',
+      'file_info',
+    ]);
   });
 
   it('sends a chat frame queued behind a file_info first', async () => {
@@ -1769,8 +1951,8 @@ describe("CC4's file_info in a session (files plan R7, R29, R39, A5)", () => {
     const rid = 'c'.repeat(32);
     for (const sid of ['bea', 'owner']) {
       w.relay.heard(sid);
-      w.relay.frame(sid, { kind: 'file_req', id: 1, form: 'delete', rid });
-      w.relay.frame(sid, { kind: 'file_req', id: 2, form: 'rename', rid, name: 'cat.png' });
+      w.relay.frame(sid, { kind: 'file_req', id: 1, form: 'delete', rid }, 1);
+      w.relay.frame(sid, { kind: 'file_req', id: 2, form: 'rename', rid, name: 'cat.png' }, 2);
       await w.clock.advance(1_000);
     }
     expect(w.frames('bea', 'file_info')).toEqual([
@@ -1906,7 +2088,7 @@ describe('LoopbackControl (R12, R28)', () => {
   const sse = (...events: readonly ({ readonly type: string } & Record<string, unknown>)[]): Response =>
     new Response(events.map((each) => sseEvent(each)).join(''), { status: 200 });
 
-  it("names only the five routes, an application's two (applications R63) and an upload's two (R81), each with the credential", () => {
+  it("names only the five routes, an application's two (applications R63) and an upload's one (R81), each with the credential", () => {
     expect(CONTROL_ROUTES).toEqual([
       '/v1/health',
       '/v1/telemetry',
@@ -1915,32 +2097,11 @@ describe('LoopbackControl (R12, R28)', () => {
       '/v1/channel/stop',
       '/v1/apps',
       '/v1/apps/run',
-      '/v1/channel/space',
       '/v1/channel/files',
     ]);
   });
 
-  it("makes an upload's space (applications R81), read to its space_ready, and gives an error event's or a refusal's reason", async () => {
-    const { control, calls } = client([
-      sse(
-        { type: 'phase', phase: 'container_runtime', detail: '' },
-        { type: 'space_ready', channel: 'app-x', bytes: 0, entries: 0, cloudAgents: [] },
-      ),
-      sse({ type: 'error', reason: 'agent_unavailable', detail: 'no image' }),
-      Response.json({ error: 'no space', reason: 'no_space' }, { status: 409 }),
-    ]);
-    expect(await control.space('app-x', 30_000)).toEqual({ ok: true });
-    expect(await control.space('app-x', 30_000)).toEqual({ ok: false, reason: 'agent_unavailable' });
-    expect(await control.space('app-x', 30_000)).toEqual({ ok: false, reason: 'no_space' });
-    expect(calls[0]).toEqual({
-      url: 'http://127.0.0.1:7300/v1/channel/space',
-      method: 'POST',
-      authorization: 'Bearer cred',
-      body: '{"channel":"app-x"}',
-    });
-  });
-
-  it("posts an upload (applications R81) as its manifest line then its bytes, as the session's user, and answers its id or the refusal's reason", async () => {
+  it("posts an upload (applications R81) as its manifest line then its bytes, as the session's user, and answers its id or the refusal's reason and words", async () => {
     const seen: { url: string; type: string | null; body: Buffer }[] = [];
     const answers = [
       Response.json({ upload: 'a'.repeat(32), files: [] }),
@@ -1968,7 +2129,11 @@ describe('LoopbackControl (R12, R28)', () => {
       },
     };
     expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: true, upload: 'a'.repeat(32) });
-    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: false, reason: 'space_bytes' });
+    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({
+      ok: false,
+      reason: 'space_bytes',
+      detail: 'the space is full',
+    });
     expect(seen[0]).toEqual({
       url: 'http://127.0.0.1:7300/v1/channel/files?channel=app-x&user=owner-1',
       type: 'application/octet-stream',
@@ -2015,7 +2180,11 @@ describe('LoopbackControl (R12, R28)', () => {
         }
       },
     };
-    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({ ok: false, reason: 'space_bytes' });
+    expect(await control.upload('app-x', 'owner-1', file, 30_000)).toEqual({
+      ok: false,
+      reason: 'space_bytes',
+      detail: 'the space is full',
+    });
     expect(seen).toEqual([
       {
         duplex: 'half',
@@ -2212,14 +2381,7 @@ describe("LoopbackControl's stream heads (L3)", () => {
 });
 
 describe('the agreement and channels.json (R1, R2, R36)', () => {
-  it("pins the agreement's text to its number", () => {
-    expect([AGREEMENT_NUMBER, createHash('sha256').update(agreementText('<id>')).digest('hex')]).toEqual([
-      3,
-      '28d2ff43054a105ead4a00bf32cd58a6923c275a65ba9130dd125c848143ad74',
-    ]);
-    expect(agreementText('alice')).toContain('Messages from the website are posted as the user alice.');
-  });
-
+  // The agreement's text is pinned to its number in cloud-channel-settings.test.ts, with the rule for the numbers before it.
   it('refuses a user of the cloud form, and takes a local one', () => {
     expect(sayUserProblem(OTHER)).toBe(
       `${OTHER} has the form of another account's id on a shared server (c and 31 hexadecimal characters); choose another with user=<id>`,

@@ -12,7 +12,7 @@ const MODULES = join(import.meta.dirname, '..', '..', 'modules');
 
 /** Every command plugin this repository ships: each modules/<id>/module.json whose entry is a Dockerfile.
  * A directory is a module iff it holds a module.json; the 3d-modeler pack under construction
- * (docs/plans/nonneural-3d-modeler.md) holds none until its step 7. */
+ * (docs/plans/archive/nonneural-3d-modeler.md) holds none until its step 7. */
 function shippedDockerfiles(): string[] {
   return readdirSync(MODULES)
     .filter(

@@ -1,5 +1,5 @@
 // A pack whose module.json carries a `notice` ships only with the licence agreement that shows it. The notice is what the
-// first launch that uses the pack shows, and saves with each user's yes (docs/plans/licence-agreement.md R2, R3, R9;
+// first launch that uses the pack shows, and saves with each user's yes (docs/plans/archive/licence-agreement.md R2, R3, R9;
 // docs/plans/archive/text-to-image.md R11, the owner's answer text-to-image-content-policy-2 (c): "Ship unscreened;
 // each user acknowledges it in the agreement step"). Until that agreement was built, this check refused every such pack
 // (0.2.8 to 0.2.10); since it is, a shipped pack with a notice passes when the agreement would show it: its manifest
@@ -58,7 +58,7 @@ export function noticeCheck(paths: readonly string[], read: (path: string) => st
       ok: false,
       refusal:
         `the pack(s) ${shown.join(', ')} carry a notice the licence agreement must show at the first launch that uses ` +
-        `them (docs/plans/licence-agreement.md R2), and the tree shipped leaves out ${LICENCE_AGREEMENT}: ship it, or ` +
+        `them (docs/plans/archive/licence-agreement.md R2), and the tree shipped leaves out ${LICENCE_AGREEMENT}: ship it, or ` +
         'leave each pack out',
     };
   return { ok: true, shown };

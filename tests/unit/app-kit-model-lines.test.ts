@@ -1,4 +1,4 @@
-// Every model interaction drawn from the server's events alone (docs/plans/image-generation.md R45, A64 and A65; the
+// Every model interaction drawn from the server's events alone (docs/plans/archive/image-generation.md R45, A64 and A65; the
 // owner, 2026-12-06: "It should show every model interaction, based on streamed information from the server-side. The
 // front-end should not fake any interactions without server-side telemetry driving it."). Over a stream shaped like the
 // studio's log of the owner's run: each member's call draws exactly its stream to the model the server named, from the

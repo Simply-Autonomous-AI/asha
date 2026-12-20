@@ -1,6 +1,6 @@
 # The twin's answers
 
-The model training twin's members answer each consult from this table (docs/plans/model-training-team.md Answered 53):
+The model training twin's members answer each consult from this table (docs/plans/archive/model-training-team.md Answered 53):
 `{"cases": {<case>: {<member>: [entry, ...]}}}`, an entry `{iteration, through?, try?, when?, answer, write?, probe?}`,
 the case the channel's name; an entry with `through` answers every iteration from `iteration` to it (`forty-iterations`,
 A28). The suite fills a case's entries as it is built.

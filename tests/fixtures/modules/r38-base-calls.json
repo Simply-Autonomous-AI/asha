@@ -23,7 +23,8 @@
       "image": "asha-image-greeter-image:8b74a62341a0f0cbc4f6d4f77606c81080452876047f0db2ed8722a58d0ba63b",
       "env": {
         "ASHA_AGENT_TOKEN": "<token>",
-        "ASHA_URL": "http://127.0.0.1:<daemon-port>"
+        "ASHA_URL": "http://127.0.0.1:<daemon-port>",
+        "TZ": "<host zone>"
       }
     }
   ],

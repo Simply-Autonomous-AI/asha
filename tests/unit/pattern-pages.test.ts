@@ -1,4 +1,4 @@
-// The pattern pages (docs/plans/orchestration-patterns.md R3, A1, A13;
+// The pattern pages (docs/plans/archive/orchestration-patterns.md R3, A1, A13;
 // docs/plans/archive/patterns-phase-1.md R6, A5): every docs/patterns/pNN-<slug>.md
 // holds exactly one run-command block — the team's launch, the bound, and each
 // scenario's message, every one sent as the demos' user — whose team exists; its
@@ -6,7 +6,7 @@
 // and it has the sections a pattern page must have, with its diagram and its
 // links. That its scenarios and their inputs are the plan's is checked by
 // pattern-pages-plan.test.ts, which stays with the plans in the internal
-// repository (docs/plans/oss-release.md R2, R12).
+// repository (docs/plans/archive/oss-release.md R2, R12).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

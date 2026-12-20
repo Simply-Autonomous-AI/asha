@@ -1,0 +1,4 @@
+While you have this server's page open, the account you bind can also see its load:
+CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models,
+every 15 seconds, encrypted between your browser and your server and stored nowhere.
+Turn it off at any time on this machine:  asha --cloud telemetry off

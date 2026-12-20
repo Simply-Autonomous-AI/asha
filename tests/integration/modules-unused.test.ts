@@ -1,4 +1,4 @@
-// With modules unused, nothing changes (docs/plans/extension-modules.md R38; A38 (a)): the calls a daemon with no
+// With modules unused, nothing changes (docs/plans/archive/extension-modules.md R38; A38 (a)): the calls a daemon with no
 // ASHA_HOME/modules/ makes for a start, a hello-world launch and one message — the container runtime's, the model
 // server's, and every model request byte for byte — equal those recorded by the same steps at the plan's base commit
 // (tests/fixtures/modules/r38-base-calls.json, its provenance in that folder's README).

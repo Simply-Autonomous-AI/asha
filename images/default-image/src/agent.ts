@@ -38,7 +38,7 @@ export const NAME = 'hewo';
  * 3D-modeler team's geometry modeler answers its consult with a whole manifold3d source in plain text, which truncated
  * at 1,024 and the truncated tool call killed the agent — the daemon's own request cap is 4,096. A bound, not a
  * target: at temperature 0 it changes no output that completed within the old bound. A recipe that names its own
- * `maxTokens` (a thinking modeler, docs/plans/nonneural-3d-modeler.md R26(e)) has that bound instead, through
+ * `maxTokens` (a thinking modeler, docs/plans/archive/nonneural-3d-modeler.md R26(e)) has that bound instead, through
  * the welcome: helloWorldTurn's `maxTokens`, from the handler's context.
  */
 export const MAX_TOKENS = DEFAULT_MAX_TOKENS;
@@ -117,7 +117,7 @@ export const handleHelloWorld: DeliveryHandler = async (delivery, context) => {
       return;
     }
     // A call turn whose model never made a valid tool call answers the caller with a pass (R23(d) of
-    // docs/plans/nonneural-3d-modeler.md): the gather proceeds and the member keeps its handle. Outside a call turn
+    // docs/plans/archive/nonneural-3d-modeler.md): the gather proceeds and the member keeps its handle. Outside a call turn
     // the failure still exits, as every other defect does.
     if (error instanceof ToolCallInvalid && (await passInvalidCallTurn(error, delivery, context))) {
       console.log(`tool call invalid: ${error.message.slice(0, 200)}`);

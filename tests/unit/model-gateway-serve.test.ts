@@ -1,5 +1,5 @@
 // `serveChatCompletion`, the one function the agent route and Cloud Connect 6's relayed requests share (the web plan
-// cloud-connect-inference.md R40; docs/plans/openai-compatible-endpoint.md R13, R14, R20): over a recording answer, with
+// cloud-connect-inference.md R40; docs/plans/archive/openai-compatible-endpoint.md R13, R14, R20): over a recording answer, with
 // the keep-alive timer injected, so a caller other than the HTTP route gets the same bytes and the same waits.
 
 import { describe, expect, it } from 'vitest';

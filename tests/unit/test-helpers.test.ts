@@ -4,7 +4,8 @@
 // record's daemon port named only where it is a port — `ensureReady <port>` and a URL's — never inside an image digest
 // or another number (tests/helpers/unused-path.ts); and the fake copy-in refusing an archive whose header the
 // parser refuses (R1-DESIGN-005); and a stop that lands during a restore removing the container, never starting it,
-// as the real runtime does (R3-DESIGN-005).
+// as the real runtime does (R3-DESIGN-005); and the manual schedule running one delay's timers alone, so a test can
+// end a call's 15 seconds and leave every other timer waiting (docs/plans/chat.md, step 12c).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,7 @@ import {
   isCutStream,
   type FakeVolume,
 } from '../helpers/daemon-fakes.js';
+import { ManualSchedule } from '../helpers/fakes.js';
 import { nameDaemonPort } from '../helpers/unused-path.js';
 
 /** A fake runtime's `exit`, recorded, and the containers it has stopped. */
@@ -270,5 +272,35 @@ describe('a fake container stopped while its restore is still being read (R3-DES
     await new Promise((resolve) => setImmediate(resolve));
     await runtime.stop('c2', 'kill');
     expect([await exited, started]).toEqual([137, ['c2']]);
+  });
+});
+
+describe("the manual schedule's fire(ms): the timers of that delay run, the others wait", () => {
+  it('runs only the timers of the delay it is given, once each, and leaves the others pending', () => {
+    const manual = new ManualSchedule();
+    const ran: string[] = [];
+    manual.schedule(() => ran.push('long-1'), 15_000);
+    manual.schedule(() => ran.push('short'), 2_000);
+    manual.schedule(() => ran.push('long-2'), 15_000);
+    const cancelled = manual.schedule(() => ran.push('cancelled'), 15_000);
+    cancelled();
+    manual.fire(15_000);
+    expect(ran).toEqual(['long-1', 'long-2']);
+    expect(manual.pending()).toEqual([2_000]);
+    manual.fire(15_000);
+    expect(ran).toEqual(['long-1', 'long-2']);
+    manual.fire();
+    expect(ran).toEqual(['long-1', 'long-2', 'short']);
+    expect(manual.pending()).toEqual([]);
+  });
+
+  it('runs every timer when it is given no delay, as before', () => {
+    const manual = new ManualSchedule();
+    const ran: number[] = [];
+    manual.schedule(() => ran.push(1), 1);
+    manual.schedule(() => ran.push(2), 2);
+    manual.fire();
+    expect(ran).toEqual([1, 2]);
+    expect(manual.pending()).toEqual([]);
   });
 });

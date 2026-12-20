@@ -1,4 +1,4 @@
-// The decision model on the host (docs/plans/decider-tool.md R3–R9): strands-decider 0.1.0's own app, run by asha's
+// The decision model on the host (docs/plans/archive/decider-tool.md R3–R9): strands-decider 0.1.0's own app, run by asha's
 // launcher (decider/launch.py) from the venv in the model cache, on a Unix socket in a 0700 folder — no TCP port, no
 // key — on MPS. Two requests at once crash or hang torch's MPS backend (probes P3, P3b: 10 crash reports on the owner's
 // Mac), so exactly one request is ever in it: calls wait in one first-in, first-out queue of at most four, each answered

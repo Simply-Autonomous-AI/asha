@@ -21,7 +21,7 @@ plan with its status.
   page` with evidence in every cell. A gap in any cell is material.
 - **Durable docs to update**, and the **debt retired** (§20).
 
-**Status moves `draft → ready → in progress → done`.**
+**Status moves `draft → ready → in progress → done`.** A plan's record whose open work moved to a live plan is `archived` in `docs/plans/archive/` (the owner, 2026-12-11).
 
 - **ready:** no open questions, a criterion for every requirement, the plan
   review done. The owner's questions (§4) are answered and dated; the planner

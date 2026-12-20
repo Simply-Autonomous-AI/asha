@@ -8,12 +8,12 @@
 // only then deletes the previous generation (PRINCIPLES §13: a unique name, promoted on success). A crash at any
 // point leaves the previous pointer and its generation intact; the next start removes what a crash left behind.
 //
-// A channel under an allowance saves its files in increments instead (docs/plans/film-crew.md R34): each generation
+// A channel under an allowance saves its files in increments instead (docs/plans/archive/film-crew.md R34): each generation
 // holds `files-delta.tar`, the files copied by its checkpoint, and `files-index.json`, every saved path with the
 // generation that holds its bytes; `files-returned.json` and the space's bounds are saved beside the file table. Its
 // pointer names every generation the index refers to, and one stays until no promoted index does.
 //
-// A team's spaces private to some members (docs/plans/model-training-team.md R29) are saved with the channel's files,
+// A team's spaces private to some members (docs/plans/archive/model-training-team.md R29) are saved with the channel's files,
 // each beside them in the same generation: `space.<name>.tar` when the files are saved whole, and in increments
 // `space.<name>.index.json` with `space.<name>.delta.tar`, as the channel's own. A space name holds no `.`, so no
 // two of these names meet. The pointer's `spaces` records each, and keeps every generation a space's index refers to.
@@ -124,7 +124,7 @@ export interface AgentPointer {
   /** Its handle when the checkpoint was written: the next launch's `resumed.previousHandle` (R8). */
   readonly handle: string;
   /**
-   * The model ladder its recipe named and the rung its launch chose (docs/plans/model-ladder.md R8): the next launch
+   * The model ladder its recipe named and the rung its launch chose (docs/plans/archive/model-ladder.md R8): the next launch
    * takes that rung in place of a new choice. Absent for a recipe that names a model.
    */
   readonly ladder?: { readonly id: string; readonly model: string };
@@ -144,7 +144,7 @@ export interface ChannelPointer {
   /** The file table saved beside `files` (docs/plans/archive/agent-files.md R15): `files-table.json`, present with `files` only. */
   readonly filesTable?: AssetRecord;
   /**
-   * Present when the files are saved in increments (docs/plans/film-crew.md R34): `assets.files` is then the record of
+   * Present when the files are saved in increments (docs/plans/archive/film-crew.md R34): `assets.files` is then the record of
    * `files-index.json`, and this names every generation whose `files-delta.tar` that index refers to — each is kept
    * while the pointer names it — with the saved files' bytes together and the space's saved entries bound, which the
    * restore's waits are sized from.
@@ -229,11 +229,11 @@ const FILES_RETURNED_FILE = 'files-returned.json';
 const FILES_LEFT_FILE = 'files-left.json';
 /** A channel's resume record, in its identity directory beside `current.json` (film-crew R29a). */
 const RESUME_FILE = 'resume.json';
-/** A channel's deleted returned files, beside `current.json` (docs/plans/files-delete-rename.md R17). */
+/** A channel's deleted returned files, beside `current.json` (docs/plans/archive/files-delete-rename.md R17). */
 const FILES_DELETED_FILE = 'files-deleted.json';
 
 /**
- * A returned file deleted while its channel's saved state held it (docs/plans/files-delete-rename.md R17): every id of
+ * A returned file deleted while its channel's saved state held it (docs/plans/archive/files-delete-rename.md R17): every id of
  * it that went, its place below `/channel`, the deleted record's size and sha256, and when (ISO 8601).
  */
 export interface FilesDeletedEntry {
@@ -263,7 +263,7 @@ const spaceDeltaFile = (name: string): string => `space.${name}.delta.tar`;
 const SAVED_SPACE_NAME = /^[a-z][a-z0-9-]{0,15}$/;
 
 /**
- * A channel's resume record (docs/plans/film-crew.md R29a), written by the daemon alone, on its entry member's call:
+ * A channel's resume record (docs/plans/archive/film-crew.md R29a), written by the daemon alone, on its entry member's call:
  * whether a relaunch resumes it, and the user, the conversation and the message it was working for, with the time.
  */
 export interface ResumeRecord {
@@ -351,7 +351,7 @@ export class StateStore {
   /** The git-tree check's answer, once asked in this run (R2): asked before the first read or write. */
   private checked: Promise<boolean> | undefined;
   /**
-   * What each channel's promoted pointer says of its files saved in increments (docs/plans/film-crew.md R34), by its
+   * What each channel's promoted pointer says of its files saved in increments (docs/plans/archive/film-crew.md R34), by its
    * identity directory, as last read or promoted in this run: the start's clean-up reads every pointer before any
    * agent launches, so a launch's waits are sized from it with no read of their own.
    */
@@ -609,7 +609,7 @@ export class StateStore {
   }
 
   /**
-   * A channel's saved index (docs/plans/film-crew.md R34): the space's bounds and every saved path; undefined when its
+   * A channel's saved index (docs/plans/archive/film-crew.md R34): the space's bounds and every saved path; undefined when its
    * files are not saved in increments. A file that is not an index, or that names a generation its pointer does not
    * keep, is StateStoreCorrupt.
    */
@@ -644,7 +644,7 @@ export class StateStore {
   }
 
   /**
-   * Writes a channel's resume record (docs/plans/film-crew.md R29a) as `resume.json` in its identity directory, beside
+   * Writes a channel's resume record (docs/plans/archive/film-crew.md R29a) as `resume.json` in its identity directory, beside
    * `current.json`: written to a temporary file, fsynced and renamed, so it survives a crash between checkpoints. It is
    * never in the channel's file space, where an agent could write one.
    */
@@ -677,7 +677,7 @@ export class StateStore {
   }
 
   /**
-   * A channel's deleted returned files (docs/plans/files-delete-rename.md R17): none when it has no `files-deleted.json`;
+   * A channel's deleted returned files (docs/plans/archive/files-delete-rename.md R17): none when it has no `files-deleted.json`;
    * one that is not such a list is StateStoreCorrupt.
    */
   async readFilesDeleted(channel: string): Promise<FilesDeletedEntry[]> {
@@ -743,6 +743,21 @@ export class StateStore {
   addFilesDeleted(channel: string, entry: Omit<FilesDeletedEntry, 'at'>): Promise<readonly FilesDeletedEntry[]> {
     const at = this.props.clock().toISOString();
     return this.updateFilesDeleted(channel, (entries) => [...entries, { ...entry, at }]);
+  }
+
+  /**
+   * The identities the store holds a directory for under `channel`, by name: every agent of the channel that has ever been
+   * persisted, running or not (chat step 11, R61: an erase of a thread reaches each one's record of unsaved deliveries).
+   * An entry that is not a directory is not an identity and is skipped: the store keeps its records in directories only.
+   */
+  async agentsOf(channel: string): Promise<AgentIdentity[]> {
+    await this.guard();
+    return this.agentsUnder(channel, async (dir) =>
+      ((await this.props.fs.list(dir)) ?? [])
+        .filter((e) => e.kind === 'directory')
+        .map((e) => e.name)
+        .sort(byCodeUnit),
+    );
   }
 
   /** The agent's record of unsaved deliveries (R9 (a)). */
@@ -1002,6 +1017,20 @@ export class StateStore {
   }
 
   /**
+   * Chat step 11 (R14, R53, R54): the lines of the user's thread removed from every file of the channel's transcript, one
+   * day file a turn of the event loop; none when the store has no transcripts. `open` are the conversations of that
+   * thread the channel holds, which the writer stops writing lines of.
+   */
+  async eraseThreadTranscript(
+    channel: string,
+    user: string,
+    thread: string,
+    open: readonly string[],
+  ): Promise<{ readonly lines: number; readonly bytes: number }> {
+    return (await this.props.transcripts?.eraseThread(channel, user, thread, open)) ?? { lines: 0, bytes: 0 };
+  }
+
+  /**
    * What a reset of `asset` removes beside the asset's own record (film-crew R34): for files saved in increments, the
    * record is the index alone, and the files are in the kept generations' deltas — counted as a listing counts them
    * ({@link filesBesideBytes}), so a reset reports what it removed. Nothing for any other asset, a whole save included.
@@ -1090,20 +1119,30 @@ export class StateStore {
     await this.props.fs.fsyncDir(top);
   }
 
+  /**
+   * The agents under one channel's folder, by team (`-` for none) and name, each level's directories as `directories` lists
+   * them: the one walk `identities` (strict: a stray is corrupt), `tolerantIdentities` and `agentsOf` (strays skipped) share.
+   */
+  private async agentsUnder(
+    channel: string,
+    directories: (dir: string) => Promise<string[]>,
+  ): Promise<AgentIdentity[]> {
+    const root = join(this.props.dir, 'agents', channel);
+    const found: AgentIdentity[] = [];
+    for (const team of await directories(root))
+      for (const name of await directories(join(root, team)))
+        found.push({ channel, team: team === '-' ? null : team, name });
+    return found;
+  }
+
   /** Every identity directory under the store, agents then channels, each named as listings name it. */
   private async identities(): Promise<
     { kind: 'agent' | 'channel'; identity: string; dir: string; agent?: AgentIdentity }[]
   > {
     const out: { kind: 'agent' | 'channel'; identity: string; dir: string; agent?: AgentIdentity }[] = [];
-    const agents = join(this.props.dir, 'agents');
-    for (const channel of await this.dirs(agents)) {
-      for (const team of await this.dirs(join(agents, channel))) {
-        for (const name of await this.dirs(join(agents, channel, team))) {
-          const agent = { channel, team: team === '-' ? null : team, name };
-          out.push({ kind: 'agent', identity: identityKey(agent), dir: join(agents, channel, team, name), agent });
-        }
-      }
-    }
+    for (const channel of await this.dirs(join(this.props.dir, 'agents')))
+      for (const agent of await this.agentsUnder(channel, (dir) => this.dirs(dir)))
+        out.push({ kind: 'agent', identity: identityKey(agent), dir: this.agentDir(agent), agent });
     for (const channel of await this.dirs(join(this.props.dir, 'channels')))
       out.push({ kind: 'channel', identity: channel, dir: this.channelDir(channel) });
     return out;
@@ -1134,20 +1173,9 @@ export class StateStore {
       }
       return names.sort(byCodeUnit);
     };
-    const agents = join(this.props.dir, 'agents');
-    for (const channel of await split(agents, 'agent', undefined)) {
-      for (const team of await split(join(agents, channel), 'agent', channel)) {
-        for (const name of await split(join(agents, channel, team), 'agent', channel)) {
-          const agent = { channel, team: team === '-' ? null : team, name };
-          identities.push({
-            kind: 'agent',
-            identity: identityKey(agent),
-            dir: join(agents, channel, team, name),
-            agent,
-          });
-        }
-      }
-    }
+    for (const channel of await split(join(this.props.dir, 'agents'), 'agent', undefined))
+      for (const agent of await this.agentsUnder(channel, (dir) => split(dir, 'agent', channel)))
+        identities.push({ kind: 'agent', identity: identityKey(agent), dir: this.agentDir(agent), agent });
     for (const channel of await split(join(this.props.dir, 'channels'), 'channel', undefined))
       identities.push({ kind: 'channel', identity: channel, dir: this.channelDir(channel) });
     return { identities, strays };
@@ -1224,7 +1252,7 @@ export interface GenerationWriterProps extends StateStoreProps {
 const ZEROS = Buffer.alloc(1 << 20);
 
 /**
- * A generation's `files-delta.tar` being written (docs/plans/film-crew.md R34): one tar entry for each file a
+ * A generation's `files-delta.tar` being written (docs/plans/archive/film-crew.md R34): one tar entry for each file a
  * checkpoint copies out of the space, `channel/<path>`, its bytes streamed as they are copied. An entry's bytes begin
  * at the offset `begin` answers, which the index records: a restore reads them from there, never by reading the tar
  * through. A copy that ends inside its entry is `abandon`ed — the entry filled out with zeros, so the file stays a
@@ -1455,7 +1483,7 @@ export class GenerationWriter {
   }
 
   /**
-   * Opens the generation's `files-delta.tar` (docs/plans/film-crew.md R34): the files this checkpoint copies; with
+   * Opens the generation's `files-delta.tar` (docs/plans/archive/film-crew.md R34): the files this checkpoint copies; with
    * `space`, that team space's `space.<name>.delta.tar` (model-training-team R29).
    */
   async openDelta(space?: string): Promise<DeltaWriter> {

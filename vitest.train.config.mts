@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-// The model training pack's model-loading blocks (docs/plans/model-training-team.md step 6; Answered 92): each block of
+// The model training pack's model-loading blocks (docs/plans/archive/model-training-team.md step 6; Answered 92): each block of
 // the `train` environment run on a synthetic model of its base's architecture, under that environment's own Python
 // (tests/helpers/train-python.ts), with MLX on the GPU. `npm run test:train`, on the studio alone, under its GPU lock
 // (rules/gate-and-tests.md, "Model-loading runs on the studio") — never on the dev Mac, and no gate step runs it. No daemon,

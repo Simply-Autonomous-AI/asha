@@ -1,4 +1,4 @@
-// The daemon's boot ensures the repository tree's own modules (docs/plans/boot-module-ensure.md): the ensure runs
+// The daemon's boot ensures the repository tree's own modules (docs/plans/archive/boot-module-ensure.md): the ensure runs
 // after daemon.json is written, never delaying the start (R1, R4); a launch's gate waits for it (R2, through the
 // agents tests); its result is adopted into the installed map the boot already handed out, in place (R3); an ensure
 // that fails is logged and the daemon serves on (R5); a stop aborts it and releases daemon.lock only once it has
@@ -181,7 +181,7 @@ class SignallingModelServer extends FakeModelServer {
 
 const FIRST_PROGRESS = "module fixture_tool: not installed; installing the repository's copy";
 
-describe("the boot's tree-module ensure (docs/plans/boot-module-ensure.md)", () => {
+describe("the boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md)", () => {
   it("runs after daemon.json is written and daemon.started is logged, over this boot's root, paths, log and VM, its progress and warnings in the log (R1, R4)", async () => {
     let release!: () => void;
     ensure.hold = new Promise<void>((resolve) => (release = resolve));

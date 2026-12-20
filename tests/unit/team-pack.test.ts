@@ -1,4 +1,4 @@
-// The team pack (docs/plans/nonneural-3d-modeler.md R1–R3; A1–A3): the TeamPack manifest's closed schema, the installer's pack
+// The team pack (docs/plans/archive/nonneural-3d-modeler.md R1–R3; A1–A3): the TeamPack manifest's closed schema, the installer's pack
 // checks, and Definitions' pack roots with the two-roots refusal.
 
 import { createHash } from 'node:crypto';
@@ -310,7 +310,7 @@ describe('the TeamPack manifest (R1; A1)', () => {
       new ManifestInvalid(
         'pack_test',
         'hosts',
-        '"example.com" is not a package registry a team pack may list: registry.npmjs.org, pypi.org, files.pythonhosted.org (docs/plans/coding-team.md R35)',
+        '"example.com" is not a package registry a team pack may list: registry.npmjs.org, pypi.org, files.pythonhosted.org (docs/plans/archive/coding-team.md R35)',
       ),
     );
     expect(() =>
@@ -590,7 +590,7 @@ describe('the pack installer checks (R2; A2)', () => {
     expect((await stat(join(homeDir, 'python-work', 'pack_test', 'mesh'))).mode & 0o777).toBe(0o700);
   });
 
-  it("a laddered host environment's install on a 96 GiB machine takes only the rungs that fit beside the pack's team, a shared model once, and logs and says each rung it skips (docs/plans/image-generation.md R6; A5)", async () => {
+  it("a laddered host environment's install on a 96 GiB machine takes only the rungs that fit beside the pack's team, a shared model once, and logs and says each rung it skips (docs/plans/archive/image-generation.md R6; A5)", async () => {
     const srcRoot = join(homeDir, 'src');
     const dir = join(srcRoot, 'pack_test');
     const revision = 'f'.repeat(40);
@@ -1019,8 +1019,8 @@ describe('the pack installer checks (R2; A2)', () => {
       const file = join(source, 'catalogue', 'mesh-a.json');
       const problem =
         kind === 'pin'
-          ? 'license.source names LICENSE, which files does not pin, so the licence has no fingerprint (docs/plans/licence-agreement.md R1)'
-          : `license.source "${licenceSource}" is not https://huggingface.co/fixture/mesh-a/blob/${'f'.repeat(40)}/ followed by LICENSE, LICENSE.md or README.md: a licence is read from the model's own repository at its pinned revision (docs/plans/licence-agreement.md R1)`;
+          ? 'license.source names LICENSE, which files does not pin, so the licence has no fingerprint (docs/plans/archive/licence-agreement.md R1)'
+          : `license.source "${licenceSource}" is not https://huggingface.co/fixture/mesh-a/blob/${'f'.repeat(40)}/ followed by LICENSE, LICENSE.md or README.md: a licence is read from the model's own repository at its pinned revision (docs/plans/archive/licence-agreement.md R1)`;
       expect(error).toStrictEqual(new InstallRefused(`✗ pack pack_h: ${file}: ${problem}`));
       expect([recording.entries, io, runtimeUsed]).toEqual([[], { progress: [], warn: [], confirmed: [] }, []]);
       expect(await readdir(modulesDir).catch((e: unknown) => (e as NodeJS.ErrnoException).code)).toEqual('ENOENT');
@@ -1640,7 +1640,7 @@ describe('the pack installer checks (R2; A2)', () => {
     };
     const dockerfile = (checks: boolean) =>
       [
-        "# pack_test's csg environment (docs/plans/nonneural-3d-modeler.md R5), built by the installer.",
+        "# pack_test's csg environment (docs/plans/archive/nonneural-3d-modeler.md R5), built by the installer.",
         'FROM asha-harness-python-base-3.14:t',
         'COPY wheels /wheels',
         ...(checks ? ['COPY checks /opt/asha/checks'] : []),
@@ -1842,7 +1842,7 @@ describe('the pack installer checks (R2; A2)', () => {
     expect(await readdir(modulesDir)).toEqual([]);
   });
 
-  it('installs a pack whose member names a model ladder: printed <name> (ladder <id>), no model asked for (docs/plans/model-ladder.md R10; A10)', async () => {
+  it('installs a pack whose member names a model ladder: printed <name> (ladder <id>), no model asked for (docs/plans/archive/model-ladder.md R10; A10)', async () => {
     const team = JSON.stringify({
       id: 'pack_test',
       description: 'A test pack.',
@@ -2476,7 +2476,7 @@ describe("a pack command's container call (R4–R6; A5's unit half)", () => {
       abandon: new AbortController().signal,
     });
     const detail =
-      'the image of environment csg of pack pack_test is not built: asha --install-module path=modules/pack_test --yes builds it (docs/plans/nonneural-3d-modeler.md R4)';
+      'the image of environment csg of pack pack_test is not built: asha --install-module path=modules/pack_test --yes builds it (docs/plans/archive/nonneural-3d-modeler.md R4)';
     // The outcome whole, logged; the log's one record of it whole; no container made.
     expect(outcome).toEqual({ ok: false, reason: 'module_unavailable', detail, logged: true });
     expect(r.logger.entries).toEqual([
@@ -2859,6 +2859,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
         installCommand: TREE_COMMAND,
         installFailure: () => undefined,
         loadRefusal: () => undefined,
+        missingSecrets: () => Promise.resolve([]),
       },
       RECIPE,
       'recipes/csg.json',
@@ -2914,6 +2915,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
       embedding: undefined,
       roots: [],
       untrustedInput: false,
+      off: [],
     });
   });
 
@@ -2922,7 +2924,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
     const { outcome, probes } = await check(pack, false, { memoryGiB: 8, cpus: 4 });
     expect(outcome).toStrictEqual(
       new ModuleRefused(
-        'recipes/csg.json: it grants pack_test/spec_write, and environment csg of pack pack_test has no built image: asha --install-module path=modules/pack_test --yes builds it (docs/plans/nonneural-3d-modeler.md R4)',
+        'recipes/csg.json: it grants pack_test/spec_write, and environment csg of pack pack_test has no built image: asha --install-module path=modules/pack_test --yes builds it (docs/plans/archive/nonneural-3d-modeler.md R4)',
       ),
     );
     expect(probes).toEqual(PROBED);
@@ -2933,7 +2935,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
     const { outcome, probes } = await check(pack, true, { memoryGiB: 3, cpus: 4 });
     expect(outcome).toStrictEqual(
       new ModuleRefused(
-        "recipes/csg.json: it grants pack_test/spec_write, and environment csg of pack pack_test asks for 4 GiB and 2 CPUs, over the colima VM's 3 GiB and 4 CPUs (docs/plans/nonneural-3d-modeler.md R6)",
+        "recipes/csg.json: it grants pack_test/spec_write, and environment csg of pack pack_test asks for 4 GiB and 2 CPUs, over the colima VM's 3 GiB and 4 CPUs (docs/plans/archive/nonneural-3d-modeler.md R6)",
       ),
     );
     // Refused on its limits before the image is probed.
@@ -2945,7 +2947,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
     const { outcome, probes } = await check(pack, true, { memoryGiB: 8, cpus: 1 });
     expect(outcome).toStrictEqual(
       new ModuleRefused(
-        "recipes/csg.json: it grants pack_test/spec_write, and environment csg of pack pack_test asks for 4 GiB and 2 CPUs, over the colima VM's 8 GiB and 1 CPUs (docs/plans/nonneural-3d-modeler.md R6)",
+        "recipes/csg.json: it grants pack_test/spec_write, and environment csg of pack pack_test asks for 4 GiB and 2 CPUs, over the colima VM's 8 GiB and 1 CPUs (docs/plans/archive/nonneural-3d-modeler.md R6)",
       ),
     );
     // Refused on its limits before the image is probed.
@@ -3023,6 +3025,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
           installCommand: TREE_COMMAND,
           installFailure: () => undefined,
           loadRefusal: () => undefined,
+          missingSecrets: () => Promise.resolve([]),
         },
         recipe,
         'recipes/csg.json',
@@ -3032,7 +3035,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
       ),
     ).rejects.toStrictEqual(
       new ModuleRefused(
-        'recipes/csg.json: it grants pack_test/spec_write, and environment mesh of pack pack_test has no venv or no bundle for this home: asha --install-module path=modules/pack_test --yes builds them (docs/plans/host-pack-auto-install.md R5, R10)',
+        'recipes/csg.json: it grants pack_test/spec_write, and environment mesh of pack pack_test has no venv or no bundle for this home: asha --install-module path=modules/pack_test --yes builds them (docs/plans/archive/host-pack-auto-install.md R5, R10)',
       ),
     );
     // The check asks for this home's bundle of exactly this pack's environment, by its lock's sha256
@@ -3051,6 +3054,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
         installCommand: TREE_COMMAND,
         installFailure: () => undefined,
         loadRefusal: () => undefined,
+        missingSecrets: () => Promise.resolve([]),
       },
       recipe,
       'recipes/csg.json',
@@ -3093,6 +3097,7 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
       embedding: undefined,
       roots: [],
       untrustedInput: false,
+      off: [],
     });
     // The boot's latest install of the pack failed (host-pack-auto-install R5): its copy is not used, bundle or not,
     // and the refusal carries the failure; a pack not installed at all carries it too.
@@ -3107,17 +3112,18 @@ describe("a launch granting a pack command (R4's launch half, R6; A6's launch ha
       installCommand: TREE_COMMAND,
       installFailure: (id: string) => (id === 'pack_test' ? failure : undefined),
       loadRefusal: () => undefined,
+      missingSecrets: () => Promise.resolve([]),
     };
     const refusal = (installed: Map<string, typeof pack>) =>
       checkLaunchModules({ ...failedProps, installed }, recipe, 'recipes/csg.json', [], false, 'hello-world');
     await expect(refusal(new Map([[pack.manifest.id, pack]]))).rejects.toStrictEqual(
       new ModuleRefused(
-        "recipes/csg.json: it grants pack_test/spec_write, and module pack_test is not ready — its install at the daemon's start failed: model hidream-o1-image: the Hub did not answer: asha --install-module path=modules/pack_test --yes installs it again (docs/plans/host-pack-auto-install.md R5)",
+        "recipes/csg.json: it grants pack_test/spec_write, and module pack_test is not ready — its install at the daemon's start failed: model hidream-o1-image: the Hub did not answer: asha --install-module path=modules/pack_test --yes installs it again (docs/plans/archive/host-pack-auto-install.md R5)",
       ),
     );
     await expect(refusal(new Map())).rejects.toStrictEqual(
       new ModuleRefused(
-        "recipes/csg.json: it grants pack_test/spec_write, and module pack_test is not installed — its install at the daemon's start failed: model hidream-o1-image: the Hub did not answer: asha --install-module path=modules/pack_test --yes installs it (docs/plans/host-pack-auto-install.md R5)",
+        "recipes/csg.json: it grants pack_test/spec_write, and module pack_test is not installed — its install at the daemon's start failed: model hidream-o1-image: the Hub did not answer: asha --install-module path=modules/pack_test --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)",
       ),
     );
   });

@@ -1,4 +1,4 @@
-// The command a refusal tells the user to run (docs/plans/host-pack-auto-install.md R5, D154's payoff): for a module the
+// The command a refusal tells the user to run (docs/plans/archive/host-pack-auto-install.md R5, D154's payoff): for a module the
 // repository ships, its own folder, `modules/<id>`, relative to the root asha runs from — never a placeholder the user
 // must fill in; for one it does not ship, the folder can only be described.
 

@@ -1,31 +1,24 @@
-// One Node version everywhere (docs/plans/node-24-upgrade.md R4, R20; PRINCIPLES §21): `.nvmrc`, GitHub's job,
-// the Homebrew formula's pin, `engines.node` and `@types/node` all name NODE_MAJOR, and each mismatch is named by its
+// One Node version everywhere (docs/plans/archive/node-24-upgrade.md R4, R20; PRINCIPLES §21): `.nvmrc`, GitHub's job,
+// the Homebrew formula's pin, the `asha` script's NODE_RANGE (which refuses another Node before anything runs: leftover 74),
+// `engines.node` and `@types/node` all name NODE_MAJOR, and each mismatch is named by its
 // source, and every Dockerfile under images/ and harness-images/ joins since the plan's step 6, the commit that moved
 // every image's base (a `FROM ${ARG}` names no version and is left to the image it names).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
-
-import { shipsPublicly } from '../helpers/oss-tree.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** The Node major every source names (the owner's answers to node-upgrade-target (c) and node24-engines-drop-22 (a)). */
 const NODE_MAJOR = 24;
-/**
- * The Dockerfiles under images/ and harness-images/ that the public export ships, counted 2026-12-06: 18 on a node base
- * (images/suite-app-stage, the web plan stage-e2e R12, added at node:24-alpine by digest, as suite-jobs) and two built
- * FROM another. The one it leaves out, the film crew's, is named in tests/unit/node-version-tree.test.ts: 21 in all.
- */
-const SHIPPED_DOCKERFILE_COUNT = 20;
-
 /** The texts the version is read from, each by its path. */
 interface Sources {
   readonly nvmrc: string;
   readonly checkYml: string;
   readonly formula: string;
+  readonly launcher: string;
   readonly packageJson: string;
   /** Each Dockerfile's text by its repository path. */
   readonly dockerfiles: Readonly<Record<string, string>>;
@@ -35,6 +28,7 @@ const PATHS = {
   nvmrc: '.nvmrc',
   checkYml: '.github/workflows/check.yml',
   formula: 'tools/release/asha.rb.in',
+  launcher: 'asha',
   packageJson: 'package.json',
 } as const;
 
@@ -48,11 +42,23 @@ function dockerfilePaths(): string[] {
     .sort((a, b) => a.localeCompare(b));
 }
 
+/** Every file named Dockerfile at any depth under images/ and harness-images/, by repository path, in the order of the list above. */
+function dockerfilesAnywhere(): string[] {
+  return ['images', 'harness-images']
+    .flatMap((folder) =>
+      readdirSync(join(ROOT, folder), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name === 'Dockerfile')
+        .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)).split(sep).join('/')),
+    )
+    .sort((a, b) => a.localeCompare(b));
+}
+
 function repoSources(): Sources {
   return {
     nvmrc: read(PATHS.nvmrc),
     checkYml: read(PATHS.checkYml),
     formula: read(PATHS.formula),
+    launcher: read(PATHS.launcher),
     packageJson: read(PATHS.packageJson),
     dockerfiles: Object.fromEntries(dockerfilePaths().map((path) => [path, read(path)])),
   };
@@ -86,6 +92,11 @@ const OPT_BIN = /formula_opt_bin\("([^"]*)"\)/g;
  * https://regex101.com/?regex=%5EFROM%20node%3A(%5B%5E%40%5Cs%5D%2B)&testString=FROM%20node%3A24-alpine%40sha256%3Aab&flags=gm
  */
 const FROM_NODE = /^FROM node:([^@\s]+)/gm;
+/**
+ * The launcher's range line, its value captured: matches `NODE_RANGE='^24.0.0'`; rejects `NODE_RANGE=24`. Tester:
+ * https://regex101.com/?regex=%5ENODE_RANGE%3D'(%5B%5E'%5D*)'%24&testString=NODE_RANGE%3D'%5E24.0.0'&flags=gm
+ */
+const NODE_RANGE_LINE = /^NODE_RANGE='([^']*)'$/gm;
 
 /** The major of `^M.m.p`, `~M.m.p` or `>=M[.m[.p]]`; NaN for anything else. */
 function majorOf(clause: string): number {
@@ -124,6 +135,13 @@ function nodeVersionProblems(sources: Sources, major: number): string[] {
   if (lowest !== major) {
     problems.push(`${PATHS.packageJson}: engines.node's lowest major is ${String(lowest)}, not ${String(major)}`);
   }
+  // The launcher reads one caret range on one major (`^M.0.0`: the major must be M), so engines must be exactly that.
+  const ranges = [...sources.launcher.matchAll(NODE_RANGE_LINE)].map((m) => m[1] ?? '');
+  if (ranges.length !== 1 || ranges[0] !== `^${String(major)}.0.0` || ranges[0] !== engines) {
+    problems.push(
+      `${PATHS.launcher}: NODE_RANGE ${JSON.stringify(ranges)} is not ["^${String(major)}.0.0"] or not package.json's engines.node ${JSON.stringify(engines)}`,
+    );
+  }
   const types = pkg.devDependencies?.['@types/node'] ?? '';
   if (majorOf(types) !== major) {
     problems.push(`${PATHS.packageJson}: @types/node ${JSON.stringify(types)}, not major ${String(major)}`);
@@ -151,17 +169,26 @@ describe(`one Node version, ${String(NODE_MAJOR)}, in every source (node-24-upgr
       [
         'package.json: engines.node "^22.13.0" holds no ^24.0.0',
         "package.json: engines.node's lowest major is 22, not 24",
+        'asha: NODE_RANGE ["^24.0.0"] is not ["^24.0.0"] or not package.json\'s engines.node "^22.13.0"',
       ],
     ],
     [
       'engines.node admitting 22 below 24',
       { ...tree, packageJson: tree.packageJson.replace('"node": "^24.0.0"', '"node": "^22.13.0 || ^24.0.0"') },
-      ["package.json: engines.node's lowest major is 22, not 24"],
+      [
+        "package.json: engines.node's lowest major is 22, not 24",
+        'asha: NODE_RANGE ["^24.0.0"] is not ["^24.0.0"] or not package.json\'s engines.node "^22.13.0 || ^24.0.0"',
+      ],
     ],
     [
       '@types/node',
       { ...tree, packageJson: tree.packageJson.replace('"@types/node": "~24.0.0"', '"@types/node": "~22.13.0"') },
       ['package.json: @types/node "~22.13.0", not major 24'],
+    ],
+    [
+      "the launcher's NODE_RANGE",
+      { ...tree, launcher: tree.launcher.replace("NODE_RANGE='^24.0.0'", "NODE_RANGE='^22.13.0'") },
+      ['asha: NODE_RANGE ["^22.13.0"] is not ["^24.0.0"] or not package.json\'s engines.node "^24.0.0"'],
     ],
     [
       'check.yml',
@@ -212,7 +239,10 @@ describe(`one Node version, ${String(NODE_MAJOR)}, in every source (node-24-upgr
         'images/suite-coding-team-member/Dockerfile',
       ]),
     );
-    expect(Object.keys(tree.dockerfiles).filter(shipsPublicly)).toHaveLength(SHIPPED_DOCKERFILE_COUNT);
+    // ... and every Dockerfile there is, found a second way, by a walk of the whole folders for a file of that name: a count
+    // kept by hand needed a line for each image added (the film crew's, which the public export leaves out, is named in
+    // tests/unit/node-version-tree.test.ts, and is in the other tree's list as in this one's).
+    expect(Object.keys(tree.dockerfiles)).toEqual(dockerfilesAnywhere());
   });
 
   it.each(cases)('names %s, changed to another major, and that source alone', (_, sources, expected) => {

@@ -22,7 +22,7 @@ const IMAGE = `asha-image-x:${'a'.repeat(64)}`;
 const VOLUME = 'asha-abcd1234-0123abcd-lab';
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 // The two fake secrets, each the sha256 of its label: 64 lowercase hex, as the real ones are, and no quoted literal
-// a secret scanner's generic rule would match (docs/plans/oss-release.md R6).
+// a secret scanner's generic rule would match (docs/plans/archive/oss-release.md R6).
 const CREDENTIAL = sha(Buffer.from('the fake control credential'));
 const KEY = sha(Buffer.from('the fake model-server key'));
 

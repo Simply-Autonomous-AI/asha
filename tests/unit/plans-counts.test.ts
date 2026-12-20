@@ -69,12 +69,14 @@ const FIXTURE: Readonly<Record<string, string>> = {
   [`${PLANS}/a.md`]: `${front('ready')}**Retires:** [D10](debt.md#d10) and [D2](debt.md#d2).\n`,
   [`${PLANS}/b.md`]: `${front('draft')}**Retires:** none.\n`,
   [`${PLANS}/archive/c.md`]: `${front('done')}**Retires:** [D2](../debt.md#d2).\n`,
+  // An archived record's Retires line is history: D4, open, is not counted as named by a plan.
+  [`${PLANS}/archive/e.md`]: `${front('archived')}**Retires:** [D4](../debt.md#d4).\n`,
   'docs/other/x.md': `${front()}**Retires:** [D4](../plans/debt.md#d4).\n`,
 };
 
 const VALUES = {
   'debt-counts': '3 open · 1 paid · 1 withdrawn (5 ids)',
-  'plan-counts': '3 plans · 1 done, 2 open',
+  'plan-counts': '4 plans · 1 done, 1 archived, 2 open',
   'open-debt-count': '3 open debt entries',
   'debt-planned': '[D10](debt.md#d10)',
   'debt-unplanned': '[D1](debt.md#d1), [D4](debt.md#d4)',
@@ -152,7 +154,7 @@ describe('regionValues', () => {
     });
     expect(regionValues(join(root, 'docs'))).toEqual({
       'debt-counts': '0 open · 1 paid · 0 withdrawn (1 ids)',
-      'plan-counts': '0 plans · 0 done, 0 open',
+      'plan-counts': '0 plans · 0 done, 0 archived, 0 open',
       'open-debt-count': '0 open debt entries',
       'debt-planned': 'none',
       'debt-unplanned': 'none',

@@ -1,0 +1,602 @@
+/* The Chat application's page: the stylesheet of the approved mock (chat-v1.html, its style block), with every selector under
+   .asha-app, so the page styles nothing of the server's frame or the website's console around it. A rule's source in the
+   mock is its line there (mock :N). Left out, as the page does not draw them: the mock's controls, its frame and top bar
+   and its website view; the one glyph of the chats button is the local one (R88), so the website glyph has no rule.
+
+   Two themes, as Image Generation's (R84): the light tokens below are the page's for a host that names none, and the dark
+   ones, the mock's own, are given by the attribute a host sets on the element it mounts the bundle in
+   (data-asha-theme="dark"). Every colour is named in the two theme rules and nowhere else; a tint is a colour-mix of a
+   token, so each theme draws its own. tests/unit/app-chat-colours.test.ts holds every text pair of both themes to its
+   ratio (the colour of each listed rule is read from the rule), the two theme rules to the same tokens, and the mix of every
+   tint to the figure its pairs were computed with.
+
+   No font is shipped (R75): the three stacks name the mock's families and fall back to the system's.
+   Under prefers-reduced-motion nothing animates or transitions: that rule is the file's last block. */
+
+.asha-app {
+  --c-bg: #f6f8fa; --c-bg-deep: #ebeff3; --c-surface: #ffffff; --c-surface-2: #e8edf2;
+  --c-fg: #111827; --c-fg-dim: #2f3b49; --c-fg-muted: #4a5665; --c-fg-faint: #6f7a87; --c-fg-subtle: #566272;
+  --c-accent: #085368; --c-accent-deep: #3f93ab; --c-warning: #8a5300; --c-warning-deep: #d9b25c;
+  --c-rule: #d9dfe6; --c-rule-strong: #b4bec9; --c-success: #0f6b30; --c-error: #a81818;
+  --c-focus: #1f4fd8; --c-row-active: #dbe3eb;
+  --c-scrim: rgb(15 23 42 / 0.45); --c-shadow: rgb(15 23 42 / 0.28); --c-shadow-menu: rgb(15 23 42 / 0.2); --c-grain: transparent;
+  color-scheme: light;
+}
+/* The mock's tokens (mock :50-66), and the focus ring of its shell. */
+.asha-app[data-asha-theme="dark"] {
+  --c-bg: #0f1216; --c-bg-deep: #0a0d10; --c-surface: #171b21; --c-surface-2: #1c2128;
+  --c-fg: #e8ecf1; --c-fg-dim: #b9c2cd; --c-fg-muted: #8b97a5; --c-fg-faint: #6b7684; --c-fg-subtle: #808c9b;
+  --c-accent: #22d3ee; --c-accent-deep: #0e7490; --c-warning: #facc15; --c-warning-deep: #713f12;
+  --c-rule: #2a313a; --c-rule-strong: #3a434f; --c-success: #4ade80; --c-error: #f87171;
+  --c-focus: #ffc53d; --c-row-active: #1c2128;
+  --c-scrim: rgb(2 6 12 / 0.62); --c-shadow: rgb(0 0 0 / 0.5); --c-shadow-menu: rgb(0 0 0 / 0.45); --c-grain: rgb(255 255 255 / 0.012);
+  color-scheme: dark;
+}
+/* The tokens that are the same under both themes (mock :68-80), and the page's own box: the host gives the mount at least the
+   window's height under its top bar (--bar, 64 px in both hosts), and the page is exactly that tall, so the conversation scrolls
+   inside it and the window never does. */
+.asha-app {
+  --c-font-display: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --c-font-body: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --c-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --c-space-1: 4px; --c-space-2: 8px; --c-space-3: 12px; --c-space-4: 16px; --c-space-6: 24px; --c-space-8: 32px;
+  --c-radius: 6px;
+  display: flex; flex-direction: column; min-width: 0;
+  height: calc(100vh - var(--bar, 64px)); height: calc(100dvh - var(--bar, 64px));
+  background: var(--c-bg); color: var(--c-fg); font-family: var(--c-font-body); font-size: 16px; line-height: 1.6;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+/* Each rule here outranks one class: the website's console wraps the mount in `.app-mount * { all: revert; }` to keep its own
+   rules off the bundle, so a descendant rule of one class alone (`.asha-app *`) would lose to it. */
+.asha-app.asha-app *, .asha-app *::before, .asha-app *::after { box-sizing: border-box; }
+.asha-app [hidden] { display: none !important; }
+.asha-app :focus-visible { outline: 2px solid var(--c-focus); outline-offset: 3px; }
+
+/* ---------------------------------------------------------------------
+   The console (mock :177-236)
+   --------------------------------------------------------------------- */
+.asha-app .c-console {
+  position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr); overflow: hidden;
+  background:
+    radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--c-accent) 5%, transparent) 0%, transparent 55%),
+    radial-gradient(ellipse at 90% 100%, color-mix(in srgb, var(--c-warning) 4%, transparent) 0%, transparent 55%), var(--c-bg);
+  color: var(--c-fg); font-family: var(--c-font-body); font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+}
+/* The faint scanline grain over the console only. */
+.asha-app .c-console::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 40;
+  background-image: repeating-linear-gradient(0deg, transparent 0px, transparent 2px, var(--c-grain) 3px, transparent 4px);
+}
+.asha-app :where(.c-console) h1, .asha-app :where(.c-console) h2, .asha-app :where(.c-console) h3 { font-family: var(--c-font-display); font-weight: 600; letter-spacing: -0.015em; margin: 0; }
+.asha-app :where(.c-console) a { color: var(--c-accent); text-decoration: none; transition: color 120ms ease; }
+.asha-app :where(.c-console) a:hover { color: var(--c-warning); }
+.asha-app .c-console ::selection { background: color-mix(in srgb, var(--c-accent) 30%, transparent); color: var(--c-fg); }
+.asha-app :where(.c-console) button { font-family: inherit; }
+
+/* The list beside the conversation. The room's width, not the window's, decides the columns: .is-room-mid is set on .c-console
+   while its own width is 1200 px or less. :where() keeps the weight a media query's rule had. */
+.asha-app .c-body {
+  display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  min-height: 0; min-width: 0; overflow: hidden; transition: grid-template-columns 240ms ease;
+}
+.asha-app :where(.c-console.is-room-mid) .c-body { grid-template-columns: minmax(0, 220px) minmax(0, 1fr); }
+/* The list folded to a 44 px rail (mock :210-215). The mock hid the rows whenever .c-body was folded, in every room, and its
+   narrow-room rule reset only the columns, so a drawer opened over a folded list held no rows. A folded list hides its rows
+   only outside the narrow room, where it is a rail; in the narrow room it is the drawer, whatever .c-body holds. */
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed { grid-template-columns: 44px minmax(0, 1fr); }
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed .c-panel__head-label,
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed .c-panel--sessions .tick,
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed .c-sessions,
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed .c-agentpick { display: none; }
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed .c-panel--sessions .c-panel__head { padding: var(--c-space-3) 0; justify-content: center; }
+
+.asha-app .c-panel { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.asha-app .c-panel__head {
+  display: flex; align-items: center; gap: var(--c-space-2); padding: var(--c-space-3) var(--c-space-4);
+  border-bottom: 1px solid var(--c-rule); font-family: var(--c-font-mono); font-size: 12.5px; font-weight: 400;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--c-fg-muted); flex: none; margin: 0; line-height: 1.6;
+}
+.asha-app .c-panel__head .tick { color: var(--c-accent); }
+
+/* Status dots. */
+.asha-app .c-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.asha-app .c-dot--ok { background: var(--c-success); }
+.asha-app .c-dot--run { background: var(--c-accent); animation: asha-chat-pulse 1.4s ease-in-out infinite; }
+.asha-app .c-dot--wait { background: var(--c-warning); }
+.asha-app .c-dot--pulse { animation: asha-chat-pulse 1.4s ease-in-out infinite; }
+.asha-app .c-dot--err { background: var(--c-error); }
+.asha-app .c-dot--off { background: transparent; border: 1px solid var(--c-fg-muted); }
+@keyframes asha-chat-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes asha-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes asha-fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* ---------------------------------------------------------------------
+   The chat list (mock :237-339)
+   --------------------------------------------------------------------- */
+.asha-app .c-panel--sessions { border-right: 1px solid var(--c-rule); background: linear-gradient(180deg, var(--c-bg-deep), var(--c-bg)); }
+
+/* The fold button is 24 px; its ::after is the 44 px a finger has (the rail it folds to is 44 px wide). The drawer's close
+   button is the same class. */
+.asha-app .c-collapse-btn {
+  position: relative; margin-left: auto; flex: none; width: 24px; height: 24px; border-radius: 5px; border: 1px solid var(--c-rule-strong);
+  background: transparent; color: var(--c-fg-muted); cursor: pointer; display: grid; place-items: center;
+  transition: color 140ms ease, border-color 140ms ease, transform 220ms ease; padding: 0;
+}
+.asha-app .c-collapse-btn::after { content: ''; position: absolute; inset: -10px; }
+.asha-app .c-collapse-btn:hover { color: var(--c-accent); border-color: var(--c-accent-deep); }
+.asha-app :where(.c-console:not(.is-room-narrow)) .c-body.is-collapsed .c-collapse-btn { margin-left: 0; transform: rotate(180deg); }
+
+.asha-app .c-sessions { overflow-y: auto; padding: var(--c-space-2); flex: 1; }
+
+.asha-app .c-newchat {
+  margin: var(--c-space-3) var(--c-space-3) var(--c-space-2); padding: var(--c-space-2) var(--c-space-3);
+  border: 1px solid var(--c-accent); border-radius: var(--c-radius); color: var(--c-accent);
+  font-family: var(--c-font-mono); font-size: 11px; letter-spacing: 0.08em; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: var(--c-space-2);
+  background: color-mix(in srgb, var(--c-accent) 10%, transparent); width: calc(100% - var(--c-space-6));
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.asha-app .c-newchat:hover, .asha-app .c-sessions__retry:hover:not(:disabled) { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-bg-deep); }
+
+.asha-app .c-sessions__group {
+  margin: 14px var(--c-space-3) var(--c-space-1); font-family: var(--c-font-mono); font-size: 10px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--c-fg-subtle); font-weight: 400;
+}
+.asha-app .c-sessions__group:first-of-type { margin-top: var(--c-space-2); }
+
+.asha-app .c-sessions__note { margin: var(--c-space-3); font-size: 12px; line-height: 1.5; color: var(--c-fg-subtle); }
+.asha-app .c-sessions__retry {
+  margin: 0 var(--c-space-3); padding: var(--c-space-2) var(--c-space-3); border: 1px solid var(--c-accent);
+  border-radius: var(--c-radius); color: var(--c-accent); font-family: var(--c-font-mono); font-size: 11px;
+  letter-spacing: 0.08em; cursor: pointer; background: color-mix(in srgb, var(--c-accent) 10%, transparent);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.asha-app .c-sessions__retry:disabled { opacity: 0.7; cursor: default; }
+.asha-app .c-sessions__locked { display: flex; flex-direction: column; align-items: flex-start; }
+
+.asha-app .c-session { position: relative; border-radius: var(--c-radius); border: 1px solid transparent; transition: background 140ms ease, border-color 140ms ease; }
+.asha-app .c-session + .c-session { margin-top: 2px; }
+.asha-app .c-session:hover { background: var(--c-surface); }
+.asha-app .c-session.is-active { background: var(--c-row-active); border-color: var(--c-rule-strong); }
+.asha-app .c-session.is-active::before {
+  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px;
+  background: var(--c-accent); box-shadow: 0 0 8px var(--c-accent);
+}
+.asha-app .c-session__main {
+  display: block; width: 100%; text-align: left; font: inherit; padding: var(--c-space-3); border-radius: inherit;
+  cursor: pointer; border: 0; background: transparent; color: inherit;
+}
+.asha-app .c-session__main:focus-visible { outline-offset: -2px; }
+.asha-app .c-session__top { display: flex; align-items: center; justify-content: space-between; gap: var(--c-space-2); padding-right: 26px; }
+.asha-app .c-session__title { font-size: 13px; font-weight: 500; color: var(--c-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.6; }
+.asha-app .c-session__meta { display: flex; align-items: center; gap: var(--c-space-2); margin-top: var(--c-space-1); font-family: var(--c-font-mono); font-size: 10px; color: var(--c-fg-subtle); line-height: 1.6; }
+.asha-app .c-session__status { display: inline-flex; align-items: center; gap: 4px; }
+
+/* The row's menu button: the fold button's square, shown on the pointer, on focus and on the open row, always on a touch screen. */
+.asha-app .c-session__more {
+  position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 5px; padding: 0;
+  border: 1px solid transparent; background: transparent; color: var(--c-fg-muted); cursor: pointer;
+  display: grid; place-items: center; opacity: 0;
+  transition: color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+.asha-app .c-session:hover .c-session__more, .asha-app .c-session:focus-within .c-session__more,
+.asha-app .c-session.is-active .c-session__more, .asha-app .c-session__more[aria-expanded="true"] { opacity: 1; }
+.asha-app .c-session__more:hover { color: var(--c-accent); border-color: var(--c-accent-deep); }
+@media (pointer: coarse) { .asha-app .c-session__more { opacity: 1; } }
+
+.asha-app .c-rename { padding: var(--c-space-3); display: flex; flex-direction: column; gap: var(--c-space-2); }
+.asha-app .c-rename__input {
+  min-width: 0; width: 100%; background: var(--c-bg-deep); border: 1px solid var(--c-rule-strong); border-radius: 4px;
+  padding: 6px 10px; color: var(--c-fg); font: 13px/1.5 var(--c-font-body); outline: 0;
+}
+.asha-app .c-rename__input:focus { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent), 0 0 12px color-mix(in srgb, var(--c-accent) 18%, transparent); }
+.asha-app .c-rename__actions { display: flex; gap: var(--c-space-2); }
+.asha-app .c-btn {
+  font: inherit; font-size: 12px; padding: var(--c-space-2) var(--c-space-4); border-radius: var(--c-radius);
+  border: 1px solid var(--c-rule-strong); background: transparent; color: var(--c-fg-dim); cursor: pointer; line-height: 1.6;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+.asha-app .c-btn:hover:not(:disabled) { color: var(--c-fg); border-color: var(--c-fg-muted); }
+.asha-app .c-btn--primary { border-color: var(--c-accent-deep); color: var(--c-accent); }
+.asha-app .c-btn--primary:hover:not(:disabled) { border-color: var(--c-accent); color: var(--c-accent); }
+.asha-app .c-btn--danger { border-color: var(--c-error); color: var(--c-error); }
+.asha-app .c-btn--danger:hover:not(:disabled) { background: color-mix(in srgb, var(--c-error) 12%, transparent); color: var(--c-error); border-color: var(--c-error); }
+.asha-app .c-btn--small { padding: 3px 10px; font-size: 11px; }
+.asha-app .c-btn:disabled { cursor: default; opacity: 0.6; }
+
+.asha-app .c-agentpick {
+  flex: none; border-top: 1px solid var(--c-rule); padding: var(--c-space-3) var(--c-space-4);
+  display: flex; align-items: center; gap: var(--c-space-3); background: var(--c-bg-deep);
+}
+.asha-app .c-agentpick__img {
+  width: 38px; height: 38px; border-radius: 6px; flex: none; border: 1px solid var(--c-rule-strong);
+  display: grid; place-items: center; background: linear-gradient(160deg, var(--c-surface-2), var(--c-bg)); color: var(--c-accent);
+}
+.asha-app .c-agentpick__name { font-family: var(--c-font-display); font-weight: 600; font-size: 14px; line-height: 1.6; }
+.asha-app .c-agentpick__role { font-family: var(--c-font-mono); font-size: 9.5px; letter-spacing: 0.14em; color: var(--c-accent); text-transform: uppercase; line-height: 1.6; }
+
+/* ---------------------------------------------------------------------
+   The conversation (mock :340-507)
+   --------------------------------------------------------------------- */
+.asha-app .c-panel--chat { background: var(--c-bg); position: relative; }
+.asha-app .c-chat__head {
+  flex: none; display: flex; align-items: center; gap: var(--c-space-3); padding: var(--c-space-2) var(--c-space-4);
+  border: 0; background: none;
+}
+.asha-app .c-agent-portrait { position: relative; width: 46px; height: 46px; flex: none; }
+.asha-app .c-agent-portrait__face {
+  width: 100%; height: 100%; display: grid; place-items: center; color: var(--c-accent);
+  clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+  background: linear-gradient(160deg, var(--c-surface-2), var(--c-bg-deep)); filter: contrast(1.08) saturate(1.05);
+}
+.asha-app .c-agent-portrait::after {
+  content: ''; position: absolute; inset: -4px; clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+  background: linear-gradient(135deg, var(--c-accent), transparent 60%); opacity: 0.35; z-index: -1;
+}
+.asha-app .c-chat__id { min-width: 0; }
+.asha-app .c-chat__id h2 { font-size: 18px; display: flex; align-items: center; gap: var(--c-space-2); line-height: 1.6; }
+.asha-app .c-chip {
+  font-family: var(--c-font-mono); font-size: 9.5px; letter-spacing: 0.12em; padding: 2px 7px; border-radius: 3px;
+  text-transform: uppercase; display: inline-flex; align-items: center; gap: 5px;
+}
+.asha-app .c-chip--training { color: var(--c-warning); background: color-mix(in srgb, var(--c-warning) 10%, transparent); border: 1px solid var(--c-warning-deep); }
+.asha-app .c-chip--online { color: var(--c-success); background: color-mix(in srgb, var(--c-success) 10%, transparent); border: 1px solid color-mix(in srgb, var(--c-success) 40%, transparent); }
+.asha-app .c-chip--off { color: var(--c-fg-muted); background: color-mix(in srgb, var(--c-fg-muted) 8%, transparent); border: 1px solid var(--c-rule-strong); }
+.asha-app .c-chip--error { color: var(--c-error); background: color-mix(in srgb, var(--c-error) 10%, transparent); border: 1px solid color-mix(in srgb, var(--c-error) 40%, transparent); }
+.asha-app .c-chat__id-role {
+  font-family: var(--c-font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--c-fg-muted); text-transform: uppercase;
+  margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.6;
+}
+.asha-app .c-chat__id-num { color: var(--c-accent); text-transform: none; }
+
+.asha-app .c-iconbtn {
+  flex: none; align-self: center; width: 38px; height: 38px; border-radius: 8px; border: 1px solid var(--c-rule-strong);
+  background: var(--c-surface); color: var(--c-fg-dim); cursor: pointer; display: grid; place-items: center; padding: 0;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 100ms ease;
+}
+.asha-app .c-iconbtn.c-chats-btn { display: none; }
+.asha-app .c-iconbtn:hover { border-color: var(--c-accent-deep); color: var(--c-accent); }
+.asha-app .c-iconbtn:active { transform: scale(0.94); }
+
+.asha-app .c-chat__scroll { flex: 1; overflow-y: auto; overflow-x: hidden; min-width: 0; padding: var(--c-space-6); }
+.asha-app .c-thread { display: flex; flex-direction: column; gap: var(--c-space-6); width: 100%; max-width: 760px; margin: 0 auto; min-width: 0; }
+/* The notices are a thread of their own after the thread (the page's): the mock draws them in the one thread, with its gap
+   between them and what stands above. A gap of the thread's own between the two when the notices hold anything; none (the
+   column is empty) when there is no notice. */
+.asha-app .c-thread + .c-thread:not(:empty) { margin-top: var(--c-space-6); }
+
+.asha-app .c-msg { display: flex; gap: var(--c-space-3); max-width: 760px; min-width: 0; animation: asha-fade-up 260ms ease both; }
+.asha-app .c-msg--agent { align-self: stretch; }
+.asha-app .c-msg--user { align-self: flex-end; flex-direction: row-reverse; }
+.asha-app .c-msg__avatar {
+  width: 30px; height: 30px; flex: none; border-radius: 6px; display: grid; place-items: center;
+  font-family: var(--c-font-mono); font-size: 11px; font-weight: 600;
+}
+.asha-app .c-msg__avatar--agent { background: color-mix(in srgb, var(--c-accent) 10%, transparent); border: 1px solid var(--c-accent-deep); overflow: hidden; color: var(--c-accent); }
+.asha-app .c-msg__avatar--user { background: var(--c-surface-2); border: 1px solid var(--c-rule-strong); color: var(--c-fg-dim); }
+.asha-app .c-msg__body {
+  min-width: 0; overflow-wrap: anywhere; word-break: break-word; background: var(--c-surface);
+  border: 1px solid var(--c-rule); border-radius: 10px; padding: var(--c-space-3) var(--c-space-4); color: var(--c-fg-dim);
+}
+.asha-app .c-msg--user .c-msg__body { background: var(--c-surface-2); border-color: var(--c-rule-strong); color: var(--c-fg); }
+.asha-app .c-msg--waiting .c-msg__body { border-style: dashed; }
+.asha-app .c-msg__body p { margin: 0; }
+/* A chip in or after a message: "Waiting for the reply above", and, after the text, "Stopped", "Failed" or "Interrupted" (R79). */
+.asha-app .c-msg__chip {
+  display: inline-flex; align-items: center; gap: 5px; margin-bottom: var(--c-space-2); padding: 1px 8px;
+  border: 1px solid var(--c-rule); border-radius: 999px; background: var(--c-bg-deep); font-family: var(--c-font-mono);
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-fg-muted); line-height: 1.6;
+}
+.asha-app .c-msg__chip--end { margin: var(--c-space-2) 0 0; }
+.asha-app .c-msg__body code {
+  font-family: var(--c-font-mono); font-size: 12px; background: var(--c-bg-deep); border: 1px solid var(--c-rule);
+  border-radius: 4px; padding: 1px 5px; color: var(--c-accent);
+}
+.asha-app .c-msg__md > :first-child { margin-top: 0; }
+.asha-app .c-msg__md > :last-child { margin-bottom: 0; }
+.asha-app .c-msg__md p { margin: 0 0 var(--c-space-2); }
+/* Fenced code wraps, as a command in a notice does (.c-pre): the thread scrolls up and down only, so a line that cannot wrap
+   is cut off with no way to reach it. The pill of the inline code is not drawn round each wrapped fragment of it. */
+.asha-app .c-msg__md pre { margin: 0 0 var(--c-space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.asha-app .c-msg__md pre code { background: none; border: 0; padding: 0; }
+.asha-app .c-md-ul, .asha-app .c-md-ol { margin: 0 0 var(--c-space-2); padding-inline-start: var(--c-space-6); }
+.asha-app .c-md-ul li, .asha-app .c-md-ol li { margin: 2px 0; }
+/* The headings, quotes, rules and tables a reply may hold (R186): drawn as the website's console draws its own, in this page's
+   tokens for both themes. The blocks start and end at the side the text does (logical properties), so a reply in a right-to-left
+   language is drawn right to left. A heading is an h3 to h6 (markdown.ts), under the h1 and the h2 the page has; the size is the
+   element's. A table is wider than the bubble when it has many columns: its wrapper scrolls inside the bubble, takes the keyboard
+   (tabindex) and has a name, and the page itself never scrolls sideways. */
+.asha-app .c-md-h { margin: var(--c-space-3) 0 var(--c-space-2); font-weight: 600; line-height: 1.3; color: var(--c-fg); }
+.asha-app h3.c-md-h { font-size: 17px; }
+.asha-app h4.c-md-h { font-size: 16px; }
+.asha-app h5.c-md-h { font-size: 15px; }
+.asha-app h6.c-md-h { font-size: 14px; }
+.asha-app .c-md-quote {
+  margin: 0 0 var(--c-space-2); padding-block: 2px; padding-inline-start: var(--c-space-3);
+  border-inline-start: 2px solid var(--c-accent-deep); color: var(--c-fg-muted);
+}
+.asha-app .c-md-rule { margin: var(--c-space-3) 0; border: 0; border-top: 1px solid var(--c-rule); }
+.asha-app .c-md-table-wrap { margin: 0 0 var(--c-space-2); max-width: 100%; overflow-x: auto; }
+.asha-app .c-md-table-wrap:focus-visible { outline-offset: -2px; }
+.asha-app .c-md-table { border-collapse: collapse; font-size: 13px; }
+.asha-app .c-md-table th, .asha-app .c-md-table td { padding: 4px 10px; border: 1px solid var(--c-rule); text-align: start; }
+.asha-app .c-md-table th { background: var(--c-surface-2); color: var(--c-fg); font-weight: 600; }
+/* A link in a reply is told from the words round it by more than its colour: it is underlined (the plan's link()). The numbered
+   citation is told by its shape, and has the mock's look. */
+.asha-app .c-msg__md a:not(.c-cite) { text-decoration: underline; text-underline-offset: 3px; }
+/* The host of an address that link() writes after the words (R139) is shown whole, never cut: it breaks where it must, in the
+   muted grey, and the reading order of the page's own text is not changed by it. */
+.asha-app .asha-link-host { unicode-bidi: isolate; overflow-wrap: anywhere; color: var(--c-fg-muted); }
+.asha-app .c-cite { font-family: var(--c-font-mono); font-size: 0.78em; padding: 0 1px; white-space: nowrap; }
+/* A citation in a reply being written is a span, no link (R223, R230): it has the colour a link has. */
+.asha-app span.c-cite { color: var(--c-accent); }
+.asha-app .c-cursor {
+  display: inline-block; width: 7px; height: 15px; background: var(--c-accent); margin-left: 2px; vertical-align: text-bottom;
+  animation: asha-blink 1s step-start infinite;
+}
+/* The thinking mark (not the mock's: the owner, 2026-12-19): a reply that is not writing words now, before its first words,
+   while a tool runs, or between a tool call and its next words, ends in three dots that rise in turn and the words of what it
+   does ("Thinking…"). It is one line of the reply's own text tall, so that the words that take its place move nothing; the
+   dots move by a transform, which moves nothing either. Under reduced motion they stand still, and the words say it all. */
+.asha-app .c-thinking { display: flex; align-items: center; gap: var(--c-space-2); }
+.asha-app .c-thinking__dots { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.asha-app .c-thinking__dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--c-accent); animation: asha-think 1.3s ease-in-out infinite; }
+.asha-app .c-thinking__dots i:nth-child(2) { animation-delay: 0.18s; }
+.asha-app .c-thinking__dots i:nth-child(3) { animation-delay: 0.36s; }
+.asha-app .c-thinking__words { color: var(--c-fg-muted); }
+@keyframes asha-think { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+
+.asha-app .c-msg__sources { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.asha-app .c-msg__sources-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--c-fg-subtle); }
+.asha-app .c-source {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px; border: 1px solid var(--c-rule);
+  border-radius: 14px; text-decoration: none; white-space: normal; max-width: 100%; line-height: 1.6;
+}
+.asha-app .c-source:hover { border-color: var(--c-accent); }
+.asha-app .c-source__n { font-family: var(--c-font-mono); font-size: 10px; color: var(--c-fg-muted); padding-right: 6px; border-right: 1px solid var(--c-rule-strong); line-height: 1.4; }
+.asha-app .c-source__d { min-width: 0; overflow-wrap: anywhere; }
+
+/* Tool calls. */
+.asha-app .c-toolcall {
+  align-self: stretch; max-width: 760px; min-width: 0; flex-shrink: 0; margin-left: 42px;
+  border: 1px solid var(--c-rule-strong); border-left: 2px solid var(--c-warning); border-radius: 8px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c-warning) 4%, transparent), transparent); overflow: hidden; animation: asha-fade-up 260ms ease both;
+}
+.asha-app .c-toolcall__head {
+  width: 100%; display: flex; align-items: center; gap: var(--c-space-2); padding: var(--c-space-2) var(--c-space-3);
+  font-family: var(--c-font-mono); font-size: 11px; letter-spacing: 0.04em; color: var(--c-warning);
+  background: none; border: 0; text-align: left; cursor: pointer;
+}
+.asha-app .c-toolcall--open .c-toolcall__head { border-bottom: 1px solid var(--c-rule); }
+.asha-app .c-toolcall__head:disabled { cursor: default; }
+.asha-app .c-toolcall__head:focus-visible { outline-offset: -3px; }
+.asha-app .c-toolcall__chevron { flex: none; font-size: 10px; color: var(--c-fg-faint); }
+.asha-app .c-toolcall__head .ic { font-size: 13px; flex: none; }
+.asha-app .c-toolcall__label { min-width: 0; overflow-wrap: anywhere; }
+.asha-app .c-toolcall__name { color: var(--c-fg); font-weight: 500; }
+.asha-app .c-toolcall__state { margin-left: auto; color: var(--c-fg-muted); display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
+.asha-app .c-toolcall__state .ok { color: var(--c-success); }
+.asha-app .c-toolcall__state .err { color: var(--c-error); }
+.asha-app .c-toolcall__body {
+  padding: var(--c-space-3); font-family: var(--c-font-mono); font-size: 11.5px; color: var(--c-fg-muted);
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65;
+}
+.asha-app .c-toolcall:not(.c-toolcall--open) .c-toolcall__body { display: none; }
+.asha-app .c-toolcall__body .k { color: var(--c-accent); }
+.asha-app .c-toolcall__body .v { color: var(--c-fg-dim); }
+.asha-app .c-toolcall__body .ok { color: var(--c-success); }
+.asha-app .c-toolcall__body .err { color: var(--c-error); }
+.asha-app .c-toolcall__body div { white-space: pre-wrap; }
+
+/* A notice in the transcript. */
+.asha-app .c-notice {
+  align-self: stretch; max-width: 760px; min-width: 0; margin-left: 42px; display: flex; flex-direction: column; gap: var(--c-space-2);
+  padding: var(--c-space-3) var(--c-space-4); border: 1px solid var(--c-rule-strong); border-left: 2px solid var(--c-rule-strong);
+  border-radius: 8px; color: var(--c-fg-dim); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; animation: asha-fade-up 260ms ease both;
+}
+.asha-app .c-notice p { margin: 0; }
+.asha-app .c-notice--info { border-left-color: var(--c-accent); background: linear-gradient(180deg, color-mix(in srgb, var(--c-accent) 5%, transparent), transparent); }
+.asha-app .c-notice--warn { border-left-color: var(--c-warning); background: linear-gradient(180deg, color-mix(in srgb, var(--c-warning) 6%, transparent), transparent); }
+.asha-app .c-notice--error { border-left-color: var(--c-error); background: linear-gradient(180deg, color-mix(in srgb, var(--c-error) 6%, transparent), transparent); }
+.asha-app .c-notice--quiet { border: 0; border-left: 0; background: none; margin: 0; padding: 0; text-align: center; font-family: var(--c-font-mono); font-size: 10.5px; letter-spacing: 0.04em; color: var(--c-fg-subtle); align-self: center; max-width: 100%; }
+.asha-app .c-notice__title { font-weight: 500; color: var(--c-fg); }
+.asha-app .c-notice__row { display: flex; align-items: center; gap: var(--c-space-3); flex-wrap: wrap; }
+.asha-app .c-notice__row > :first-child { flex: 1; min-width: 0; }
+/* Two buttons or more beside the text: the text keeps a column of 200 px, and the buttons go under it where the row has not that
+   and their width, so that a phone does not squeeze it to a few words. A row of one button is the mock's. */
+.asha-app .c-notice__row--buttons > :first-child { flex: 1 1 200px; }
+.asha-app .c-notice__meta { font-family: var(--c-font-mono); font-size: 10.5px; letter-spacing: 0.04em; color: var(--c-fg-muted); }
+.asha-app .c-notice__steps { margin: 0; padding-left: var(--c-space-6); }
+.asha-app .c-notice__steps li { margin: var(--c-space-2) 0; }
+.asha-app .c-pre {
+  margin: var(--c-space-1) 0 0; padding: var(--c-space-3); background: var(--c-bg-deep); border: 1px solid var(--c-rule); border-radius: 8px;
+  font-family: var(--c-font-mono); font-size: 12px; line-height: 1.6; color: var(--c-fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+/* A command to run at the machine, with Copy beside it (R282): the command takes the row, the button keeps its width. */
+.asha-app .c-command { display: flex; align-items: flex-start; gap: var(--c-space-2); margin-top: var(--c-space-1); }
+.asha-app .c-command > .c-pre { flex: 1 1 auto; min-width: 0; }
+.asha-app .c-retry {
+  flex: none; font-family: var(--c-font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; padding: 5px 12px;
+  border-radius: 6px; border: 1px solid var(--c-accent-deep); background: color-mix(in srgb, var(--c-accent) 12%, transparent); color: var(--c-accent); cursor: pointer;
+  transition: background 140ms ease, transform 100ms ease;
+}
+.asha-app .c-retry:hover { background: color-mix(in srgb, var(--c-accent) 22%, transparent); }
+.asha-app .c-retry:active { transform: scale(0.96); }
+
+/* The start's progress, in the agent's typing bubble. Its line is told from the pulse by its colour, between the two greys
+   that both meet their ratio: the mock dimmed it to 60 % of its opacity, which falls under 3 to 1. */
+.asha-app .c-msg--typing .c-msg__body { padding: var(--c-space-2) var(--c-space-4); }
+.asha-app .c-typing__activity { font-size: 13px; color: var(--c-fg-muted); animation: asha-activity-pulse 1.6s ease-in-out infinite; }
+@keyframes asha-activity-pulse { 0%, 100% { color: var(--c-fg-muted); } 50% { color: var(--c-fg-dim); } }
+.asha-app .c-start { display: flex; flex-direction: column; gap: var(--c-space-2); min-width: min(260px, 70vw); padding: var(--c-space-1) 0; }
+.asha-app .c-start__step { font-family: var(--c-font-mono); font-size: 12px; letter-spacing: 0.08em; color: var(--c-fg-muted); }
+.asha-app .c-start__step b { font-weight: 400; color: var(--c-accent); }
+.asha-app .c-start__hint { font-size: 12px; line-height: 1.5; color: var(--c-fg-muted); margin: 0; }
+.asha-app .c-prep__bar { position: relative; width: min(260px, 100%); height: 4px; border-radius: 999px; background: var(--c-rule); overflow: hidden; }
+.asha-app .c-prep__fill { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 999px; background: linear-gradient(90deg, transparent, var(--c-accent), transparent); animation: asha-prep-sweep 1.15s ease-in-out infinite; }
+@keyframes asha-prep-sweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(360%); } }
+
+/* ---------------------------------------------------------------------
+   The composer (mock :508-547)
+   --------------------------------------------------------------------- */
+.asha-app .c-composer { flex: none; padding: var(--c-space-4) var(--c-space-6) var(--c-space-6); border-top: 1px solid var(--c-rule); background: linear-gradient(0deg, var(--c-bg-deep), transparent); }
+.asha-app .c-composer__inner { max-width: 760px; margin: 0 auto; }
+.asha-app .c-composer__box {
+  display: flex; align-items: center; gap: var(--c-space-3); background: var(--c-surface); border: 1px solid var(--c-rule-strong);
+  border-radius: 12px; padding: var(--c-space-3); transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.asha-app .c-composer__box:focus-within { border-color: var(--c-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-accent) 20%, transparent); }
+.asha-app .c-composer textarea {
+  flex: 1; min-width: 0; resize: none; border: none; background: transparent; color: var(--c-fg); font-family: var(--c-font-body);
+  font-size: 14px; line-height: 1.5; max-height: 140px; outline: none;
+}
+.asha-app .c-composer textarea::placeholder { color: var(--c-fg-subtle); opacity: 1; }
+.asha-app .c-send {
+  flex: none; align-self: flex-end; width: 38px; height: 38px; border-radius: 8px; border: 1px solid var(--c-accent-deep);
+  background: color-mix(in srgb, var(--c-accent) 12%, transparent); color: var(--c-accent); cursor: pointer; display: grid; place-items: center; padding: 0;
+  transition: background 140ms ease, transform 100ms ease;
+}
+.asha-app .c-send:hover { background: color-mix(in srgb, var(--c-accent) 22%, transparent); }
+.asha-app .c-send:active { transform: scale(0.94); }
+.asha-app .c-stop {
+  flex: none; align-self: flex-end; height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--c-rule-strong);
+  background: var(--c-surface); color: var(--c-fg); cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  font-family: var(--c-font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+  transition: border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+.asha-app .c-stop:hover { border-color: var(--c-accent-deep); color: var(--c-accent); }
+.asha-app .c-stop:active { transform: scale(0.96); }
+.asha-app .c-stop i { display: block; width: 9px; height: 9px; background: currentColor; border-radius: 2px; }
+.asha-app .c-composer__above { margin-bottom: var(--c-space-3); }
+
+/* The usage meter above the composer. The page sets --c-meter-width on the bar's fill with setProperty; the mock drew 90 % inline. */
+.asha-app .c-storage { display: flex; flex-direction: column; gap: var(--c-space-2); padding: var(--c-space-3) var(--c-space-4); border: 1px solid var(--c-rule-strong); border-left: 2px solid var(--c-warning); border-radius: 8px; background: linear-gradient(180deg, color-mix(in srgb, var(--c-warning) 6%, transparent), transparent); font-size: 13px; color: var(--c-fg-dim); }
+.asha-app .c-storage p { margin: 0; }
+.asha-app .c-storage__row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--c-fg-dim); }
+.asha-app .c-meter { display: inline-block; flex: 1 1 auto; min-width: 40px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--c-fg) 10%, transparent); overflow: hidden; }
+.asha-app .c-meter i { display: block; height: 100%; width: var(--c-meter-width, 0%); background: var(--c-warning); border-radius: 2px; }
+
+/* ---------------------------------------------------------------------
+   The row menu, the dialog, the drawer (mock :548-581)
+   --------------------------------------------------------------------- */
+.asha-app .c-ctxmenu {
+  position: absolute; z-index: 90; min-width: 160px; padding: var(--c-space-1); background: var(--c-surface-2);
+  border: 1px solid var(--c-rule-strong); border-radius: var(--c-radius); box-shadow: 0 10px 30px var(--c-shadow-menu);
+}
+.asha-app .c-ctxmenu__item {
+  display: block; width: 100%; text-align: left; font: inherit; font-size: 12px; padding: var(--c-space-2) var(--c-space-3);
+  border: none; border-radius: calc(var(--c-radius) - 2px); background: transparent; color: var(--c-fg-dim); cursor: pointer;
+  transition: background 120ms ease, color 120ms ease; line-height: 1.6;
+}
+.asha-app .c-ctxmenu__item:hover, .asha-app .c-ctxmenu__item:focus-visible { background: var(--c-surface); }
+.asha-app .c-ctxmenu__item:focus-visible { outline-offset: -2px; }
+.asha-app .c-ctxmenu__item--danger { color: var(--c-error); }
+.asha-app .c-ctxmenu__item--danger:hover, .asha-app .c-ctxmenu__item--danger:focus-visible { background: color-mix(in srgb, var(--c-error) 12%, transparent); color: var(--c-error); }
+
+.asha-app .c-modal-backdrop {
+  position: absolute; inset: 0; z-index: 80; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: var(--c-space-4);
+  background: var(--c-scrim); backdrop-filter: blur(2px);
+}
+.asha-app .c-modal {
+  width: min(420px, 100%); background: var(--c-surface); border: 1px solid var(--c-rule-strong); border-radius: var(--c-radius);
+  box-shadow: 0 18px 48px var(--c-shadow); padding: var(--c-space-6);
+}
+.asha-app .c-modal__title { margin: 0 0 var(--c-space-3); font-family: var(--c-font-display); font-size: 16px; font-weight: 600; color: var(--c-fg); line-height: 1.6; }
+.asha-app .c-modal__message { margin: 0; font-size: 13px; line-height: 1.5; color: var(--c-fg-dim); }
+.asha-app .c-modal__actions { display: flex; justify-content: flex-end; gap: var(--c-space-2); margin-top: var(--c-space-6); }
+
+/* What the dialogs set that the mock does not draw. A chat's title is a person's or a model's text: it breaks where the room ends.
+   The dialog is no control, and takes focus only while it waits (the script puts it there): no ring round the whole of it. */
+.asha-app .c-modal__title, .asha-app .c-modal__message { overflow-wrap: anywhere; }
+.asha-app .c-modal:focus-visible { outline: none; }
+/* The status line is a live region the script puts the words of a wait or a failure in: it is rendered while it is empty (a region
+   that is not rendered is not in the accessibility tree), and takes no room then. */
+.asha-app .c-modal__status { margin: var(--c-space-3) 0 0; font-size: 13px; line-height: 1.5; color: var(--c-fg-muted); }
+.asha-app .c-modal__status:empty { margin: 0; }
+/* The agreement: the licences scroll inside a dialog that is no taller than its room, so that Agree stays in reach however long
+   they are. `.c-modal.c-modal--wide` has the weight of `.c-modal` and one class more, whatever the order of the two rules. */
+.asha-app .c-modal.c-modal--wide { width: min(640px, 100%); max-height: 100%; display: flex; flex-direction: column; }
+.asha-app .c-agreement { overflow: auto; min-height: 0; margin: var(--c-space-3) 0; display: flex; flex-direction: column; gap: var(--c-space-2); }
+.asha-app .c-agreement__part summary { cursor: pointer; color: var(--c-fg); font-size: 13px; }
+.asha-app .c-agreement__part summary:focus-visible { outline-offset: -2px; }
+.asha-app .c-agreement__text {
+  margin: var(--c-space-2) 0 0; padding: var(--c-space-3); background: var(--c-bg-deep); border: 1px solid var(--c-rule); border-radius: 8px;
+  font-family: var(--c-font-mono); font-size: 12px; line-height: 1.6; color: var(--c-fg-dim); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.asha-app .c-agreement__closing { margin-top: var(--c-space-3); }
+
+.asha-app .c-drawer-backdrop { display: none; }
+.asha-app .c-sessions-close { display: none; }
+
+/* ---------------------------------------------------------------------
+   Phone and narrow rooms (mock :582-611)
+   The list is a drawer while the page's own room is 960 px or less, over the conversation: .is-room-narrow is set on .c-console
+   from the room's width, so the same rules serve the whole window on this Mac and the narrower room beside the website's menu.
+   Every selector is written :where(.c-console.is-room-narrow) ..., which adds no weight: each rule keeps the weight it had inside
+   the media query it replaces. Nothing here lets the page be wider than its room: the body is one block, the conversation fills it,
+   and the closed drawer is moved out of sight and hidden.
+   --------------------------------------------------------------------- */
+.asha-app :where(.c-console.is-room-narrow) .c-body { display: block; position: relative; overflow: hidden; transition: none; }
+.asha-app :where(.c-console.is-room-narrow) .c-panel--chat { position: absolute; inset: 0; }
+.asha-app :where(.c-console.is-room-narrow) .c-iconbtn.c-chats-btn { display: grid; }
+.asha-app :where(.c-console.is-room-narrow) .c-chat__scroll { padding: var(--c-space-4); }
+.asha-app :where(.c-console.is-room-narrow) .c-thread { gap: var(--c-space-4); }
+.asha-app :where(.c-console.is-room-narrow) .c-thread + .c-thread:not(:empty) { margin-top: var(--c-space-4); }
+.asha-app :where(.c-console.is-room-narrow) .c-msg { max-width: 100%; }
+.asha-app :where(.c-console.is-room-narrow) .c-composer { padding: var(--c-space-3) var(--c-space-4) calc(var(--c-space-4) + env(safe-area-inset-bottom, 0px)); }
+.asha-app :where(.c-console.is-room-narrow) .c-panel__head { font-size: 15px; letter-spacing: 0.1em; padding: var(--c-space-4); }
+
+.asha-app :where(.c-console.is-room-narrow) .c-panel--sessions {
+  position: absolute; z-index: 70; top: 0; bottom: 0; left: 0; width: min(320px, 86%); border-right: 1px solid var(--c-rule-strong);
+  box-shadow: 0 18px 48px var(--c-shadow);
+  transform: translateX(-102%); visibility: hidden; transition: transform 240ms ease, visibility 0s linear 240ms;
+}
+.asha-app :where(.c-console.is-room-narrow).is-drawer-open .c-panel--sessions { transform: none; visibility: visible; transition: transform 240ms ease, visibility 0s; }
+.asha-app :where(.c-console.is-room-narrow) .c-drawer-backdrop { position: absolute; inset: 0; z-index: 60; background: var(--c-scrim); backdrop-filter: blur(2px); border: 0; padding: 0; display: block; opacity: 0; visibility: hidden; transition: opacity 240ms ease, visibility 0s linear 240ms; }
+.asha-app :where(.c-console.is-room-narrow).is-drawer-open .c-drawer-backdrop { opacity: 1; visibility: visible; transition: opacity 240ms ease, visibility 0s; }
+.asha-app :where(.c-console.is-room-narrow) .c-body .c-collapse-btn { display: none; }
+.asha-app :where(.c-console.is-room-narrow) .c-body .c-sessions-close { display: grid; margin-left: auto; }
+.asha-app :where(.c-console.is-room-narrow) .c-session__more { opacity: 1; }
+
+/* ---------------------------------------------------------------------
+   Forced colours (a person's own palette, as Windows high contrast sets): the browser draws every background in the system's
+   colour, so a mark that is a background alone (a status dot, the meter's bar, the Stop square, the cursor, the thinking
+   mark's dots, the start's sweep and the open row's bar) would vanish. Those are drawn in the system's text colour, which is
+   told from the system's page colour whichever palette the person has (the page's own colours may not be), the meter's track
+   is an outline, and the open row is told by the system's highlight on its edge. Everything they say is also in words.
+   --------------------------------------------------------------------- */
+@media (forced-colors: active) {
+  .asha-app .c-dot, .asha-app .c-stop i, .asha-app .c-cursor, .asha-app .c-thinking__dots i, .asha-app .c-prep__fill,
+  .asha-app .c-meter i, .asha-app .c-session.is-active::before { forced-color-adjust: none; background: CanvasText; }
+  /* The neutral dot (a call that found nothing) is a ring, and the rule above would fill it: it stays hollow. */
+  .asha-app .c-dot--off { background: transparent; border-color: CanvasText; }
+  .asha-app .c-meter { forced-color-adjust: none; background: transparent; outline: 1px solid CanvasText; }
+  .asha-app .c-session.is-active { border-left-color: Highlight; }
+}
+
+/* ---------------------------------------------------------------------
+   Reduced motion (the mock's block, :728-733, left the start's sweep moving at half speed): nothing animates or
+   transitions, the press of a button does not scale, and the start's bar, which would stand still as a bar a part
+   full, is left out: its step line says where the start is. This block is the file's last.
+   --------------------------------------------------------------------- */
+/* Capabilities (docs/plans/chat.md, "Capabilities"): the header's pills, a card's fix, and the owner's settings. */
+.asha-app .c-capability__pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; min-width: 0; }
+.asha-app .c-capability__pill { cursor: pointer; }
+.asha-app .c-capability__pill:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.asha-app .c-toolcall__fix { margin: 6px 0 2px; }
+.asha-app .c-capability__field, .asha-app .c-capability__slider { display: grid; gap: 4px; margin: 10px 0; }
+.asha-app .c-capability__label { font-size: 12px; color: var(--c-fg-muted); }
+.asha-app .c-capability__secret { font: inherit; padding: 6px 8px; border: 1px solid var(--c-rule-strong); border-radius: 4px; background: transparent; color: inherit; min-width: 0; }
+.asha-app .c-capability__limits { border: 1px solid var(--c-rule); border-radius: 4px; padding: 4px 10px; margin: 10px 0; min-width: 0; }
+.asha-app .c-capability__slider input { width: 100%; }
+.asha-app .c-capability__said { font-family: var(--c-font-mono); font-size: 12px; }
+.asha-app .c-capability__test { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.asha-app .c-capability__status { margin-top: 8px; overflow-wrap: anywhere; }
+.asha-app .c-capability__status.ok { color: var(--c-success); }
+.asha-app .c-capability__status.err { color: var(--c-error); }
+.asha-app .c-capability__lines { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .asha-app.asha-app *, .asha-app *::before, .asha-app *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .asha-app .c-iconbtn:active, .asha-app .c-send:active, .asha-app .c-stop:active, .asha-app .c-retry:active { transform: none; }
+  .asha-app .c-prep__bar { display: none; }
+}

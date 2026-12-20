@@ -131,6 +131,7 @@ describe('a session run to its close (R13; A7)', () => {
           events.push(event);
           return true;
         },
+        waiting: () => 0,
         remove: () => undefined,
       }),
       renewForGrants: () => {
@@ -183,12 +184,14 @@ describe('a session run to its close (R13; A7)', () => {
     expect(changes).toEqual([1, 0]);
     expect(calls).toEqual([]);
     // The open and the heartbeat answered (upload-10mb-failure instrumentation), then each drop logged with its reason
-    // (the web plan cloud-connect-live-channels A10): the repeated counter, the unknown kind and the three that fail
-    // authentication, then the close.
+    // (the web plan cloud-connect-live-channels A10): the repeated counter, the unknown kind and the first of the three
+    // that fail authentication, the other two in the same second counted only (the review of relay-drops, I1), then the
+    // close.
     expect(logger.entries.map((entry) => entry.event)).toEqual([
       'cloud.session_opened',
       'cloud.heartbeat_answered',
-      ...Array<string>(5).fill('cloud.frame_dropped'),
+      ...Array<string>(3).fill('cloud.frame_dropped'),
+      'cloud.session_published',
       'cloud.session_closed',
     ]);
 
@@ -219,6 +222,7 @@ describe("the relay's source (R13; A7)", () => {
       'relay-crypto.ts',
       'relay-frames.ts',
       'relay-hold.ts',
+      'relay-kept.ts',
       'relay-notice.ts',
       'relay-sessions.ts',
       'relay-settings.ts',
@@ -249,19 +253,48 @@ describe("the relay's source (R13; A7)", () => {
     );
     const sorted = [...lines].sort(byCodeUnit);
     expect(sorted).toEqual([
-      'relay-sessions.ts cloud.frame_dropped {cal, kind, reason}',
+      // A page's bye waiting for the frames sealed below it (the stage run stg-mxstckac-a6c4c4, S21): their counters, which
+      // travel in the clear, and the bound.
+      'relay-sessions.ts cloud.bye_waiting {cal, missing, n, session, waitMs}',
+      'relay-sessions.ts cloud.close_hook_failed {cal, error, hook, session}',
+      // The same: an event AppSync brought for a session already closed, its kind once it reads as a frame (else null)
+      // and its counter, never its contents.
+      'relay-sessions.ts cloud.frame_after_close {cal, closedAgoMs, kind, n, reason, session}',
+      // A frame the reader refused: its reason (a fixed word) and how many were refused since the last line, never the frame.
+      // Since the stage run stg-mxsuaig2-0c3319 (2026-12-18), a page's frame dropped also names its session's tag and its
+      // counter, which travel in the clear; never the frame.
+      'relay-sessions.ts cloud.frame_dropped {cal, kind, n, reason, session, skipped, why}',
+      // A line a second for each session and reason, or each ring's session and reason, `skipped` the drops since the last
+      // (the review of relay-drops, I1).
+      'relay-sessions.ts cloud.frame_dropped {cal, kind, n, reason, session, skipped}',
       // Review L5 of 2dde40636: acting on a held frame threw; the kind, the caller's id and the error, which the
       // daemon's own code raised, never a frame's key or token.
       'relay-sessions.ts cloud.frame_failed {cal, error, kind}',
+      // A tab frame over its kind's rate, held for its turn (the stage run stg-mxsrrnb1-a03c87, 2026-12-18): its kind and
+      // counter, which travel in the clear, and how many of its kind wait.
+      'relay-sessions.ts cloud.frame_held {cal, kind, n, session, waiting}',
       // The web plan stage-e2e.md, R25: a telemetry, ch_list, apps or app_job frame's own fields, which carry no key.
-      'relay-sessions.ts cloud.frame_sent {frame, kind, queued}',
+      // Its session's tag and its counter, which travels in the clear, match it to the frame on the page's socket.
+      'relay-sessions.ts cloud.frame_sent {frame, kind, n, queued, session}',
+      // A request whose cancel came first (cloud-relay.md, the frames' order): its kind and two counters, which travel in
+      // the clear, the caller's id and the session's tag.
+      'relay-sessions.ts cloud.frame_stale {cal, kind, n, newest, session}',
       // R20 as amended 2026-12-06: a kind's name and its bound, and the caller's id, which carry no key.
       'relay-sessions.ts cloud.frames_flooded {cal, kind, limit}',
       // upload-10mb-failure instrumentation: a heartbeat answered, its session's tag (a hash of its id) and age.
-      'relay-sessions.ts cloud.heartbeat_answered {ageMs, cal, queued, session}',
+      'relay-sessions.ts cloud.frames_repeated {after, cal, missing, repeated, session, waiting}',
+      // Since the stage run stg-mxsrrnb1-a03c87 (2026-12-18): its counter, its proof's exp and the exp the session is held
+      // to, whole seconds; never the proof.
+      'relay-sessions.ts cloud.heartbeat_answered {ageMs, cal, exp, holdsTo, n, queued, session}',
+      // How AppSync answered the host's publishes (the live-session loss of 2026-12-10): kinds, counts, codes, times.
+      'relay-sessions.ts cloud.hello_published {attempt, cal, ms, session, sinceRingMs}',
+      // A hello or a frame published again, and one no longer kept: counters, which travel in the clear, and counts.
+      'relay-sessions.ts cloud.hello_repeated {cal, repeat, session, sinceRingMs}',
       'relay-sessions.ts cloud.host_bye_unsent {code, why}',
       // The page's own trace lines, printable ASCII its writer holds to no name, byte or token (the web's trace).
       'relay-sessions.ts cloud.page_trace {about, ageMs, cal, lines, session}',
+      'relay-sessions.ts cloud.publish_failed {accepted, attempt, cal, code, dropped, kinds, ms, session}',
+      'relay-sessions.ts cloud.repeat_refused {cal, newest, oldest, refused, session}',
       // Review L1 of 00b42c194: a sample the frame writer refuses, its error alone.
       'relay-sessions.ts cloud.sample_send_failed {error}',
       // upload-10mb-failure instrumentation: the close with the session's age, time open, last frame and frames read, and
@@ -269,20 +302,32 @@ describe("the relay's source (R13; A7)", () => {
       'relay-sessions.ts cloud.session_closed {ageMs, byAgeMs, byLastFrameAgoMs, bySession, cal, frames, lastFrameAgoMs, open, openMs, reason, session}',
       'relay-sessions.ts cloud.session_opened {cal, purpose, replaces, ringToOpenMs, role, session}',
       'relay-sessions.ts cloud.session_publish_stopped {cal, code, session}',
+      'relay-sessions.ts cloud.session_published {accepted, cal, lastAcceptedAgoMs, lost, refused, requests, sealed, session, slowestMs, unanswered}',
       // The optional sample fields a page reads (cloud-relay.md, Telemetry): names, never a key.
-      'relay-sessions.ts cloud.session_reads {cal, sample}',
+      'relay-sessions.ts cloud.session_reads {cal, sample, session}',
+      // A proof in an open or a heartbeat refused (the same run): why, the exp it claims (read unchecked) and the exp the
+      // session is held to, and how long since one was accepted; never the proof. A line a second at most, with
+      // `skipped` (the review of relay-log, M4).
+      'relay-sessions.ts cloud.token_refused {acceptedAgoMs, cal, exp, holdsTo, kind, n, problem, session, skipped}',
       // The owner, 2026-12-09 (resilient to dropped connections): a connection's open, close and loss — which socket,
       // the Event API's real-time host name, times, counts and bounds, the close's code and reason as AppSync or the
       // route gave them, and the socket's error message (node's, or relay-websocket.ts's own refusal) — never a token,
       // which travels only in the handshake's subprotocol and each request's authorization.
+      // AppSync's word that an event was not delivered to this host: its error types, never an event.
+      'relay-socket.ts cloud.relay_broadcast_error {errors, socket}',
       'relay-socket.ts cloud.relay_connection_closed {keepAlives, lastHeardAt, longestSilenceMs, openMs, openedAt, silenceBoundMs, sinceHeardMs, socket, subscriptions, waiting}',
       'relay-socket.ts cloud.relay_connection_lost {code, detail, keepAlives, lastHeardAt, longestSilenceMs, openMs, openedAt, reason, silenceBoundMs, sinceHeardMs, socket, subscriptions, waiting, why}',
       'relay-socket.ts cloud.relay_connection_opened {connectionTimeoutMs, handshakeMs, realtime, silenceBoundMs, socket}',
+      // The stage run stg-mxsuaig2-0c3319: an event for a subscription the connection does not route, once for each id, and whether it is one
+      // it left; never the event.
+      'relay-socket.ts cloud.relay_event_unrouted {left, socket}',
       // The same: the doorbell's loss, its subscribe's end, and each reconnect scheduled, as counts, codes and delays.
       'relay.ts cloud.doorbell_lost {sessions}',
       'relay.ts cloud.doorbell_refused {code}',
       'relay.ts cloud.doorbell_subscribe_ended {outcome}',
       'relay.ts cloud.doorbell_unanswered {}',
+      // The same run: a doorbell notice dropped, the check's word or `capped`, a line a minute for each; never the notice.
+      'relay.ts cloud.notice_dropped {reason, skipped}',
       'relay.ts cloud.relay_capped {scope, until}',
       'relay.ts cloud.relay_connect_failed {detail}',
       'relay.ts cloud.relay_off {}',

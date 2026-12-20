@@ -1,0 +1,27 @@
+Binding this server to your SimplyAutonomous.AI account lets that account's signed-in browser
+
+  read   this server's channels: the agents on them, every message, each model's reply
+         and its thinking as they are written, and each tool call with its arguments
+  see    this server's load while its page is open: CPU use, GPU use, memory, free disk,
+         the number of running agents, the ids of the loaded models, the names of
+         installed applications and the progress of their jobs
+  write  to them: send a message to an agent, answer an agent's question, stop a channel
+  use    this server's applications that have an API of their own: send them requests, read
+         their answers and live results, and start their team with a message; the people
+         you share this server with can too, each seeing only the conversations they started
+
+It travels encrypted between your browser and your server, through SimplyAutonomous.AI's
+servers, which deliver it and do not store it. The contents of files are not sent.
+An application's team may send what you type to outside services you have set up on this
+server; that goes from this server, not through SimplyAutonomous.AI, and what it uses
+counts against your account with them, whoever typed it.
+Messages from the website are posted as the user <id>.
+Never read the code below to anyone, or type it on a page someone sent you:
+whoever enters it gets this access.
+Turn it down at any time on this machine:
+  asha --cloud channels watch   read only (the website sends applications nothing but reads)
+  asha --cloud channels off     neither read nor write
+  asha --cloud apps off         no application can start a team or send requests
+  asha --cloud telemetry off    no load figures
+
+Press Enter to agree and bind, or Ctrl-C to stop.

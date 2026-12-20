@@ -17,7 +17,7 @@
 <div class="facts"><span>written 2026-09-29</span><span>updated 2026-10-02: the take-over, p22-b (<code>docs/plans/archive/patterns-phase-3.md</code> R28)</span><span>status: <span class="badge built">built</span> 2026-09-29; with p22-b 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/escalation/team.json"><code>teams/escalation/</code></a></span><span>test: <a href="../../tests/agents/p22-escalation.test.ts"><code>tests/agents/p22-escalation.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-1.md</code>, its runs</span></div><div class="callout summary">
 <p class="callout-title">In short</p>
 <ul>
-<li>Scenarios: <code>p22-a</code>, the summary, and <code>p22-b</code>, the take-over, as <code>docs/plans/orchestration-patterns.md</code> specifies them.</li>
+<li>Scenarios: <code>p22-a</code>, the summary, and <code>p22-b</code>, the take-over, as <code>docs/plans/archive/orchestration-patterns.md</code> specifies them.</li>
 <li>The helper escalates with <code>ask_user</code> (<a href="../architecture/channel.html#asking">asking the user</a>): its summary is its question, and the conversation waits for the user. The user's answer comes back to it framed with its escalation, and it passes, whatever the answer asks — even work in its role: it has handed the conversation to the user.</li>
 <li>Built: p22-a's three recorded runs on the pinned model passed in phase 1 (runs (<code>docs/plans/archive/patterns-phase-1.md</code>)); with p22-b, three more and one under the bound they set, at <code>01184ad</code> (runs (<code>docs/plans/archive/patterns-phase-3.md</code>)); each checker's every claim is also unit-tested on fixtures.</li>
 <li>Models: <code>helper</code> on <code>qwen3-8b-q4_k_m</code>.</li>
@@ -97,7 +97,7 @@
 </section>
 <section id="run">
 <h2>Run it</h2>
-<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/orchestration-patterns.md</code> R8): 7,000 ms, set from its three recorded runs with p22-b (<code>docs/plans/archive/patterns-phase-3.md</code> R4, R5) — the largest request, p22-a's 4,144 ms at <code>1b361ea</code>, times 1.5 (6,216), rounded up to a whole second; the cap is 45,000 ms. (<em>Updated 2026-10-02:</em> it was 6,000 ms, from phase 1's runs, p22-a's 3,906 ms at <code>2192408</code>, when the helper escalated with <code>reply</code>.)</p>
+<p>Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The <code># bound</code> line is the most a request may take (<code>docs/plans/archive/orchestration-patterns.md</code> R8): 7,000 ms, set from its three recorded runs with p22-b (<code>docs/plans/archive/patterns-phase-3.md</code> R4, R5) — the largest request, p22-a's 4,144 ms at <code>1b361ea</code>, times 1.5 (6,216), rounded up to a whole second; the cap is 45,000 ms. (<em>Updated 2026-10-02:</em> it was 6,000 ms, from phase 1's runs, p22-a's 3,906 ms at <code>2192408</code>, when the helper escalated with <code>reply</code>.)</p>
 <pre><code class="language-asha-run">./asha --launch team=escalation
 # bound: 7000 ms
 # p22-a

@@ -1,4 +1,4 @@
-// The colour pairs (docs/plans/applications.md, Version 1, R69, A49): every pair of text and ground that
+// The colour pairs (docs/plans/archive/applications.md, Version 1, R69, A49): every pair of text and ground that
 // src/app-kit/colours.ts lists meets its least WCAG contrast, computed here from the WCAG 2 formula; the formula itself
 // against known ratios; a pair under its ratio fails the check (a fixture pair); and every colour the Image Generation
 // stylesheet names is one colours.ts lists, so no unlisted pair can enter by the stylesheet.

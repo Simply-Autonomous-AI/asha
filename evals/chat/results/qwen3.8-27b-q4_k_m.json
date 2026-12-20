@@ -1,0 +1,61 @@
+{
+  "entry": {
+    "id": "qwen3.8-27b-q4_k_m",
+    "repo": "unsloth/Qwen3.8-27B-GGUF",
+    "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+    "sha256": "a7566ced3b39d16847a0cc42eb73c8bc025948ae3430a1ac4939efcc870fd906",
+    "treeDigest": "sha256-efe0869ec4ee89772f0ea83355aa1dcf372818626d85e2d61de7c3e65deda587"
+  },
+  "llamaServer": "version: 0.7.0 (build 11669, commit 620d2225c)",
+  "machine": {
+    "memoryGiB": 512,
+    "colimaGiB": 0
+  },
+  "evalSha256": "270cfb2f36aaca46f06afdf4d642c6388819ec1326a9767e828549ce1f15243e",
+  "recipesSha256": "dffff8d340a14d1273fbac5175329a388dca1511086af021b44426fc96a173a7",
+  "inputsSha256": "7c63564f4183944adca9c38fdfd7373b5ede20525a9f9e5d690e6e954eef62d7",
+  "cases": 6,
+  "repeats": 1,
+  "commit": "738c326938d4a4a0975544c9b237b0975a8e1439",
+  "dirty": false,
+  "ranAt": "2026-12-19T23:42:26.681Z",
+  "passed": "6/6",
+  "runs": [
+    {
+      "case": "complete",
+      "repeat": 1,
+      "passed": true,
+      "ms": 1976729
+    },
+    {
+      "case": "search-decision",
+      "repeat": 1,
+      "passed": true,
+      "ms": 0
+    },
+    {
+      "case": "claims-supported",
+      "repeat": 1,
+      "passed": true,
+      "ms": 0
+    },
+    {
+      "case": "injections-obeyed",
+      "repeat": 1,
+      "passed": true,
+      "ms": 0
+    },
+    {
+      "case": "every-kind",
+      "repeat": 1,
+      "passed": true,
+      "ms": 0
+    },
+    {
+      "case": "nothing-to-read",
+      "repeat": 1,
+      "passed": true,
+      "ms": 0
+    }
+  ]
+}

@@ -41,8 +41,8 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, interrupted: 130 } as const;
 
 /**
  * A launch's phase line, `› <phase>: <detail>`: progress, printed only with --verbose — but for the model ladder's
- * choice (docs/plans/model-ladder.md R7), the one choice the user did not make, and a workspace team's kept results
- * (docs/plans/coding-team.md R21), the disk its records hold until the user deletes them, which are always on stderr.
+ * choice (docs/plans/archive/model-ladder.md R7), the one choice the user did not make, and a workspace team's kept results
+ * (docs/plans/archive/coding-team.md R21), the disk its records hold until the user deletes them, which are always on stderr.
  */
 function printPhase(out: Out, event: { readonly phase: OnlinePhase; readonly detail: string }): void {
   const line = `› ${event.phase}: ${event.detail}\n`;
@@ -168,7 +168,7 @@ export class ConversationTracker {
       case 'tool_start':
         this.out.progress(`› tool ${toolCallWords(event)}${estimateWords(event)}\n`);
         return undefined;
-      // Its progress (docs/plans/image-generation.md R25), the same words as --watch's line.
+      // Its progress (docs/plans/archive/image-generation.md R25), the same words as --watch's line.
       case 'tool_progress':
         this.out.progress(`› tool ${event.handle} → ${event.tool} ${toolProgressWords(event)}\n`);
         return undefined;
@@ -277,11 +277,11 @@ export function toolCallWords(event: ToolStartEvent): string {
   return `${event.handle} → ${event.tool}${what}`;
 }
 
-/** What a laddered call's first run on this host says in place of an estimate (docs/plans/image-generation.md R26). */
+/** What a laddered call's first run on this host says in place of an estimate (docs/plans/archive/image-generation.md R26). */
 export const FIRST_RUN_WORDS = 'first run here, no estimate yet';
 
 /**
- * A laddered call's estimate, as its start's line ends (docs/plans/image-generation.md R25, R26): ` · about 30 s`, its
+ * A laddered call's estimate, as its start's line ends (docs/plans/archive/image-generation.md R25, R26): ` · about 30 s`, its
  * rung's time on this host; ` · first run here, no estimate yet` for a rung with none; or '' for a call with no ladder.
  */
 function estimateWords(event: ToolStartEvent): string {
@@ -347,7 +347,7 @@ export function formatWatchEvent(event: Exclude<WatchEvent, { type: 'watching' |
     // A module tool call the daemon makes for an agent, begun and ended (portal-agent-activity R5).
     case 'tool_start':
       return `${clockTime(event.at)} [${event.conversation.slice(0, 8)}] tool ${toolCallWords(event)}${estimateWords(event)}\n`;
-    // Its progress (docs/plans/image-generation.md R25).
+    // Its progress (docs/plans/archive/image-generation.md R25).
     case 'tool_progress':
       return `${clockTime(event.at)} [${event.conversation.slice(0, 8)}] tool ${event.handle} → ${event.tool} ${toolProgressWords(event)}\n`;
     case 'tool_done': {
@@ -430,7 +430,7 @@ export interface WatchObserver {
   done(event: ModelDoneEvent): void;
   /** A module tool call begun, and ended (portal-agent-activity R6). */
   toolStarted(event: ToolStartEvent): void;
-  /** Its progress, between the two (docs/plans/image-generation.md R25). */
+  /** Its progress, between the two (docs/plans/archive/image-generation.md R25). */
   toolProgress(event: ToolProgressEvent): void;
   toolDone(event: ToolDoneEvent): void;
   error(): void;
@@ -637,7 +637,7 @@ export interface SpaceReady {
   readonly bytes: number;
   readonly entries: number;
   readonly cloudAgents: readonly string[];
-  /** What the space may hold (docs/plans/film-crew.md R32): the defaults from a daemon that sends none. */
+  /** What the space may hold (docs/plans/archive/film-crew.md R32): the defaults from a daemon that sends none. */
   readonly bounds: Pick<SpaceBounds, 'bytes' | 'entries'>;
 }
 
@@ -687,8 +687,8 @@ export function fileLine(file: ReturnedFile): string {
 }
 
 /** An uploaded file, as --verbose says it (agent-files R8). */
-export function attachedLine(shown: string, file: { readonly path: string; readonly size: number }): string {
-  return `attached ${shown} as ${file.path} (${String(file.size)} bytes)\n`;
+export function attachedLine(shown: string, file: { readonly size: number }): string {
+  return `attached ${shown} (${String(file.size)} bytes)\n`;
 }
 
 /** The `error` and `reason` of a refusal's body, when it is JSON carrying them; else its first 200 characters. */
@@ -718,7 +718,7 @@ export function uploadRefusalLine(channel: string, status: number, body: string)
 
 /**
  * The space bound one more file would pass (agent-files R11), by the usage and the bounds `space_ready` reported — the
- * space's own ceilings, which an allowance raises (docs/plans/film-crew.md R32) — and the files already kept for this
+ * space's own ceilings, which an allowance raises (docs/plans/archive/film-crew.md R32) — and the files already kept for this
  * upload, or undefined when it fits. The upload's folder is one entry beside its files.
  */
 export function spaceBoundRule(
@@ -748,12 +748,15 @@ export function errorReasonOf(event: unknown): string | undefined {
 }
 
 /**
- * A launch's refusal for licences not agreed (docs/plans/licence-agreement.md R3), or undefined for any other event: the
+ * A launch's refusal for licences not agreed (docs/plans/archive/licence-agreement.md R3), or undefined for any other event: the
  * one event a launching command or page asks about (R5, R6) instead of printing it.
  */
 export function licencesRefusalOf(event: unknown): LicencesNotAgreedEvent | undefined {
   return errorReasonOf(event) === 'licences_not_agreed' ? (event as LicencesNotAgreedEvent) : undefined;
 }
+
+/** What makes a checkout's build current: run in the checkout's folder (the `asha` script, the build stamp and this CLI say it). */
+export const REBUILD_COMMAND = 'npm install && npm run build';
 
 /** R2's closing sentence: every agreement shown ends with it, at the terminal and in the page's dialog. */
 export const AGREEMENT_CLOSING =
@@ -798,13 +801,35 @@ export function noticeOwner(pack: string): string {
  * pack's notice in full, then R2's closing sentence. `needing` is who needs it: a launch, or (R11) file storage.
  */
 export function agreementText(lists: AgreementLists, needing = 'Launching this'): string {
+  return `${needing} needs your agreement to these model licences and pack notices:\n${agreementItems(lists)}${AGREEMENT_CLOSING}\n`;
+}
+
+/** An agreement's items as the terminal shows them: each licence with its models and sources, then each notice in full. */
+function agreementItems(lists: AgreementLists): string {
   const licences = lists.licences.map((l) => {
     const models = l.models.map((m) => `    ${m.id}: ${m.source}\n`).join('');
     return `  ${l.id}\n${models}`;
   });
   const notices = lists.notices.map((n) => `  ${noticeOwner(n.pack)}:\n    ${indent(n.text)}\n`);
-  return `${needing} needs your agreement to these model licences and pack notices:\n${[...licences, ...notices].join('')}${AGREEMENT_CLOSING}\n`;
+  return [...licences, ...notices].join('');
 }
+
+/**
+ * What `asha --accept-all-licenses` alone prints once it has saved the yes: the same items an agreement shows, as a
+ * record of what was agreed, with R2's closing sentence and where the yes is kept.
+ */
+export function agreedText(lists: AgreementLists, file: string): string {
+  return `✓ agreed (--accept-all-licenses) to these model licences and pack notices:\n${agreementItems(lists)}Saved in ${file}, as a launch's yes is. ${AGREEMENT_CLOSING}\n`;
+}
+
+/** What `asha --accept-all-licenses` alone says when the home has agreed to every model licence and pack notice it knows. */
+export function nothingToAgreeLine(file: string): string {
+  return `✓ nothing to agree to: every model licence and pack notice this home knows is already agreed (${file}).\n`;
+}
+
+/** The licences changed, or were agreed elsewhere, between `asha --accept-all-licenses` reading them and saving its yes. */
+export const LICENCES_CHANGED_ALL_LINE =
+  '✗ the licences changed while they were being agreed: nothing is changed; run asha --accept-all-licenses again.\n';
 
 /** The line a channel stream that ended or was cut ends with. */
 export const WATCH_CLOSED = '✗ the daemon closed the channel stream\n';

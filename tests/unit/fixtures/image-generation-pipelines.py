@@ -1,4 +1,4 @@
-"""Every rung of the image_generation ladders on fake libraries (docs/plans/image-generation.md R10, A9).
+"""Every rung of the image_generation ladders on fake libraries (docs/plans/archive/image-generation.md R10, A9).
 
 ``python3 -I -B image-generation-pipelines.py <the images folder>`` — installs fake ``torch``, ``diffusers`` and
 ``transformers`` modules in ``sys.modules`` (the unit suite never loads any of them), imports ``pipelines`` from that
@@ -13,7 +13,7 @@ folder, and for each rung of each command:
 - runs the step callback it passed, as diffusers does, once per step (``callback_on_step_end(pipe, i, t, tensors)``,
   ``i`` from 0, each call's return what the pipeline reads ``latents`` back from) or as HiDream-O1's ``generate_image``
   does (``callback(i, total, preview)``), and keeps what the rung wrote on stderr meanwhile, line by line, under
-  ``steps`` (docs/plans/image-generation.md R25);
+  ``steps`` (docs/plans/archive/image-generation.md R25);
 
 HiDream-O1's two rungs keep their own loader (its eleven adaptations are image-generation-adaptations.py's); they are
 called on a recording stand-in for ``(model, processor, generate_image)``. Then the named adaptations shared between

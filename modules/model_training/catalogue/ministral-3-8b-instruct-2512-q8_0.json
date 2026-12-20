@@ -24,7 +24,7 @@
   "serve": {
     "contextSize": 32768,
     "trainedContext": 262144,
-    "contextReason": "Served at 32,768 tokens a slot, the window docs/plans/model-training-team.md's profile notes give a base's servedAs entry; it serves no agent, only a run's own files of this base (R33).",
+    "contextReason": "Served at 32,768 tokens a slot, the window docs/plans/archive/model-training-team.md's profile notes give a base's servedAs entry; it serves no agent, only a run's own files of this base (R33).",
     "residentPeakGiB": 25.7
   },
   "chat": {

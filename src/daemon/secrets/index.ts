@@ -1,4 +1,4 @@
-// Module secrets (docs/plans/extension-modules.md R7, R24, R36): one SecretStore contract — get, set, list names,
+// Module secrets (docs/plans/archive/extension-modules.md R7, R24, R36): one SecretStore contract — get, set, list names,
 // delete by module — and its one adapter, a 0600 JSON file per module, `ASHA_HOME/secrets/<module>.json`, in a 0700
 // directory, written only with writePrivateFile. Nothing is written when ASHA_HOME is inside a git tree (the one
 // shared insideGitTree, agent-persistence R2). Each read-modify-write holds `secrets.lock` (acquirePidLock): a second

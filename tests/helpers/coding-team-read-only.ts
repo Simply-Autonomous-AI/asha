@@ -1,4 +1,4 @@
-// A read-only member's write under /repo (docs/plans/coding-team.md R9, A9): the script A29's hostile run puts in a
+// A read-only member's write under /repo (docs/plans/archive/coding-team.md R9, A9): the script A29's hostile run puts in a
 // `read-only` member of the twin, run there as uid 1001 and as root by `docker exec`, and the reading of what it
 // printed. R9 holds when, for both users, the write fails `Read-only file system` and the file is absent: the mount,
 // not the member's prompt, keeps a reviewer from changing the tree. The run itself is A29's (tests/agents/), in asha's

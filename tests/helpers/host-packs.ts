@@ -1,4 +1,4 @@
-// The repository's host packs as the gate's suites meet them (docs/plans/host-pack-auto-install.md R10, R11): every
+// The repository's host packs as the gate's suites meet them (docs/plans/archive/host-pack-auto-install.md R10, R11): every
 // test daemon's start installs them into its fresh home, which signs that home's own bundle into the shared venv. So a
 // suite removes its home's bundles when it ends (R10) — and, whatever started a daemon, the run's globalSetup removes
 // every bundle signed while it ran (bundlesNow, removeBundlesSince) — and the suites start only on a model cache that
@@ -57,7 +57,7 @@ async function treeHostEnvs(root: string, modelsDir: string): Promise<TreeHostEn
     names.toSorted(byCodeUnit).map(async (name): Promise<TreeHostEnv[]> => {
       const file = join(modules, name, 'module.json');
       if (!(await exists(file))) return [];
-      // Every kind, an Application among them, which ships no environment (docs/plans/applications.md R54).
+      // Every kind, an Application among them, which ships no environment (docs/plans/archive/applications.md R54).
       const manifest = parseAnyModuleManifest(JSON.parse(await readFile(file, 'utf8')), file, name);
       if (manifest.kind !== 'TeamPack' || !isHostPack(manifest)) return [];
       return Promise.all(

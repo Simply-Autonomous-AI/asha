@@ -1,4 +1,4 @@
-// The egress proxy's entry point, in its own container (docs/plans/extension-modules.md R6 (e)): the system resolver
+// The egress proxy's entry point, in its own container (docs/plans/archive/extension-modules.md R6 (e)): the system resolver
 // (`A` records only) and R6 (c)'s fixed refused ranges, nothing read from the environment or the arguments that could
 // change either. control.ts serves the daemon's orders on this process's stdin and stdout. Its records (each connection
 // and refusal) are JSON lines on stderr, which the daemon re-logs through its facade (R35).

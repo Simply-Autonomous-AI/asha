@@ -65,6 +65,10 @@ import {
   type SpaceBounds,
   type FolderTask,
   type WelcomeSpace,
+  type ApiAnswerRequest,
+  type ApiEventsRequest,
+  STATE_SAVE_MAX_MS,
+  THREAD_ERASE_MAX_MS,
 } from '../shared/protocol.js';
 import {
   DEFAULT_SPACE_BOUNDS,
@@ -86,6 +90,7 @@ import {
   type ToolFailureReason,
 } from '../shared/tools.js';
 import type { BlackboardAnswer, BlackboardClient } from './blackboard-tools.js';
+import type { ApiHost, ApiInbound, ApiPosted, ApiSession, ApiWire, ServedApi } from './api.js';
 import { blackboardTools } from './blackboard-tools.js';
 import { channelFileProblem, fileTools } from './file-tools.js';
 import { datasetsClient, type AgentDatasets } from './datasets.js';
@@ -104,6 +109,7 @@ import {
 } from './channel.js';
 import { AgentTools, checkImageTools, imageTool, type ImageToolHandler, type ToolImplementation } from './tools.js';
 
+export * from './api.js';
 export * from './blackboard-tools.js';
 export * from './channel.js';
 export * from './file-tools.js';
@@ -111,12 +117,21 @@ export * from './http-fetch.js';
 export * from './datasets.js';
 export * from './jobs.js';
 export * from './log.js';
+export type { StreamedChat } from './stream-chat.js';
+export { isSharedUser } from '../shared/shared-user.js';
 export * from './telemetry.js';
 export * from './tools.js';
 import { ONLINE_STATUS } from './channel.js';
+import { streamChat as streamModelChat, unreached, type ChatFailure, type StreamedChat } from './stream-chat.js';
 
 export interface ModelClient {
   chat(request: ChatRequest): Promise<ChatResponse>;
+  /**
+   * `chat`, its text as it is written (chat step 11, R13): `onText` is told each piece in order, `signal` stops the call —
+   * the request is closed and the text so far is the answer, `stopped: true` — and a stream cut before its end is a failure.
+   * Required of a client whose agent calls `context.streamChat`.
+   */
+  streamChat?(request: ChatRequest, onText: (text: string) => void, signal: AbortSignal): Promise<StreamedChat>;
 }
 
 /** Texts to vectors through the harness, with the recipe's embedding model. */
@@ -129,7 +144,7 @@ export interface ChannelSession {
   /** The agent's handle on the channel, e.g. `hewo-1`. */
   readonly handle: string;
   readonly channel: string;
-  /** The daemon's run id, from the welcome event (docs/plans/film-crew.md R4a): 8 hex, new at each daemon start. */
+  /** The daemon's run id, from the welcome event (docs/plans/archive/film-crew.md R4a): 8 hex, new at each daemon start. */
   readonly run: string;
   /** The tools its recipe selects, from the welcome event (docs/plans/archive/agent-tools.md R1). */
   readonly tools: readonly string[];
@@ -144,19 +159,19 @@ export interface ChannelSession {
   readonly persist?: readonly AgentAsset[];
   /** When it resumed saved state, and its handle then (R8). */
   readonly resumed?: ResumedFrom;
-  /** Its granted module tools (docs/plans/extension-modules.md R10): [] for none, and from a welcome without them. */
+  /** Its granted module tools (docs/plans/archive/extension-modules.md R10): [] for none, and from a welcome without them. */
   readonly modules: readonly ModuleToolOffer[];
   /** Its launch grant (docs/plans/archive/patterns-phase-3.md R29), when its recipe has one: it offers `launch_agent`. */
   readonly launch?: LaunchGrant;
   /** Its recipe names `nestedCalls: true` (R33): its call turns offer consult. */
   readonly nestedCalls?: true;
-  /** Its recipe's `answerSchema` (docs/plans/image-generation.md R34): its reply takes these fields. */
+  /** Its recipe's `answerSchema` (docs/plans/archive/image-generation.md R34): its reply takes these fields. */
   readonly answerSchema?: AnswerSchema;
-  /** Its recipe names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): its consult takes one member per call. */
+  /** Its recipe names `singleConsult: true` (docs/plans/archive/nonneural-3d-modeler.md R15a): its consult takes one member per call. */
   readonly singleConsult?: true;
   /** Its recipe names `noPass: true` (docs/plans/archive/agent-calls.md R4 as amended 2026-10-31): its call turns offer no pass. */
   readonly noPass?: true;
-  /** Its recipe's `maxTokens` (docs/plans/nonneural-3d-modeler.md R26(e)), when it names one. */
+  /** Its recipe's `maxTokens` (docs/plans/archive/nonneural-3d-modeler.md R26(e)), when it names one. */
   readonly maxTokens?: number;
   /**
    * Its recipe's `chatTimeoutMs` (docs/plans/archive/coding-agent.md R4), when it names one: the client bounds each of its model
@@ -173,14 +188,14 @@ export interface ChannelSession {
   readonly idleBoundMs?: number;
   /** Its recipe's `folderTask` (docs/plans/archive/coding-agent.md R14), when it names one: its task loop's bounds. */
   readonly folderTask?: FolderTask;
-  /** Its recipe's `memberTask` (docs/plans/coding-team.md R34), when it names one: a member session's bounds. */
+  /** Its recipe's `memberTask` (docs/plans/archive/coding-team.md R34), when it names one: a member session's bounds. */
   readonly memberTask?: FolderTask;
   /**
-   * Its channel file space's bounds as its stream last gave them (docs/plans/film-crew.md R32): the welcome's — the
+   * Its channel file space's bounds as its stream last gave them (docs/plans/archive/film-crew.md R32): the welcome's — the
    * defaults from a welcome without them — then each `bounds` event's, the latest replacing what it held.
    */
   readonly bounds: () => SpaceBounds;
-  /** Its team's spaces mounted in its container (docs/plans/model-training-team.md R29): absent from a welcome naming none. */
+  /** Its team's spaces mounted in its container (docs/plans/archive/model-training-team.md R29): absent from a welcome naming none. */
   readonly spaces?: readonly WelcomeSpace[];
   /** Its team's note kinds (docs/plans/archive/team-notes.md R12): absent but for a member launched with a team declaring them. */
   readonly notes?: WelcomeNotes;
@@ -192,7 +207,7 @@ export interface ChannelSession {
  * The bound on an output with files while its channel space's return bound is the default (docs/plans/archive/agent-files.md
  * R12): the daemon answers it within 20 s — 10 for the space's lock, then the copies — so the agent's usual 10 s
  * request bound would cut it short. Every image passes it as `filesRequestTimeoutMs`; once an allowance raises the
- * daemon's `returnMs` (docs/plans/film-crew.md R32), the post is bounded at `returnMs` + RETURN_MARGIN_MS instead.
+ * daemon's `returnMs` (docs/plans/archive/film-crew.md R32), the post is bounded at `returnMs` + RETURN_MARGIN_MS instead.
  */
 export const REPLY_WITH_FILES_TIMEOUT_MS = RETURN_ANSWER_MS + RETURN_MARGIN_MS;
 
@@ -229,8 +244,12 @@ export type CallResult<T, R extends CallRefusalReason = CallRefusalReason> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: R };
 
 export interface ChannelClient {
-  /** Joins the channel under `name`; the channel makes it unique (`name-1`, `name-2`, …). */
-  open(name: string): Promise<ChannelSession>;
+  /**
+   * Joins the channel under `name`; the channel makes it unique (`name-1`, `name-2`, …). `onApi`, when given, is told
+   * each `api_call` and `api_cancel` of the stream, in order and from the moment the welcome is read, whatever the
+   * handler is doing (docs/plans/chat.md, design 5.6); without it they are ignored, as a heartbeat is.
+   */
+  open(name: string, onApi?: (event: ApiInbound) => void): Promise<ChannelSession>;
   post(request: PostRequest): Promise<ChannelMessage>;
   /**
    * An output with files from /channel (docs/plans/archive/agent-files.md R12), bounded by REPLY_WITH_FILES_TIMEOUT_MS and
@@ -249,10 +268,22 @@ export interface ChannelClient {
   /** Answers or passes the call question held as `request.delivery`; call_closed is data, any other refusal throws (R5). */
   answerCall(request: CallAnswerRequest): Promise<CallResult<CallAnswerResponse, 'call_closed'>>;
   ack(deliveryId: string): Promise<void>;
+  /**
+   * Asks the daemon to save this agent's persisted folders now (chat step 11, R51): `POST /agent/v1/state/save`. Resolves
+   * once a checkpoint that began after the call is promoted; a failure throws StateSaveError. Required of a client whose
+   * agent calls `context.saveState`.
+   */
+  saveState?(): Promise<void>;
+  /**
+   * Erases one user's one thread from everywhere the daemon keeps it (chat step 11, R14, R55, R61): `POST
+   * /agent/v1/channel/erase-thread`. Refused (403, HarnessRequestError) for a user whose call or delivery the agent does not
+   * hold. Required of a client whose agent calls `context.eraseThread`.
+   */
+  eraseThread?(user: string, thread: string): Promise<void>;
   /** The other online agents on this agent's channel, with what each does. */
   roster(): Promise<AgentInfo[]>;
   /**
-   * Sizes the production's allowance (docs/plans/film-crew.md R32): `POST /agent/v1/channel/allowance`. The figures as
+   * Sizes the production's allowance (docs/plans/archive/film-crew.md R32): `POST /agent/v1/channel/allowance`. The figures as
    * the call left them; a refusal — an unknown unit, a count that is not a non-negative whole number, a team with no
    * allowance — throws HarnessRequestError, a defect in the script that called it.
    */
@@ -260,7 +291,7 @@ export interface ChannelClient {
   /** The channel space as its listing finds it, and colima's disk (R32, R32b): `GET /agent/v1/channel/space`. */
   space(): Promise<SpaceResponse>;
   /**
-   * Says whether a relaunch resumes this agent (docs/plans/film-crew.md R29a): `POST /agent/v1/channel/resume`. For the
+   * Says whether a relaunch resumes this agent (docs/plans/archive/film-crew.md R29a): `POST /agent/v1/channel/resume`. For the
    * entry member of a team whose `team.json` declares `resume`; a refusal throws HarnessRequestError.
    */
   resume(request: ResumeRequest): Promise<void>;
@@ -332,6 +363,38 @@ function postRefusal(text: string): PostRefusalReason | undefined {
     : undefined;
 }
 
+/**
+ * The daemon could not save the agent's persisted folders when asked (docs/plans/chat.md, step 11; R51): `reason` is the
+ * failure's word (`over_bound`, `copy_failed`, `write_failed`, `invalid_entry`, `timeout`, `journal_failed`) or, for an
+ * agent being stopped or gone, `stopping` or `left`; `retryable` says whether asking again can work. The change the
+ * agent made is not known to be on disk.
+ */
+export class StateSaveError extends HarnessRequestError {
+  constructor(
+    route: string,
+    status: number,
+    body: string,
+    readonly reason: string,
+    readonly retryable: boolean,
+  ) {
+    super(route, status, body);
+    this.name = 'StateSaveError';
+  }
+}
+
+/** A save route's 503 body, when it is the daemon's own; else undefined, and the caller says it as a plain refusal. */
+function stateSaveFailure(text: string): { readonly reason: string; readonly retryable: boolean } | undefined {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof body !== 'object' || body === null) return undefined;
+  const { reason, retryable } = body as { reason?: unknown; retryable?: unknown };
+  return typeof reason === 'string' && typeof retryable === 'boolean' ? { reason, retryable } : undefined;
+}
+
 /** The channel stream went silent for longer than its bound. */
 export class ChannelStreamStalled extends Error {
   constructor(readonly idleMs: number) {
@@ -360,14 +423,14 @@ export interface HarnessClientProps {
   /**
    * Bound on an output with files while the channel space's return bound is its default 20 s
    * (REPLY_WITH_FILES_TIMEOUT_MS in an image: the daemon's answer and RETURN_MARGIN_MS; agent-files R12). A raise of
-   * the daemon's `returnMs` (docs/plans/film-crew.md R32) adds what it adds, so in an image the bound is always
+   * the daemon's `returnMs` (docs/plans/archive/film-crew.md R32) adds what it adds, so in an image the bound is always
    * `returnMs` + RETURN_MARGIN_MS.
    */
   readonly filesRequestTimeoutMs: number;
   /** Bound on silence on the channel stream; the harness heartbeats well inside it. */
   readonly streamIdleTimeoutMs: number;
   /**
-   * Injected for tests; `createHarnessFetch(harnessHttpAgent())` in production (http-fetch.ts), never the global fetch: Node's fetch cuts a
+   * Injected for tests; `createHarnessFetch(harnessHttpAgent(), log)` in production (http-fetch.ts), never the global fetch: Node's fetch cuts a
    * response at 300 s, which ended a module call bounded past it (text-to-image's D2).
    */
   readonly fetch: typeof fetch;
@@ -456,7 +519,7 @@ function invalidGuidance(guidance: unknown): boolean {
   return !Array.isArray(guidance) || guidance.some(invalidGuidanceEntry);
 }
 
-/** The daemon's run id as its welcome carries it (docs/plans/film-crew.md R4a): 8 hex characters. */
+/** The daemon's run id as its welcome carries it (docs/plans/archive/film-crew.md R4a): 8 hex characters. */
 const RUN_ID = /^[0-9a-f]{8}$/;
 
 /** A `bounds` event's four figures, checked as data (film-crew R32): a malformed one fails the stream loudly. */
@@ -580,7 +643,7 @@ function requireWelcomeChatFields(welcome: Welcome): void {
 
 /**
  * The welcome's `maxTokens`, checked as data once its `contextSize` is: a laddered rung's output figure
- * (docs/plans/model-ladder.md R28) may be above RECIPE_MAX_TOKENS_LIMIT, which no cap of asha's own may lower, so beside a
+ * (docs/plans/archive/model-ladder.md R28) may be above RECIPE_MAX_TOKENS_LIMIT, which no cap of asha's own may lower, so beside a
  * window the bound is the window less one; with none (a provider's model), the recipe's own limit.
  */
 function requireWelcomeMaxTokens(welcome: Welcome, maxTokens: unknown): void {
@@ -634,7 +697,7 @@ function requireWelcome(first: IteratorResult<AgentStreamEvent>): Welcome {
     );
   }
   const welcome = first.value;
-  // The daemon's run id (docs/plans/film-crew.md R4a): a script compares it with the one a record was written under,
+  // The daemon's run id (docs/plans/archive/film-crew.md R4a): a script compares it with the one a record was written under,
   // so a welcome without it, or with anything else in its place, opens no session.
   if (typeof (welcome as { run?: unknown }).run !== 'string' || !RUN_ID.test(welcome.run))
     throw new HarnessRequestError(
@@ -732,7 +795,7 @@ function requireWelcome(first: IteratorResult<AgentStreamEvent>): Welcome {
 
 export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClient, BlackboardClient {
   /**
-   * The channel space's bounds as the stream last gave them (docs/plans/film-crew.md R32): the defaults until a
+   * The channel space's bounds as the stream last gave them (docs/plans/archive/film-crew.md R32): the defaults until a
    * welcome or a `bounds` event says otherwise. A post with files is bounded by their `returnMs`.
    */
   private spaceBounds: SpaceBounds = DEFAULT_SPACE_BOUNDS;
@@ -751,7 +814,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
     return jobsClient(this.props);
   }
 
-  /** The dataset routes' client (docs/plans/model-training-team.md R20), for a scripted member whose recipe says `datasets: true`. */
+  /** The dataset routes' client (docs/plans/archive/model-training-team.md R20), for a scripted member whose recipe says `datasets: true`. */
   get datasets(): AgentDatasets {
     return datasetsClient(this.props);
   }
@@ -849,6 +912,65 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
       modelOutcome,
       harnessFailure,
     );
+  }
+
+  /**
+   * A `chat` span of the current delivery, its text as it is written (chat step 11, R13): the daemon's OpenAI-compatible
+   * route, streamed, bounded as a plain chat is; outside a delivery it throws NoDeliveryContext and sends nothing.
+   */
+  streamChat(request: ChatRequest, onText: (text: string) => void, signal: AbortSignal): Promise<StreamedChat> {
+    return this.props.telemetry.call(
+      'chat',
+      (traceparent) =>
+        streamModelChat(
+          {
+            fetch: this.props.fetch,
+            url: new URL(Routes.agentChatCompletions, this.props.environment.harnessUrl),
+            authorization: `Bearer ${this.props.environment.agentToken}`,
+            traceparent,
+            timeoutMs: this.welcomeChatTimeoutMs ?? this.props.chatTimeoutMs,
+            model: (stop) => this.modelId(stop),
+            refused: (status, body) => new HarnessRequestError(Routes.agentChatCompletions, status, body),
+          },
+          request,
+          onText,
+          signal,
+        ),
+      modelOutcome,
+      harnessFailure,
+    );
+  }
+
+  /** The id of the model the daemon serves, from `GET /agent/v1/models`, asked once and kept. */
+  private modelName: string | undefined;
+
+  private async modelId(signal: AbortSignal): Promise<string | ChatFailure> {
+    if (this.modelName !== undefined) return this.modelName;
+    let response: Response;
+    try {
+      response = await this.props.fetch(new URL(Routes.agentModels, this.props.environment.harnessUrl), {
+        headers: { authorization: `Bearer ${this.props.environment.agentToken}` },
+        signal: withTimeout(this.props.requestTimeoutMs, signal),
+      });
+    } catch (error) {
+      // Reaching the harness failed: an expected external failure, returned as data, as for chat.
+      return unreached(error);
+    }
+    await this.requireOk(Routes.agentModels, response);
+    let listed: { readonly data?: readonly { readonly id?: unknown }[] };
+    try {
+      listed = (await response.json()) as typeof listed;
+    } catch (error) {
+      // The body is read under the same signal as the request: an abort or a bound passed while it is read is told as one
+      // before it is sent is — as data — and a body that is no JSON is a defect, thrown.
+      if (signal.aborted || (error instanceof DOMException && error.name === 'TimeoutError')) return unreached(error);
+      throw error;
+    }
+    const id = listed.data?.[0]?.id;
+    if (typeof id !== 'string' || id === '')
+      return { ok: false, reason: 'bad_response', detail: 'the harness lists no model' };
+    this.modelName = id;
+    return id;
   }
 
   /** An `embed` span of the current delivery; outside one it throws NoDeliveryContext and sends nothing. */
@@ -1087,7 +1209,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
   }
 
   /**
-   * A granted module tool's call (docs/plans/extension-modules.md R8), a `post` span of the current delivery, bounded
+   * A granted module tool's call (docs/plans/archive/extension-modules.md R8), a `post` span of the current delivery, bounded
    * by `signal` (the tool's timeoutMs + 5,000 ms, R10): a 200's answer is the tool's result or its failure reason; a
    * 400 is `invalid_arguments` and a 403 `module_forbidden`, each the model's to read; any other status — a 401
    * included — is a harness defect that fails the turn.
@@ -1183,6 +1305,60 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
     await this.requireOk(Routes.agentAck, response);
   }
 
+  /**
+   * POST /agent/v1/state/save (chat step 11, R51): resolves when the daemon has promoted a checkpoint that began after
+   * this call, bounded by STATE_SAVE_MAX_MS. A save it could not make, or an agent being stopped, throws StateSaveError
+   * with the reason and whether trying again can work; any other refusal — an agent that persists nothing — throws
+   * HarnessRequestError.
+   */
+  async saveState(): Promise<void> {
+    const response = await this.post_(Routes.agentStateSave, {}, STATE_SAVE_MAX_MS);
+    if (response.status === 503) {
+      const text = await response.text();
+      const failure = stateSaveFailure(text);
+      throw failure === undefined
+        ? new HarnessRequestError(Routes.agentStateSave, 503, text)
+        : new StateSaveError(Routes.agentStateSave, 503, text, failure.reason, failure.retryable);
+    }
+    await this.requireOk(Routes.agentStateSave, response);
+  }
+
+  /**
+   * POST /agent/v1/channel/erase-thread (chat step 11, R14, R53 to R55, R61): resolves once the daemon has erased the thread
+   * from every day file of this channel's transcripts, from the record of unsaved messages of every persisted agent of the
+   * channel and from what the applications remember of it, bounded by THREAD_ERASE_MAX_MS. A refusal (403: the agent holds
+   * no call or delivery of that user; 400: a thread that is no label) or a record or file that could not be erased (500)
+   * throws HarnessRequestError, whose body never names the user or the thread.
+   */
+  async eraseThread(user: string, thread: string): Promise<void> {
+    const response = await this.post_(Routes.agentEraseThread, { user, thread }, THREAD_ERASE_MAX_MS);
+    await this.requireOk(Routes.agentEraseThread, response);
+  }
+
+  /**
+   * POST /agent/v1/api/<id>: the answer to an `api_call` (docs/plans/chat.md, design 5.6), bounded by the request
+   * timeout. `gone` when the daemon refuses it with 404 because it gave up on the call: not an error, and never retried.
+   * Any other refusal throws HarnessRequestError.
+   */
+  async apiAnswer(id: string, answer: ApiAnswerRequest): Promise<ApiPosted> {
+    return this.postApi(`${Routes.agentApi}/${encodeURIComponent(id)}`, answer);
+  }
+
+  /** POST /agent/v1/api/<id>/events: a batch of a stream's events, or its end; answered as {@link apiAnswer} is. */
+  async apiEvents(id: string, batch: ApiEventsRequest): Promise<ApiPosted> {
+    return this.postApi(`${Routes.agentApi}/${encodeURIComponent(id)}/events`, batch);
+  }
+
+  private async postApi(route: string, body: unknown): Promise<ApiPosted> {
+    const response = await this.post_(route, body, this.props.requestTimeoutMs);
+    if (response.status === 404) {
+      await response.text();
+      return 'gone';
+    }
+    await this.requireOk(Routes.agentApi, response);
+    return 'posted';
+  }
+
   async roster(): Promise<AgentInfo[]> {
     const response = await this.props.fetch(new URL(Routes.agentRoster, this.props.environment.harnessUrl), {
       headers: { authorization: `Bearer ${this.props.environment.agentToken}` },
@@ -1192,7 +1368,7 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
     return [...((await response.json()) as RosterResponse).agents];
   }
 
-  async open(name: string): Promise<ChannelSession> {
+  async open(name: string, onApi?: (event: ApiInbound) => void): Promise<ChannelSession> {
     const events = this.stream(name)[Symbol.asyncIterator]();
     const {
       handle,
@@ -1236,6 +1412,8 @@ export class HarnessClient implements ModelClient, EmbeddingClient, ChannelClien
           if (next.value.type === 'delivery') queued.push(next.value.delivery);
           // A raise of the channel space's bounds (film-crew R32): the latest replaces what the agent held.
           else if (next.value.type === 'bounds') this.spaceBounds = requireBounds(next.value);
+          // A call to the agent's API, or the daemon giving one up: the API's to answer, never the delivery queue's.
+          else if (next.value.type === 'api_call' || next.value.type === 'api_cancel') onApi?.(next.value);
           wake?.();
         }
       } catch (error) {
@@ -1358,7 +1536,7 @@ export interface AgentContext {
   readonly handle: string;
   readonly channel: string;
   /**
-   * The daemon's run id (docs/plans/film-crew.md R4a): 8 hex characters, new at each daemon start. A record an agent
+   * The daemon's run id (docs/plans/archive/film-crew.md R4a): 8 hex characters, new at each daemon start. A record an agent
    * wrote under another run was written before a restart.
    */
   readonly run: string;
@@ -1369,14 +1547,67 @@ export interface AgentContext {
   readonly model: ModelClient;
   readonly post: (request: PostRequest) => Promise<ChannelMessage>;
   /**
-   * Hands this agent its next unit (docs/plans/film-crew.md R3a): an internal message to its own handle, in the
+   * Hands this agent its next unit (docs/plans/archive/film-crew.md R3a): an internal message to its own handle, in the
    * conversation of the delivery in hand, which the channel gives it as a new delivery once it has acked this one. For
    * a scripted image whose recipe names `selfDelivery: true`; the channel refuses it from any other (a
    * HarnessRequestError), and it counts one agent post. It throws when no delivery is in hand.
    */
   readonly continueWith: (text: string) => Promise<ChannelMessage>;
   /**
-   * Sizes the production's allowance for the conversation of the delivery in hand (docs/plans/film-crew.md R32), from
+   * Asks the daemon to save this agent's persisted folders as it does after a message (docs/plans/chat.md, step 11;
+   * design 5.12; R51, R52), and resolves once a checkpoint that began after this call is promoted. For a handler that
+   * changes data outside a message — an application's API call — and must not answer success until the change is on disk.
+   * Calls made within 2,000 ms of each other share a checkpoint; a save the daemon cannot make throws StateSaveError
+   * (`retryable` says whether asking again can work), and an agent that persists nothing throws HarnessRequestError.
+   *
+   * What the checkpoint copies is whatever the persisted folders hold when it begins, and the harness does not pause the
+   * agent: what is in them must be whole at every moment — a file written beside its place and renamed into it, a
+   * database copied with its own backup, never a half-written one — and the change must be on disk (written, closed,
+   * renamed) before `saveState` is called. A save that outlasts the call's 15 s leaves the page `timeout`, which is
+   * retryable, so a handler must give the same result when it is repeated.
+   */
+  readonly saveState: () => Promise<void>;
+  /**
+   * Erases one user's one thread from everywhere the daemon keeps it (docs/plans/chat.md, step 11; design 5.13; R14, R53,
+   * R55, R61). It covers:
+   * - the channel's transcripts: every line of the thread — messages, model calls, tool calls and the end of a
+   *   conversation — from every one of the 14 days' files, and no other: not the same thread's id of another user, not a
+   *   line that has no thread. The thread's conversations open now are erased too, and nothing more is written of them; a
+   *   new message to the same thread is a new conversation and is written;
+   * - the record of unsaved messages of every persisted agent of the channel, running or not: that user's messages of that
+   *   thread leave it, so no restart sends one to an agent again, or writes it back to the transcripts. A message the
+   *   channel had already queued for an agent is still delivered to it once;
+   * - what the applications remember of it: the prompts that were not sent. Not the pages' sends by their key: each holds
+   *   a hash of the text and no more, and keeping it is what makes a page's repeat of a send, after the erase, post nothing.
+   *
+   * It answers once all of them are done. `thread` is a send's label, 1 to 64 of `A-Z a-z 0-9 _ -`. Allowed only for a user
+   * whose call or delivery the agent holds now, on the agent's own channel: any other is a HarnessRequestError (403), and
+   * nothing is read. A record or a file that cannot be erased throws one (500) after the others are done; asking again
+   * erases the rest.
+   *
+   * It removes nothing the agent keeps itself: what the agent copied of the thread — into its memory, its workspace, its
+   * notes or the blackboard, a file, a log, or a message in another thread — is its own to remove. Nor does it cover the
+   * files attached to the thread's messages or returned in its conversations: the channel's files are the channel's own, and
+   * stay until they are deleted as any file is.
+   */
+  readonly eraseThread: (user: string, thread: string) => Promise<void>;
+  /**
+   * `context.model.chat` with the model's text as it is written (docs/plans/chat.md, step 11; design 5.11; R13): `onText` is
+   * told each piece of the reply, in order, as it is read; `signal` stops the call. It is the daemon's OpenAI-compatible
+   * route (`POST /agent/v1/chat/completions`, streamed), so hanging up is what stops the model. The answer is `chat`'s — the
+   * whole text and the tool calls, whole, or a failure (`timeout`, `unavailable`, …) — and the same refusals throw
+   * (HarnessRequestError). An abort closes the request and answers the text so far with `stopped: true` (an empty stop
+   * before the first byte; none once the stream has ended whole); a stream that is cut before its end is the failure
+   * `unavailable`, never a short success, and the pieces it did give were said. A `request` with `audio` or a run `model`
+   * throws: the route cannot say them. Like `chat` it belongs to the delivery in hand.
+   */
+  readonly streamChat: (
+    request: ChatRequest,
+    onText: (text: string) => void,
+    signal: AbortSignal,
+  ) => Promise<StreamedChat>;
+  /**
+   * Sizes the production's allowance for the conversation of the delivery in hand (docs/plans/archive/film-crew.md R32), from
    * the count of **every** unit not yet finished: each figure becomes the larger of its current value and what is
    * used or held now plus the allowance's base plus the counted units, so a call with fewer units lowers nothing. For
    * a scripted member of a team whose `team.json` declares an `allowance`; the figures as the call left them. It throws
@@ -1401,7 +1632,7 @@ export interface AgentContext {
    */
   readonly notes?: AgentNotes;
   /**
-   * Says whether a relaunch resumes this agent in the production of the delivery in hand (docs/plans/film-crew.md
+   * Says whether a relaunch resumes this agent in the production of the delivery in hand (docs/plans/archive/film-crew.md
    * R29a): `true` once it starts and at every resume, `false` when it is done or the user stops it. The daemon keeps
    * the record — the conversation's user, the conversation and its input — in the channel's state directory; after a
    * stop, the team launched again with its files restored is sent its `resume.text` from that user. For the entry
@@ -1447,7 +1678,7 @@ export interface AgentContext {
   readonly noPass: boolean;
   /**
    * The most tokens one of its model calls may ask for: its recipe's `maxTokens`, else DEFAULT_MAX_TOKENS
-   * (docs/plans/nonneural-3d-modeler.md R26(e)). The daemon refuses a call asking for more.
+   * (docs/plans/archive/nonneural-3d-modeler.md R26(e)). The daemon refuses a call asking for more.
    */
   readonly maxTokens: number;
   /** Its recipe's `chatTimeoutMs` (docs/plans/archive/coding-agent.md R4), as its welcome gave it; undefined when it names none. */
@@ -1462,16 +1693,16 @@ export interface AgentContext {
   /** Its recipe's `memberTask` (coding-team R34), as its welcome gave it: a member session's bounds. */
   readonly memberTask?: FolderTask;
   /**
-   * Its recipe names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): its consult tool takes one member per
+   * Its recipe names `singleConsult: true` (docs/plans/archive/nonneural-3d-modeler.md R15a): its consult tool takes one member per
    * call, and decide() refuses a call naming more as a correction.
    */
   readonly singleConsult: boolean;
-  /** Its recipe's `answerSchema` (docs/plans/image-generation.md R34): its reply takes these fields; undefined for `text`. */
+  /** Its recipe's `answerSchema` (docs/plans/archive/image-generation.md R34): its reply takes these fields; undefined for `text`. */
   readonly answerSchema?: AnswerSchema;
   /** The tools its recipe selects, offered after the channel tools and run in decide()'s tool rounds. */
   readonly tools: AgentTools;
   /**
-   * Its granted module tools as its welcome offered them (docs/plans/image-generation.md R4), unchanged: a laddered
+   * Its granted module tools as its welcome offered them (docs/plans/archive/image-generation.md R4), unchanged: a laddered
    * pack command's `ladder` says which rungs fit this launch, for a script that chooses one.
    */
   readonly modules: readonly ModuleToolOffer[];
@@ -1638,6 +1869,62 @@ function agentNotes(
   };
 }
 
+/** The two posts an API's calls are answered with, over a client that has them; a client that has not is a defect in the agent. */
+function apiWireOf(client: ServeAgentProps['client']): ApiWire {
+  const { apiAnswer, apiEvents } = client;
+  if (apiAnswer === undefined || apiEvents === undefined)
+    throw new Error('serveAgent was given an API and a client that cannot post its answers: a defect in the agent');
+  return {
+    apiAnswer: (id, answer) => apiAnswer.call(client, id, answer),
+    apiEvents: (id, batch) => apiEvents.call(client, id, batch),
+    boundMs: client.requestTimeoutMs,
+  };
+}
+
+/** What serveAgent does with the agent's API (helper of {@link serveAgent}): the stream's events in, the session started, ended. */
+interface ApiLink {
+  /** Joins the channel as `client.open` does, giving it the API's sink only when the agent serves one: an agent with none calls `open` as it always did. */
+  readonly open: (name: string) => Promise<ChannelSession>;
+  /** Starts the API once the agent's context exists, and gives it the events that arrived before. */
+  readonly start: (context: AgentContext, track: ApiHost['track']) => void;
+  /** Ends the API's calls and streams; nothing for an agent with none, or before it started. Idempotent. */
+  readonly stop: () => Promise<void>;
+}
+
+/** The agent's API wired to its client, or a link that does nothing. Throws for a client that cannot answer a call. */
+function apiLink(props: ServeAgentProps): ApiLink {
+  const { api, client, log } = props;
+  if (api === undefined)
+    return { open: (name) => client.open(name), start: () => undefined, stop: () => Promise.resolve() };
+  const wire = apiWireOf(client);
+  // The events that arrive before the context exists wait here, and are given to the session in order once it does.
+  const backlog: ApiInbound[] = [];
+  let session: ApiSession | undefined;
+  // `receive` never throws, but one that did would end the channel stream's reader, and with it every delivery: an
+  // error here is logged, and the stream goes on.
+  const receive = (live: ApiSession, event: ApiInbound): void => {
+    try {
+      live.receive(event);
+    } catch (error) {
+      log.error('api.receive_failed', { error });
+    }
+  };
+  // Told each `api_call` and `api_cancel` of the channel stream, from the moment the welcome is read.
+  const sink = (event: ApiInbound): void => {
+    if (session === undefined) backlog.push(event);
+    else receive(session, event);
+  };
+  return {
+    open: (name) => client.open(name, sink),
+    start: (context, track) => {
+      const started = api.start({ context, log, wire, track });
+      session = started;
+      for (const event of backlog.splice(0)) receive(started, event);
+    },
+    stop: () => session?.stop() ?? Promise.resolve(),
+  };
+}
+
 /** Reads an image's manifest, staged at app/images/<name>/image.json beside its compiled code. */
 export async function readImageManifest(file: URL): Promise<ImageManifest> {
   return parseImageManifest(JSON.parse(await readFile(file, 'utf8')), file.pathname);
@@ -1653,6 +1940,9 @@ export interface ServeAgentProps {
       /** `context.notes`' routes (team-notes R12): HarnessClient's; required when the welcome names notes. */
       notesRead?: HarnessClient['notesRead'];
       notesWrite?: HarnessClient['notesWrite'];
+      /** The routes `props.api`'s calls are answered with (docs/plans/chat.md, design 5.6): HarnessClient's; required when `api` is set. */
+      apiAnswer?: HarnessClient['apiAnswer'];
+      apiEvents?: HarnessClient['apiEvents'];
     };
   readonly telemetry: AgentTelemetry;
   /** The base name the agent joins the channel under. */
@@ -1669,13 +1959,20 @@ export interface ServeAgentProps {
   readonly channelSpace: string | null;
   /**
    * Test seam only: the directory `/spaces` names, where the team's spaces the welcome names are mounted
-   * (docs/plans/model-training-team.md R29). A container passes none: they are at `/spaces/<name>`.
+   * (docs/plans/archive/model-training-team.md R29). A container passes none: they are at `/spaces/<name>`.
    */
   readonly spacesRoot?: string;
   /** Where tool failures, crashes and file writes are recorded: the agent's log (R4, R9). */
   readonly log: AgentLog;
   /** On SIGTERM, how long to wait for started work before exiting: AGENT_DRAIN_MS in an image. */
   readonly drainMs: number;
+  /**
+   * The routes the agent serves to an application's page (docs/plans/chat.md, step 6): `serveApi`'s result, the `api` an
+   * image exports from `src/api.ts`. Its calls arrive on the channel stream and are answered beside the deliveries; a
+   * call a SIGTERM finds running is work the drain waits for. Absent — the default — the agent serves no API, and the
+   * stream's `api_call` events are ignored.
+   */
+  readonly api?: ServedApi;
   /**
    * docs/plans/archive/coding-agent.md R21: when set, each delivery that arrives while another is in hand goes here at once,
    * with the one in hand, and is acked when it returns, never waiting in the queue while its bound runs; the handler
@@ -1796,6 +2093,8 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
   const { client, telemetry, handler, log } = props;
   const work = new StartedWork();
   let terminated: Promise<void> | undefined;
+  // The API's calls, answered beside the deliveries (docs/plans/chat.md, design 5.6); an agent with none has a link that does nothing.
+  const apiOfAgent = apiLink(props);
   const drainThenExit = async (): Promise<void> => {
     const started = work.unfinished;
     if (started.length > 0) {
@@ -1819,6 +2118,8 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
         log.info('agent.drained', { work: started });
       }
     }
+    // A call still running at the bound is answered `agent_stopping`, and a stream ended, before the process goes.
+    await apiOfAgent.stop();
     await telemetry.flush();
     props.process.exit(SIGTERM_EXIT_CODE);
   };
@@ -1831,7 +2132,7 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
     await requireWorkspace(props.workspace);
     if (props.channelSpace !== null) await requireChannelSpace(props.channelSpace);
     checkImageTools(props.imageTools.manifest, props.imageTools.handlers);
-    const session = await client.open(props.name);
+    const session = await apiOfAgent.open(props.name);
     const available = new Map<string, ToolImplementation>([
       ...fileTools({
         workspace: props.workspace,
@@ -1910,6 +2211,21 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
           throw new Error('resume: no delivery is in hand, so there is no production to resume');
         return client.resume({ conversation: inHand.message.conversation, resume: on });
       },
+      saveState: () => {
+        if (client.saveState === undefined)
+          throw new Error('saveState: this client cannot save: a defect in the agent');
+        return client.saveState();
+      },
+      eraseThread: (user, thread) => {
+        if (client.eraseThread === undefined)
+          throw new Error('eraseThread: this client cannot erase: a defect in the agent');
+        return client.eraseThread(user, thread);
+      },
+      streamChat: (request, onText, signal) => {
+        if (client.streamChat === undefined)
+          throw new Error('streamChat: this client cannot stream: a defect in the agent');
+        return client.streamChat(request, onText, signal);
+      },
       consult: (request) => client.consult(request),
       answerCall: (request) => client.answerCall(request),
       log,
@@ -1948,6 +2264,9 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
         });
       },
     };
+    apiOfAgent.start(context, (name, task) => {
+      work.add(name, task);
+    });
     // A post the channel refused for the conversation's end or a waiting ask (R19, R24) ends the turn here, normally:
     // said once, and the delivery acked.
     const run = async (delivery: Delivery): Promise<void> => {
@@ -2012,6 +2331,8 @@ export async function serveAgent(props: ServeAgentProps): Promise<void> {
     }
     await telemetry.flush();
   } finally {
+    // The calls and streams still open are ended, whatever ended the agent: a failed handler included.
+    await apiOfAgent.stop();
     stopListening();
   }
 }

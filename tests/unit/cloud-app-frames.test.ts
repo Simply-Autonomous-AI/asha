@@ -18,7 +18,14 @@ import {
 } from '../../src/daemon/cloud/app-frames.js';
 import { APP_JOB_EVERY_MS, AppJobs, type AppJob, type JobView } from '../../src/daemon/cloud/app-jobs.js';
 import { paddedSize } from '../../src/daemon/cloud/relay-crypto.js';
-import { FRAME_KINDS, kindOf, registryProblems, writeHostFrame } from '../../src/daemon/cloud/relay-frames.js';
+import {
+  FRAME_KINDS,
+  bucketOf,
+  kindOf,
+  registryProblems,
+  writeHostFrame,
+  type FrameKind,
+} from '../../src/daemon/cloud/relay-frames.js';
 import { parseAnyModuleManifest, type ModuleManifest } from '../../src/shared/modules.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 import { shipsPublicly } from '../helpers/oss-tree.js';
@@ -134,8 +141,12 @@ describe('the registry with the two kinds (R5)', () => {
   });
 
   it("brings the host>tab kinds to 11.95 frames a second, and the applications' app_res to 11.98, inside 12 (the switches kind, added since, apart)", () => {
-    const rate = (kinds: readonly { readonly direction: string; readonly everySeconds: number }[]): number =>
-      kinds.filter((each) => each.direction === 'host>tab').reduce((sum, each) => sum + 1 / each.everySeconds, 0);
+    // The kinds of a group are one bucket and add their rate once (an application's own API, the Part 2 list S1).
+    const rate = (kinds: readonly FrameKind[]): number =>
+      kinds
+        .filter((each, at) => kinds.findIndex((other) => bucketOf(other) === bucketOf(each)) === at)
+        .filter((each) => each.direction === 'host>tab')
+        .reduce((sum, each) => sum + 1 / each.everySeconds, 0);
     const then = FRAME_KINDS.filter((each) => each.kind !== 'switches');
     expect(rate(then.filter((each) => each.kind !== 'app_res'))).toBeCloseTo(11.95, 9);
     expect(rate(then)).toBeCloseTo(11.9833333333, 9);
@@ -220,7 +231,7 @@ describe("the tree's modules (R2, R10)", () => {
       .map((name) =>
         parseAnyModuleManifest(JSON.parse(readFileSync(join(root, name, 'module.json'), 'utf8')), 'module.json', name),
       )
-      // An application module (docs/plans/applications.md R54) carries a page, not a console app entry: the listing
+      // An application module (docs/plans/archive/applications.md R54) carries a page, not a console app entry: the listing
       // reads the installable kinds' manifests.
       .filter((each): each is ModuleManifest => each.kind !== 'Application');
     const logger = new RecordingLogger();

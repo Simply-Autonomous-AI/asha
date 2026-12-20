@@ -1,4 +1,4 @@
-# The `defects` block (docs/plans/model-training-team.md R15; A15; its build notes "The blocks"): R15's four numbers,
+# The `defects` block (docs/plans/archive/model-training-team.md R15; A15; its build notes "The blocks"): R15's four numbers,
 # with no model, from two `score` jobs of one set — the reading's (`score`) and the base's first (`base`), each a job
 # argument, the daemon's copy of that job's output. It reads no transcript and no profile: `score` read each reply once
 # by the base's profile and left the readings (`reading.json`, `{kind, replies}`, scorer/defects.py `reading_of`) and the

@@ -1,4 +1,4 @@
-// The secret scans (docs/plans/oss-release.md R5, R8): gitleaks, 8.30.1 or later and below 9, with its default rules
+// The secret scans (docs/plans/archive/oss-release.md R5, R8): gitleaks, 8.30.1 or later and below 9, with its default rules
 // only, over a temporary copy of exactly the files `git ls-files` lists (R5, `npm run scan:secrets`), or over every
 // commit of a repository (R8, `npm run oss:check`). Its flags keep a found secret out of every output (`--redact`), take
 // no in-file allowance (`--ignore-gitleaks-allow`), read no `.gitleaksignore` beside the files (an empty ignore path of

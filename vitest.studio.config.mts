@@ -2,8 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 import { HOOK_MS, TEST_MS } from './tests/agents/suite-bounds.js';
 
-// The studio's suites (docs/plans/archive/text-to-image.md R9, R10; docs/plans/archive/workflows.md A7; docs/plans/image-generation.md
-// R18, R19; docs/plans/video-generation.md R18, R19): the real Image Generation and Video Generation teams through
+// The studio's suites (docs/plans/archive/text-to-image.md R9, R10; docs/plans/archive/workflows.md A7; docs/plans/archive/image-generation.md
+// R18, R19; docs/plans/archive/video-generation.md R18, R19): the real Image Generation and Video Generation teams through
 // ./asha, their pipelines drawing, editing and filming on the host. `npm run
 // eval:studio`, on a Mac whose launch memory rule admits the team — the studio, never the 48 GiB reference Mac, which
 // refuses its launch by design (text-to-image R8) — so no gate step runs it. Like the eval suite, each file starts its

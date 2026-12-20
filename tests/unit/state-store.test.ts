@@ -626,6 +626,62 @@ describe('the record of unsaved deliveries (R9 (a))', () => {
     expect((written as { error: unknown }).error).toBeInstanceOf(InjectedFault);
   });
 
+  it('a removal that finds nothing writes nothing, whether or not the last write failed; flush writes a record the last write failed on (chat step 11, R61)', async () => {
+    const record = await store.pending(AGENT);
+    await record.add(entry(1));
+    await record.add(entry(2));
+    spy.faults.push({ op: 'replace', path: 'pending.json' });
+    const first = record.remove((e) => e.deliveryId === 'd1');
+    expect(first.removed.map((e) => e.deliveryId)).toEqual(['d1']);
+    expect((await first.written).ok).toBe(false);
+    // The file still holds both, the list one. A removal that finds nothing leaves it so: it is not what writes the record
+    // (a record whose agent has left must not be written by a settle or a stop that removes nothing).
+    expect((await PendingRecord.load({ fs: spy, dir: store.agentDir(AGENT) })).entries).toEqual([entry(1), entry(2)]);
+    spy.faults.length = 0;
+    spy.calls.length = 0;
+    const again = record.remove((e) => e.deliveryId === 'd1');
+    expect(again.removed).toEqual([]);
+    expect(await again.written).toEqual({ ok: true });
+    expect(spy.calls).toEqual([]);
+    // Its flush writes what the list is, once; with nothing failed it writes nothing.
+    expect(await record.flush()).toEqual({ ok: true });
+    expect((await PendingRecord.load({ fs: spy, dir: store.agentDir(AGENT) })).entries).toEqual([entry(2)]);
+    spy.calls.length = 0;
+    expect(await record.flush()).toEqual({ ok: true });
+    expect(spy.calls).toEqual([]);
+  });
+
+  it('flush reports a write that fails again, and the writes queued before it are done before it answers', async () => {
+    const record = await store.pending(AGENT);
+    await record.add(entry(1));
+    spy.faults.push({ op: 'replace', path: 'pending.json' });
+    expect((await record.add(entry(2))).ok).toBe(false);
+    expect((await record.flush()).ok).toBe(false);
+    spy.faults.length = 0;
+    const queued = record.add(entry(3));
+    expect(await record.flush()).toEqual({ ok: true });
+    expect(await queued).toEqual({ ok: true });
+    expect((await PendingRecord.load({ fs: spy, dir: store.agentDir(AGENT) })).entries).toEqual([
+      entry(1),
+      entry(2),
+      entry(3),
+    ]);
+  });
+
+  it('lists the identities the store holds under a channel, by name, and no file or other channel (chat step 11, R61)', async () => {
+    const dirs = ['agents/lab/duo/keeper', 'agents/lab/-/solo', 'agents/lab/duo/amy', 'agents/other/duo/zed'];
+    for (const dir of dirs) await mkdir(join(home, 'state', dir), { recursive: true });
+    await writeFile(join(home, 'state', 'agents/lab/.DS_Store'), 'x');
+    await writeFile(join(home, 'state', 'agents/lab/duo/.DS_Store'), 'x');
+    // By code unit, a team's directory `-` (no team) before `duo`.
+    expect(await store.agentsOf('lab')).toEqual([
+      { channel: 'lab', team: null, name: 'solo' },
+      { channel: 'lab', team: 'duo', name: 'amy' },
+      { channel: 'lab', team: 'duo', name: 'keeper' },
+    ]);
+    expect(await store.agentsOf('nowhere')).toEqual([]);
+  });
+
   it("refuses a record with a field outside its allow-list, or user text on an agent's entry, naming the file and never quoting it", async () => {
     const dir = store.agentDir(AGENT);
     await mkdir(dir, { recursive: true });
@@ -737,6 +793,46 @@ describe('the record of unsaved deliveries, parsed strictly (R9 (a))', () => {
     expect(parse({ entries: [base, internal] })).toEqual([base, JSON.parse(JSON.stringify(internal)) as unknown]);
   });
 
+  // chat step 9 (R17, R42): a send's `thread` and `key` ride on an input's entry, so a re-send after a restart carries them; a
+  // record written before them has neither and reads as it always did.
+  it('reads a thread and a key on an input as written, and a record that has neither as it always read', () => {
+    const labelled = { ...base, thread: 'week-42', key: 'send_7-a' };
+    expect(parse({ entries: [labelled, base] })).toEqual([labelled, base]);
+    const longest = { ...base, thread: 'a'.repeat(64), key: 'Z'.repeat(64) };
+    expect(parse({ entries: [longest] })).toEqual([longest]);
+  });
+
+  it.each<[string, unknown, string]>([
+    [
+      'a thread that is empty',
+      { entries: [{ ...base, thread: '' }] },
+      'entries[0].thread must be 1 to 64 of A-Z a-z 0-9 _ -',
+    ],
+    [
+      'a key of 65 characters',
+      { entries: [{ ...base, key: 'k'.repeat(65) }] },
+      'entries[0].key must be 1 to 64 of A-Z a-z 0-9 _ -',
+    ],
+    [
+      'a thread with a space',
+      { entries: [{ ...base, thread: 'a b' }] },
+      'entries[0].thread must be 1 to 64 of A-Z a-z 0-9 _ -',
+    ],
+    ['a key that is a number', { entries: [{ ...base, key: 7 }] }, 'entries[0].key must be 1 to 64 of A-Z a-z 0-9 _ -'],
+    [
+      'a thread on an internal entry',
+      { entries: [{ ...base, kind: 'internal', user: undefined, text: undefined, to: undefined, thread: 'x' }] },
+      'entries[0].thread is recorded only for an input',
+    ],
+    [
+      'a key on a call_gather entry',
+      { entries: [{ ...base, kind: 'call_gather', user: undefined, text: undefined, to: undefined, key: 'x' }] },
+      'entries[0].key is recorded only for an input',
+    ],
+  ])('refuses %s, naming the file and the rule', (_what, value, detail) => {
+    expect(() => parse(value)).toThrow(new PendingRecordInvalid('/s/pending.json', detail));
+  });
+
   it.each<[string, unknown, string]>([
     ['entries that are not an array', { entries: {} }, 'expected exactly {"entries": [...]}'],
     ['an entry that is not an object', { entries: [7] }, 'entries[0] is not an object'],
@@ -792,7 +888,7 @@ describe('the record of unsaved deliveries, parsed strictly (R9 (a))', () => {
   });
 });
 
-// docs/plans/film-crew.md R29a: the record a relaunch resumes a team's entry member from, kept by the daemon in the
+// docs/plans/archive/film-crew.md R29a: the record a relaunch resumes a team's entry member from, kept by the daemon in the
 // channel's state directory — never in its file space — and removed with the channel's reset.
 describe("a channel's resume record (film-crew R29a)", () => {
   const RECORD = {
@@ -894,7 +990,7 @@ describe("a channel's resume record (film-crew R29a)", () => {
   });
 });
 
-// docs/plans/files-delete-rename.md R17: the returned files deleted while only the channel's saved state held them, kept
+// docs/plans/archive/files-delete-rename.md R17: the returned files deleted while only the channel's saved state held them, kept
 // beside current.json, as resume.json is, until the promoted generation's returned files hold none of their ids.
 describe("a channel's deleted returned files (files-delete-rename R17, A10)", () => {
   const X = 'a'.repeat(32);

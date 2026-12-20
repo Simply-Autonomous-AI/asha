@@ -1,7 +1,7 @@
 // TEST-ONLY IMAGE — never shipped: `images/suite-*` and `dist/images/suite-*` are left out of every release
 // (tools/release/pack.mts, NOT_SHIPPED and the dist clean-up; guarded by tests/unit/release.test.ts).
 //
-// The model training twin's members (docs/plans/model-training-team.md Answered 32 and 53): wiring only. Each delivery
+// The model training twin's members (docs/plans/archive/model-training-team.md Answered 32 and 53): wiring only. Each delivery
 // goes to serveConsult (src/answers.ts) with the container's own file system for the table, the entry's files and its
 // probes, and the call's answer route; no model call.
 
@@ -54,6 +54,7 @@ const handler: DeliveryHandler = async (delivery, context) => {
 
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 const client = new HarnessClient({
   environment,
   // The shared bound; this image makes no model call (Answered 32).
@@ -61,7 +62,7 @@ const client = new HarnessClient({
   requestTimeoutMs: REQUEST_TIMEOUT_MS,
   filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
   streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
-  fetch: createHarnessFetch(harnessHttpAgent()),
+  fetch: createHarnessFetch(harnessHttpAgent(), log),
   telemetry,
 });
 await exitOnFailure(
@@ -75,7 +76,7 @@ await exitOnFailure(
       imageTools: { manifest: await readImageManifest(new URL('../image.json', import.meta.url)), handlers: {} },
       workspace: '/workspace',
       channelSpace: '/channel',
-      log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() }),
+      log,
       drainMs: AGENT_DRAIN_MS,
     });
   },

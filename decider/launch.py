@@ -1,4 +1,4 @@
-"""asha's launcher of the decision model (docs/plans/decider-tool.md R3; probe P5's decider-launch.py, 2026-10-02).
+"""asha's launcher of the decision model (docs/plans/archive/decider-tool.md R3; probe P5's decider-launch.py, 2026-10-02).
 
 Serves strands-decider 0.1.0's own app (strands_decider.server.create_app, unchanged) with uvicorn on a Unix-domain
 socket instead of `strands-decider serve`'s unauthenticated TCP port. The daemon creates the socket's folder 0700

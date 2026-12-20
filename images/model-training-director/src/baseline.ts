@@ -1,4 +1,4 @@
-// The base's baseline after `parity` (docs/plans/model-training-team.md R10, R28; its build notes "The director", unit
+// The base's baseline after `parity` (docs/plans/archive/model-training-team.md R10, R28; its build notes "The director", unit
 // 4): from the three readings of every frozen set, the base's medians (a `reading` of iteration 0, charged to nothing,
 // R3c, its hours the readings' jobs' and collections'), each objective of the specification placed on its frozen set with its number resolved (an updated set's by
 // `objectivesAfterUpdate`), and the thresholds of every number an objective names and of every number in points. Pure.

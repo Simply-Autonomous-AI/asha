@@ -1,4 +1,4 @@
-// Where the decision model's parts live (docs/plans/decider-tool.md R1–R3), all in the model cache so every home that
+// Where the decision model's parts live (docs/plans/archive/decider-tool.md R1–R3), all in the model cache so every home that
 // shares it — the agent suite's fresh homes included — shares one install: the two catalogue entries' folders
 // (`sha256-<tree digest>/`, written by HuggingFaceModelStore), the Python packages' venv (`python-<12 hex of the lock's
 // sha256>/`) and the checkpoint folder (`decider-checkpoint-<12 hex>/`), each promoted by one rename. And the check a

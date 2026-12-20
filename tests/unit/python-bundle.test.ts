@@ -1,4 +1,4 @@
-// The host environment's App-Sandbox bundle (docs/plans/nonneural-3d-modeler.md R7, B7; A7): the entitlements rendered from a
+// The host environment's App-Sandbox bundle (docs/plans/archive/nonneural-3d-modeler.md R7, B7; A7): the entitlements rendered from a
 // lock and paths equal a committed fixture byte for byte, every path absolute, real and ending in "/", a relative or
 // missing one refused; the Info.plist's fields; the exact sign and verify commands and their bounds; a verification
 // that fails, or entitlements that differ, failing the start's prerequisite.

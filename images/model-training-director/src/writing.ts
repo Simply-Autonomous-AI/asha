@@ -1,4 +1,4 @@
-// The writing of an evaluation set (docs/plans/model-training-team.md R28 (2) and (3), R31, R32; its build notes "The
+// The writing of an evaluation set (docs/plans/archive/model-training-team.md R28 (2) and (3), R31, R32; its build notes "The
 // director", units 3 and 5, and the answer forms' `eval-writer` and `eval-reviewer`), read from the ledger: where one
 // set the team writes stands — an update's working copy exported, the eval-writer's draft, the eval-reviewer's
 // refusals, a second round when it refused any, and the validation that freezes it. Pure: `writingStep` names the

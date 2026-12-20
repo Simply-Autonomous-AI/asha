@@ -1,4 +1,4 @@
-// A workspace team's launch and copy-in (docs/plans/coding-team.md R2, R3; A2, A3): the launch runs coding-agent R11
+// A workspace team's launch and copy-in (docs/plans/archive/coding-team.md R2, R3; A2, A3): the launch runs coding-agent R11
 // in full on the team's folder before any container is created, refused in its words; and the director, the team's
 // one folder member, asks the copy-in, which runs R11 again and copies base.bundle from the run's folder
 // ASHA_HOME/coding-team-runs/<run id>/ into the director's container alone, never a model member's and never the

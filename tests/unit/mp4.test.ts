@@ -1,8 +1,8 @@
 // The MP4 box reader the Video Generation suites hold a clip to its record with (tests/agents/mp4.ts;
-// docs/plans/video-generation.md R19): a 64-bit box size and a version-1 mdhd, and every malformed file refused naming
+// docs/plans/archive/video-generation.md R19): a 64-bit box size and a version-1 mdhd, and every malformed file refused naming
 // what is wrong. The committed fixture clips' frame counts and lengths, read as ffprobe reads them, are
 // tests/unit/mp4-tree.test.ts's: the clips are the film crew's suite pack's, which the public export leaves out (the
-// owner's answer to oss-0-2-8-film-crew; docs/plans/oss-release.md R12).
+// owner's answer to oss-0-2-8-film-crew; docs/plans/archive/oss-release.md R12).
 
 import { describe, expect, it } from 'vitest';
 

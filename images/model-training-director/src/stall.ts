@@ -1,4 +1,4 @@
-// Better, stalling and what an iteration teaches (docs/plans/model-training-team.md R3a, R3c, R10, R13, R32, R35):
+// Better, stalling and what an iteration teaches (docs/plans/archive/model-training-team.md R3a, R3c, R10, R13, R32, R35):
 // pure functions of the ledger's lines. No member's claim and no member-chosen comparison is read: a standing comes
 // from the numbers, the thresholds, the pre-registrations' structured fields and the findings' keys alone.
 

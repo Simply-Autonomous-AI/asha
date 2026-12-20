@@ -1,4 +1,4 @@
-// The plugin base's unpacker (docs/plans/extension-modules.md R28): harness-images/plugin-base/unzip.mjs, which unpacks
+// The plugin base's unpacker (docs/plans/archive/extension-modules.md R28): harness-images/plugin-base/unzip.mjs, which unpacks
 // a command plugin's release ZIP inside its image build, where there is no unzip and no network. Each archive here is
 // made by the system's zip(1).
 

@@ -1,4 +1,4 @@
-// A pattern page's run-command block (docs/plans/orchestration-patterns.md R3, A1), parsed — moved here from
+// A pattern page's run-command block (docs/plans/archive/orchestration-patterns.md R3, A1), parsed — moved here from
 // evals/patterns/run-block.ts by docs/plans/archive/portal-scene-chat.md R16, so the daemon's demo route reads a page with the
 // agent suite's own parser; it imports only ./assert-present.js, itself dependency-free. The block is the one fenced
 // block marked `asha-run` in docs/patterns/pNN-<slug>.md,
@@ -25,7 +25,7 @@ import { present } from './assert-present.js';
 /** The fence's info string that marks a run-command block. */
 const RUN_BLOCK_INFO = 'asha-run';
 
-/** A page's kind, by its file name: a product-team demo's `dNN-<slug>.md` (docs/plans/nonneural-3d-modeler.md R21), else a pattern page. */
+/** A page's kind, by its file name: a product-team demo's `dNN-<slug>.md` (docs/plans/archive/nonneural-3d-modeler.md R21), else a pattern page. */
 type PageKind = 'pattern' | 'demo';
 
 /**
@@ -50,9 +50,9 @@ const KINDS: Readonly<Record<PageKind, { readonly letter: 'p' | 'd'; readonly ma
 
 /**
  * A demo page with a cap of its own, by its file name, in place of its kind's. D3's, raised above the kind's: its four clips
- * (its block's three and the upload its studio file sends after them, docs/plans/video-generation.md R18), each up to
+ * (its block's three and the upload its studio file sends after them, docs/plans/archive/video-generation.md R18), each up to
  * 98,170,000 ms — the producer's consult of the script-supervisor, 2,280,000, the cinematographer's message bound of
- * 95,765,000 (a shot's at the formats' maxima, docs/plans/film-crew.md R48) and the producer's 125,000 margin — are
+ * 95,765,000 (a shot's at the formats' maxima, docs/plans/archive/film-crew.md R48) and the producer's 125,000 margin — are
  * 392,680,000,
  * above the 54,000,000 cap every other demo page keeps (the owner, 2026-11-08, record
  * video-generation-d03-third-scenario: "Raise the bound for this page only"; its option b: "The page's bound is the
@@ -64,14 +64,16 @@ const KINDS: Readonly<Record<PageKind, { readonly letter: 'p' | 'd'; readonly ma
  * 301,480,000 until the subject check counted each frame in a consult of its own, film-crew decision 107, 2026-11-19).
  */
 const PAGE_MAX_BOUND_MS: Readonly<Record<string, number>> = {
-  // D2's (docs/plans/image-generation.md R37 (g) as amended 2026-12-07, the owner's answer to
-  // image-team-correction-loop: "let's make it 5"): six builds, each up to 22,745,000 — the analyst's 300,000, six
-  // writer turns at 300,000 and six critic turns at 900,000 (the first and one per correction; the critic's since R48
+  // D2's (docs/plans/archive/image-generation.md R37 (g) as amended 2026-12-07, the owner's answer to
+  // image-team-correction-loop: "let's make it 5"): six builds, each up to 24,545,000 — the analyst's 300,000,
+  // twelve writer turns at 300,000 (six, the first and one per correction, each perhaps asked again: docs/plans/
+  // image-team-decides.md R12) and six critic turns at 900,000 (the first and one per correction; the critic's since R48
   // (j) put it on the 27B, 2026-12-08), six artist commands at 1,800,000 and the 4,445,000 margin — above the
-  // 54,000,000 cap every other demo page keeps (114,870,000 until 2026-12-08, the critic's turn then 300,000).
-  'd02-image-generation.md': 136_470_000,
+  // 54,000,000 cap every other demo page keeps (136,470,000 until
+  // 2026-12-11, a writer asked once; 114,870,000 until 2026-12-08, the critic's turn then 300,000).
+  'd02-image-generation.md': 147_270_000,
   'd03-video-generation.md': 392_680_000,
-  // D4's (docs/plans/film-crew.md R54): 1.5 times the longest of three recorded studio runs, rounded up to the minute,
+  // D4's (docs/plans/archive/film-crew.md R54): 1.5 times the longest of three recorded studio runs, rounded up to the minute,
   // the test refusing the next millisecond. Until three runs are recorded (debt D206), R48's studio-test timeout —
   // twice the expected time — of each of its three messages: a 20-second film's 14,326,000, a revision's shot, merge,
   // reel and part, 2,077,000, and a clip's shot, 1,431,000 (Appendix A's nominal figures; tests/studio/film-demo.ts

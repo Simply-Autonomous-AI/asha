@@ -1,4 +1,4 @@
-// The GGUF header reader (docs/plans/model-training-team.md R33 (4), (5); A36's header half): the fields the run-model
+// The GGUF header reader (docs/plans/archive/model-training-team.md R33 (4), (5); A36's header half): the fields the run-model
 // checks compare, read from the metadata alone, within 64 MiB and a bound; only the keys the checks read kept, the
 // pair count and the bytes kept bounded, and every file operation bounded by the deadline.
 

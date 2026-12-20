@@ -1,0 +1,509 @@
+<!doctype html>
+<!-- Generated from docs/architecture/application-api.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The application API</title>
+<meta name="description" content="How an image serves a REST API to its application's page — what it writes, what the daemon checks, who may call, the limits, streams, saving, erasing, a prompt that starts the team, what a page gets from its host, and how Counter proves it.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / The application API</nav>
+<h1>The application API</h1>
+<p class="lede">An application is a page; its team is a set of agents in containers. An application whose manifest names an <code>api</code> lets the page call a REST API that <strong>one agent of the team serves</strong>, described by an OpenAPI document that the agent writes itself. No container opens a port: the call travels down the stream the agent already holds open to the daemon. This page is the whole of it, for someone who is about to build another application on it and has read nothing else. Chat is the second application built on it, after the test-only Counter and Notes proved it (<a href="#chat">Chat</a>).</p>
+<div class="facts"><span>verified 2026-12-16 against the source</span><span><span class="badge built">built</span> 2026-12-16, <code>docs/plans/chat.md</code> Part 1, steps 2 to 12</span><span>code: <a href="../../src/agent-sdk/api.ts"><code>src/agent-sdk/api.ts</code></a>, <a href="../../src/daemon/apps/api-route.ts"><code>src/daemon/apps/api-route.ts</code></a>, <a href="../../src/daemon/apps/api-calls.ts"><code>api-calls.ts</code></a>, <a href="../../src/daemon/apps/api-streams.ts"><code>api-streams.ts</code></a>, <a href="../../src/shared/api-document.ts"><code>src/shared/api-document.ts</code></a>, <a href="../../src/app-kit/contract.ts"><code>src/app-kit/contract.ts</code></a>, <a href="../../tools/apps/api-check.mts"><code>tools/apps/api-check.mts</code></a></span><span>tests: <a href="../../tests/integration/apps-api.test.ts"><code>apps-api.test.ts</code></a>, <a href="../../tests/integration/apps-api-browser.test.ts"><code>apps-api-browser.test.ts</code></a>, <a href="../../tests/unit/agent-sdk-api.test.ts"><code>agent-sdk-api.test.ts</code></a>, <a href="../../tests/unit/api-document.test.ts"><code>api-document.test.ts</code></a>, <a href="../../tests/unit/api-check.test.ts"><code>api-check.test.ts</code></a>, <a href="../../tests/unit/application-names-guard.test.ts"><code>application-names-guard.test.ts</code></a></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li>To offer an API, an image exports <code>api = serveApi({ title, version, routes })</code> from <code>src/api.ts</code>, passes the same <code>api</code> to <code>serveAgent</code> in <code>src/main.ts</code>, and commits the document <code>npm run api:check -- --write</code> makes; what else an application is made of is in <a href="#files">the table of its files</a>.</li>
+<li>The harness authenticates every request before any route runs. The handler is told who is calling (<code>request.user</code>) by the daemon alone; no query, body or page can state it.</li>
+<li>Every limit has one number, in <a href="#limits">the table</a>: 32,768 bytes in, 65,536 out, 15,000 ms a call, 8 calls at once for a page and 32 for an application.</li>
+<li>A handler that changes data calls <code>context.saveState()</code> before it answers; a page that repeats a call that changes something reads the state again first.</li>
+<li><strong>Chat is the second application with an API</strong>, and the first that ships: its image <code>images/chat</code> serves eight operations, its team pack is <a href="modules-chat.html"><code>chat</code></a> and its page <a href="modules-app-chat.html"><code>app_chat</code></a> (<a href="#chat">Chat</a>).</li>
+<li>Counter, a test-only application, is the pattern: copy it, change the routes, and the daemon, the SDK and the page contract need no change (the four hand-kept lists of <a href="#second">the last section</a> do).</li>
+</ul>
+</div>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#path">The path of a call</a></li>
+<li><a href="#files">The files of an application</a></li>
+<li><a href="#document">The document</a></li>
+<li><a href="#launch">What is checked at launch</a></li>
+<li><a href="#call">A call</a></li>
+<li><a href="#limits">Limits</a></li>
+<li><a href="#callers">Who may call</a></li>
+<li><a href="#streams">Streams</a></li>
+<li><a href="#saving">Saving</a></li>
+<li><a href="#erasing">Erasing a person's data</a></li>
+<li><a href="#prompt">Starting the team by a prompt</a></li>
+<li><a href="#page">The page</a></li>
+<li><a href="#host">What a page gets from its host</a></li>
+<li><a href="#counter">Counter, and how it is tested</a></li>
+<li><a href="#release">Releasing an application</a></li>
+<li><a href="#fixture-bundle">A test-only application's bundle</a></li>
+<li><a href="#chat">Chat, the second application</a></li>
+<li><a href="#second">Writing another application</a></li>
+</ol>
+</nav>
+<section id="path">
+<h2>The path of a call</h2>
+<pre><code>page ── host.api.request(&#39;GET&#39;, &#39;/counters&#39;) ──┐
+                                               │ local page: HTTP to the daemon, an application key on every request
+                                               │ website (Part 2): sealed frames over the relay, or HTTP direct
+                                               ▼
+daemon   authenticate → which application → is it running → is this in its document → limits
+                                               │ the agent&#39;s existing stream: an `api_call` event
+                                               ▼
+container   SDK checks the input → the route&#39;s handler → SDK checks the output
+                                               │ POST /agent/v1/api/&lt;id&gt;   (an answer)
+                                               │ POST /agent/v1/api/&lt;id&gt;/events   (a stream&#39;s batches)
+                                               ▼
+daemon → page
+</code></pre>
+<p>The route is <code>/v1/apps/&lt;slug&gt;/api/&lt;path&gt;</code>, methods <code>GET</code>, <code>POST</code>, <code>PATCH</code> and <code>DELETE</code>. The relay's calls for the website (Part 2) go to the same route with the relay's own credential and <code>asha-user</code>; the container is not told which it is serving. A call is answered from the agent's own handler, beside the deliveries of chat messages: it does not wait behind a message being answered.</p>
+</section>
+<section id="files">
+<h2>The files of an application</h2>
+<p>A <strong>test-only</strong> application, as Counter is, has its page and team under <code>tests/fixtures/apps/&lt;name&gt;/</code> and its image under <code>images/suite-app-&lt;name&gt;/</code>; it is in no release, and <code>testApps()</code> in <code>tests/helpers/test-apps.ts</code> finds it by the <code>module.json</code> in its folder. A <strong>shipped</strong> application has <code>modules/app_&lt;name&gt;/</code> (manifest and page), a team pack <code>modules/&lt;team&gt;/</code> (a module of kind <code>TeamPack</code>: <code>module.json</code>, <code>team.json</code> and the recipes) and <code>images/&lt;name&gt;/</code>. The table gives Counter's paths and, in brackets, a shipped application's where they differ.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Path</th><th>What it holds</th><th>Read by</th></tr></thead>
+<tbody>
+<tr><td><code>tests/fixtures/apps/counter/module.json</code> [<code>modules/app_&lt;name&gt;/module.json</code>]</td><td>The manifest (<a href="modules.html#application">its keys</a>). Two keys give a page <code>host.api</code>: <code>application.api</code> <code>{ &quot;member&quot;: &quot;counter&quot;, &quot;major&quot;: 1 }</code> and <code>application.contract</code> <code>{ &quot;major&quot;: 1, &quot;minMinor&quot;: 5 }</code>. <code>application.teams</code> names the team. <code>files</code> is <code>{}</code> here; a shipped application's lists the hashes of its files</td><td>the daemon at its start; the bundler; the names guard</td></tr>
+<tr><td><code>tests/fixtures/apps/counter/team/team.json</code> [<code>modules/&lt;team&gt;/team.json</code>]</td><td>The team: <code>id</code> (the one <code>teams</code> names), <code>entry</code> and <code>members</code> of <code>{ name, recipe }</code> (<a href="recipes.html#team">a team</a>). The member <code>api.member</code> names is listed once</td><td>the launch</td></tr>
+<tr><td><code>tests/fixtures/apps/counter/team/counter.json</code> [<code>modules/&lt;team&gt;/&lt;member&gt;.json</code>]</td><td>The member's recipe, a file named after <code>api.member</code>: its <code>id</code>, <code>image</code>, <code>prompt</code> and timeouts, <code>tools: []</code>, and <code>persist: [&quot;workspace&quot;]</code> when the API writes (<a href="recipes.html#recipe">a recipe</a>)</td><td>the launch; <code>imageOfTestApp</code>, for the image</td></tr>
+<tr><td><code>images/suite-app-counter/image.json</code></td><td>The image's tools (<a href="recipes.html#image">an image</a>); <code>&quot;scripted&quot;: true</code> for an image that makes no model call, which a recipe that names no model needs; <code>&quot;eraseUser&quot;: true</code> for the <a href="#erasing">erase mode</a></td><td>the daemon at launch; the agent at its start</td></tr>
+<tr><td><code>images/suite-app-counter/Dockerfile</code></td><td>How the image is built: copy Counter's and change the name in its last line</td><td>the image build; <code>putTestApp</code></td></tr>
+<tr><td><code>images/suite-app-counter/src/main.ts</code></td><td>The agent: <code>serveAgent</code> with the same <code>api</code></td><td>the container</td></tr>
+<tr><td><code>images/suite-app-counter/src/api.ts</code></td><td><code>export const api = serveApi(...)</code> (<a href="#route">a route</a>)</td><td><code>main.ts</code>; <code>npm run api:check</code></td></tr>
+<tr><td><code>images/suite-app-counter/src/counter.ts</code></td><td>What the application keeps: a JSON file of the persisted <code>/workspace</code>, written beside its place and renamed into it (<a href="#saving">saving</a>)</td><td><code>api.ts</code>, <code>main.ts</code></td></tr>
+<tr><td><code>images/suite-app-counter/openapi.json</code></td><td>The committed copy of the document</td><td><code>api:check</code>; nothing at run time</td></tr>
+<tr><td><code>images/&lt;name&gt;/openapi.released.json</code></td><td>The document of the last release; Counter has none</td><td><code>api:check</code>; the release</td></tr>
+<tr><td><code>tests/fixtures/apps/counter/src/app.ts</code> [<code>modules/app_&lt;name&gt;/src/app.ts</code>]</td><td>The page (<a href="#page">the page</a>)</td><td><code>tests/helpers/test-apps.ts</code>, which transpiles it [<code>tools/apps/bundle.mts</code>]</td></tr>
+<tr><td><code>tests/fixtures/apps/counter/static/app.css</code> [<code>modules/app_&lt;name&gt;/static/</code>]</td><td>The page's stylesheet</td><td>the same</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="commands">The commands</h3>
+<p>Node 24 (<code>.nvmrc</code>; <code>nvm use</code>), from the repository root.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Command</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>npm run api:check -- --write</code></td><td>writes each image's <code>openapi.json</code> from its <code>src/api.ts</code>; commit it with the code</td></tr>
+<tr><td><code>npm run api:check</code></td><td>the gate's sixth step: fails when a committed document is not the one the code builds, and when it breaks <code>openapi.released.json</code> without a higher major in <code>info.version</code>: an operation removed or its <code>operationId</code> changed, an input field removed or newly required, an output field removed, a tighter limit or a removed enum value on an input, a looser limit or an added enum value on an output, a body or a stream added or gone (all of them: <code>breakingChanges</code> in <a href="../../src/shared/api-document.ts"><code>src/shared/api-document.ts</code></a>)</td></tr>
+<tr><td><code>npm run api:check -- --record</code></td><td>run, and what it writes committed, before a release's tag. It takes no image name: it records every image with an API that <a href="#release">the held-back list</a> does not hold back, Counter's and Notes' too, though no release carries them, and writes nothing while any image has a problem</td></tr>
+<tr><td><code>npx vitest run --config vitest.config.mts &lt;file&gt;</code></td><td>a unit test, a DOM test of a page included</td></tr>
+<tr><td><code>npx vitest run --config vitest.integration.config.mts &lt;file&gt;</code></td><td>an integration test: a real daemon, a fake container runtime, the image as a child <code>node</code> process, no Docker and no model; a file of a few cases takes about half a minute</td></tr>
+<tr><td><code>npm run typecheck</code></td><td>five projects: the harness, the portal, the shipped pages (<code>tsconfig.apps.json</code>), the test-only pages (<code>tsconfig.apps-fixtures.json</code>), and the DOM tests and fixture pages (<code>tsconfig.dom-tests.json</code>)</td></tr>
+<tr><td><code>npm run build</code></td><td>compiles the shipped pages and bundles them into <code>dist/apps/</code>; a test-only page is never bundled</td></tr>
+<tr><td><code>npm run build:fixture-app -- &lt;folder&gt;</code></td><td>bundles one test-only application, a folder of <code>tests/fixtures/apps/</code>, into <code>dist-fixtures/apps/&lt;slug&gt;/</code> (<code>ui/</code> and <code>bundle.json</code>), the folder the website's importer reads for the staging site (<a href="#fixture-bundle">a test-only bundle</a>). It clears <code>dist-fixtures/build/</code> (the compiled pages) and compiles; the bundler clears <code>dist-fixtures/apps/</code> only once the name is known to be a test-only application's, so a mistyped name leaves the earlier bundle as it was. It never touches <code>dist/</code>; <code>npm run build</code> never touches <code>dist-fixtures/</code></td></tr>
+<tr><td><code>npm run lint</code>, <code>npm run format:check</code></td><td>the gate's first steps</td></tr>
+<tr><td><code>npm run docs</code></td><td>renders <code>docs/</code> after a change to a document</td></tr>
+<tr><td><code>npm run check</code></td><td>the whole gate (<a href="../quality/index.html#gate">Quality controls</a>)</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="route">A route</h3>
+<p>Counter's <code>src/api.ts</code>, cut to one read, one whole write and one whole stream. Every block of this page that begins with a path is that file's own text, and <code>// …</code> marks what is left out; <code>tests/unit/application-api-quotes.test.ts</code> fails when a block is not in its file.</p>
+<pre><code class="language-ts">// images/suite-app-counter/src/api.ts
+import {
+  ApiError,
+  EventFeed,
+  serveApi,
+  type ApiAnswer,
+  type ApiRoute,
+  type ApiStreamRoute,
+} from &#39;../../../src/agent-sdk/api.js&#39;;
+import type { AgentContext } from &#39;../../../src/agent-sdk/index.js&#39;;
+import { present } from &#39;../../../src/shared/assert-present.js&#39;;
+import { MAX_COUNT, MAX_COUNTERS, counters, type Counter } from &#39;./counter.js&#39;;
+
+const BAD_REQUEST = 400;
+const OK = 200;
+// …
+const ID_MAX = 64;
+const NAME_MAX = 40;
+const ID = { type: &#39;string&#39;, minLength: 1, maxLength: ID_MAX };
+const NAME = { type: &#39;string&#39;, minLength: 1, maxLength: NAME_MAX };
+// …
+const COUNTER = {
+  type: &#39;object&#39;,
+  properties: { id: ID, name: NAME, count: { type: &#39;integer&#39;, minimum: 0, maximum: MAX_COUNT } },
+  required: [&#39;id&#39;, &#39;name&#39;, &#39;count&#39;],
+};
+const BY_ID = { type: &#39;object&#39;, properties: { id: ID }, required: [&#39;id&#39;] };
+// …
+const CHANGE = {
+  type: &#39;object&#39;,
+  properties: {
+    kind: { type: &#39;string&#39;, enum: [&#39;created&#39;, &#39;changed&#39;, &#39;deleted&#39;] },
+    id: ID,
+    name: NAME,
+    count: { type: &#39;integer&#39;, minimum: 0, maximum: MAX_COUNT },
+  },
+  required: [&#39;kind&#39;, &#39;id&#39;],
+};
+// …
+const changes = new EventFeed();
+
+function counterOf(counter: Counter): ApiAnswer {
+  return { status: OK, body: counter };
+}
+// …
+async function saved(context: AgentContext, user: string, event: Readonly&lt;Record&lt;string, unknown&gt;&gt;): Promise&lt;void&gt; {
+  await context.saveState();
+  changes.publish(user, event);
+}
+
+const routes: readonly (ApiRoute | ApiStreamRoute)[] = [
+  // …
+  {
+    id: &#39;createCounter&#39;,
+    method: &#39;POST&#39;,
+    path: &#39;/counters&#39;,
+    summary: &#39;Makes a counter at zero.&#39;,
+    input: { type: &#39;object&#39;, properties: { name: NAME }, required: [&#39;name&#39;] },
+    output: COUNTER,
+    handle: async (request, context) =&gt; {
+      const body = request.body as { readonly name: string };
+      const counter = await counters().create(request.user, body.name);
+      await saved(context, request.user, { kind: &#39;created&#39;, id: counter.id, name: counter.name, count: counter.count });
+      return counterOf(counter);
+    },
+  },
+  {
+    id: &#39;getCounter&#39;,
+    method: &#39;GET&#39;,
+    path: &#39;/counters/{id}&#39;,
+    summary: &#39;Reads a counter.&#39;,
+    params: BY_ID,
+    output: COUNTER,
+    handle: async (request) =&gt;
+      counterOf(await counters().get(request.user, present(request.params[&#39;id&#39;], &quot;the path&#39;s id&quot;))),
+  },
+  // …
+  {
+    id: &#39;watchChanges&#39;,
+    path: &#39;/changes&#39;,
+    summary: &quot;Streams the person&#39;s counter changes as they are made.&quot;,
+    event: CHANGE,
+    feed: changes,
+  },
+];
+
+export const api = serveApi({ title: &#39;Counter&#39;, version: &#39;1.0.0&#39;, routes });
+</code></pre>
+<p><code>src/main.ts</code> imports that <code>api</code> and passes it to <code>serveAgent</code> as <code>api,</code> among its options. A route is:</p>
+<ul>
+<li><strong><code>id</code></strong>, <strong><code>method</code></strong>, <strong><code>path</code></strong> and <strong><code>summary</code></strong>: the operation's <code>operationId</code>, its method (<code>GET</code>, <code>POST</code>, <code>PATCH</code> or <code>DELETE</code>), its path (<code>/counters/{id}</code>: a whole-segment <code>{name}</code> is a path parameter) and one sentence for the document.</li>
+<li><strong><code>params</code></strong>, <strong><code>query</code></strong>, <strong><code>input</code></strong>, <strong><code>output</code></strong>: shapes of <a href="#subset">the subset</a>. A path parameter that <code>params</code> leaves out is a string; <code>query</code> marks the required ones with <code>required</code>, as an object shape does. <code>input</code> is the body of a <code>POST</code> or <code>PATCH</code>: the daemon refuses a body on a route with none, and an empty body on a route with an <code>input</code>.</li>
+<li><strong><code>handle(request, context)</code></strong>: answers one call with <code>{ status: 200, body }</code> whose body is the <code>output</code> shape, or throws. The SDK checks the input before the handler runs and the output before it leaves; an object <strong>rejects unknown fields</strong>, in an input and in an output.</li>
+<li><strong><code>request</code></strong> is <code>{ user, params, query, body, signal }</code>. <code>user</code> is the person the daemon authenticated, <strong>never</strong> read from the query or the body (<a href="#callers">who may call</a>); <code>params</code> and <code>query</code> are text on the wire: the document's types are checked against the text, and a handler reads each as the string it was sent (Counter's <code>limit</code> is read with <code>Number</code>); <code>signal</code> aborts when the daemon cancels the call, when its 15,000 ms are up and when the agent stops. A handler that waits (Notes' <code>/notes-wait</code>) ends when <code>signal</code> aborts.</li>
+<li><strong>A failure</strong> is thrown as <code>new ApiError(code, message, status, retryable = false)</code>: <code>code</code> lower-case letters, digits and <code>_</code>, beginning with a letter, at most 40; <code>status</code> 400 to 599; the message not empty, and shown to the page as it is. Any other error a handler throws, and an answer whose body its <code>output</code> shape refuses, is answered by the SDK with status 500, the code <code>api_failed</code>, <code>retryable: false</code> and a message that holds an id and no detail. The daemon passes that on as the application's own answer (it has no <code>asha-failure</code> header), so <code>host.api.request</code> gives the page a success <code>{ status: 500, body }</code>, not a refusal. The error is logged in the agent's log under that id (<code>api.call_failed</code>, with the kind of error and its first stack frames, never its message). An answer's status must be 200.</li>
+<li><strong>A stream</strong> is an <code>ApiStreamRoute</code> (<code>id</code>, <code>path</code>, <code>summary</code>, <code>event</code>, <code>feed</code>): a <code>GET</code> of <code>text/event-stream</code>, its events read from an <code>EventFeed</code> (<a href="#streams">streams</a>). It has no <code>method</code>, takes no <code>query</code> (a query the page sends is <code>bad_request</code>), and its path parameters are strings.</li>
+</ul>
+<p>Every query an application makes must be limited to <code>request.user</code>: two people's data are two people's, and the integration test has two people who never see each other's data.</p>
+<p>Four rules about what a handler and its file may do:</p>
+<ul>
+<li><strong>A route runs beside the deliveries, in none.</strong> <code>context.model.chat</code>, <code>context.model.streamChat</code>, <code>context.model.embed</code> and <code>context.post</code> with a <code>conversation</code> belong to a delivery being handled and throw <code>NoDeliveryContext</code> in a route, so the page is answered <code>api_failed</code>. A route reads and writes through the agent's own state and lets a delivery do the model's work.</li>
+<li><strong>A <code>GET</code> operation changes nothing.</strong> The website's watch-only setting lets a <code>GET</code> through and refuses every other method as <code>input_off</code>, so a <code>GET</code> that changed something would be allowed where a change is refused.</li>
+<li><strong><code>src/api.ts</code> has no side effect on import, and loads under <code>node --experimental-strip-types</code>.</strong> <code>npm run api:check</code> loads it and every file it imports so: no <code>enum</code>, no constructor parameter property, types imported with <code>import type</code>, and <code>serveApi</code>, <code>ApiError</code> and <code>EventFeed</code> imported from <code>src/agent-sdk/api.js</code>, never from <code>src/agent-sdk/index.js</code>, which cannot be loaded so (<code>isSharedUser</code> comes from <code>src/shared/shared-user.js</code> there). A file that breaks this fails the check naming <code>src/api.ts</code>, not the file that holds the fault.</li>
+<li><strong>An image names no application, route or title in shared code, and no shared code names the image's.</strong> The names guard (<code>tests/unit/application-names-guard.test.ts</code>) takes each application's module id, channel <code>app-&lt;slug&gt;</code>, route, title and slug from its manifest, and each path and operation id from its committed <code>openapi.json</code>, and fails when a file of <code>src/</code> or <code>tools/</code> holds one outside a comment.</li>
+</ul>
+<p>An image's <code>main.ts</code> must serve the same <code>api</code> its <code>src/api.ts</code> exports: the check loads <code>src/api.ts</code> and a daemon asks the running agent. Counter's and Notes' integration cases hold it by reading the document the daemon serves from the running process against the committed <code>openapi.json</code>; no test serves from Chat's <code>main.ts</code>; one runs it in its erase mode only.</p>
+</section>
+<section id="document">
+<h2>The document</h2>
+<h3 id="discovery">Discovery</h3>
+<p>The running agent describes its own API. When it joins, the daemon asks it once, with the reserved operation <code>openapi</code>, and checks the answer; the document is kept until the agent leaves. The daemon serves its <strong>checked copy</strong>, never the agent's bytes, at <code>GET /v1/apps/&lt;slug&gt;/api/openapi.json</code>, authenticated like any call (<code>not_running</code> while the team is stopped), and a page reads it with <code>host.api.describe()</code>. A page hides a feature whose operation is absent: the website's page and the image on a person's machine are updated at different times. The copy committed beside the image is used by the checks at build time and by nothing at run time. <code>/openapi.json</code> and the operation id <code>openapi</code> are the daemon's own: a document that holds the path <code>/openapi.json</code> with any method, or a <code>GET</code> of one parameter segment such as <code>/{x}</code>, is invalid, so a spelling that only decodes to it, <code>/openapi%2Ejson</code>, is <code>unknown_operation</code> and never reaches the agent.</p>
+<h3 id="subset">The subset</h3>
+<p>The document is OpenAPI <code>3.2.0</code>, the version that can describe the events inside a stream, in a small closed subset (<a href="../../src/shared/api-document.ts"><code>src/shared/api-document.ts</code></a> parses it for the daemon and the SDK alike). It is built from the routes; it is not written by hand.</p>
+<ul>
+<li><code>{ openapi: &quot;3.2.0&quot;, info: { title, version: &quot;major.minor.patch&quot; }, paths }</code>: the title at most 80 characters, each part of the version at most 9 digits.</li>
+<li>A path begins with <code>/</code>, has at most 8 segments and at most 200 characters; a segment is a literal of letters, digits and <code>. _ ~ -</code> (never <code>.</code> or <code>..</code>, at most 64 characters) or a whole-segment <code>{name}</code>. Methods <code>get</code>, <code>post</code>, <code>patch</code> and <code>delete</code>.</li>
+<li>An operation: <code>operationId</code> (a name of at most 64 letters, digits, <code>_</code> and <code>-</code>, beginning with a letter or <code>_</code>, unique), <code>summary</code> (at most 200 characters), <code>parameters</code> (at most 16, each <code>in</code> <code>path</code> or <code>query</code>, its shape a string, integer, number, boolean or enum), <code>requestBody</code> (<code>POST</code> and <code>PATCH</code> only, <code>application/json</code>, an object), and <code>responses</code> with one <code>200</code>: <code>application/json</code> with an object, or on a <code>GET</code> <code>text/event-stream</code> whose <code>itemSchema</code> is the stream's event.</li>
+<li>Shapes: <code>object</code> (<code>properties</code>, <code>required</code>), <code>array</code> (<code>items</code>, <code>minItems</code>, <code>maxItems</code>), <code>string</code> (<code>minLength</code>, <code>maxLength</code>, or <code>enum</code> of at most 64 strings of at most 200 characters), <code>integer</code> and <code>number</code> (<code>minimum</code>, <code>maximum</code>), <code>boolean</code>; a nullable shape is <code>type: [&quot;string&quot;, &quot;null&quot;]</code>. Lengths and counts (<code>minLength</code>, <code>maxLength</code>, <code>minItems</code>, <code>maxItems</code>) are whole numbers from 0 to 65,536; <code>minimum</code> and <code>maximum</code> of an integer or number are any safe integer or finite number, negative or above 65,536 included, the maximum not below the minimum. An object shape must hold <code>properties</code> (<code>{}</code> for none), and every property name, like every parameter name, is a name of at most 64 letters, digits, <code>_</code> and <code>-</code>, beginning with a letter or <code>_</code> (<code>createdAt</code> and <code>created_at</code>; not <code>created.at</code>, <code>1st</code> or <code>a b</code>). A string shape holds <code>enum</code> or length limits, not both. At most 64 properties an object and 8 levels of shape.</li>
+<li><strong>No <code>$ref</code>, no <code>components</code>, no other key</strong>: each is refused naming its place (a JSON pointer) and the rule, never the value.</li>
+<li>At most 65,536 bytes, 64 operations, and nested no deeper than 32 containers.</li>
+</ul>
+<p>Pages ignore fields they do not know in an output, so that fields can be added.</p>
+</section>
+<section id="launch">
+<h2>What is checked at launch</h2>
+<p>Starting the application's team fails, before any page sees the API, when (the answer of <code>/v1/apps/run</code> is <code>{ error, reason }</code>, not the failure form of <a href="#failures">failures</a>):</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Refusal</th><th>When</th><th>What it says</th></tr></thead>
+<tbody>
+<tr><td><code>api_member_missing</code> (409, from every route that reads or starts the application's run)</td><td>the member <code>api.member</code> is not on the team, or the team lists it more than once</td><td><code>the application &lt;slug&gt; names api member &lt;member&gt;, which is not a member of its team</code>, or <code>…, which its team lists &lt;n&gt; times; exactly one agent must serve it</code></td></tr>
+<tr><td><code>api_invalid</code></td><td>the agent's answer to the request for its document is missing, not status 200, over 65,536 bytes, nested deeper than 32 levels, or not in the subset; or it did not answer within 15,000 ms</td><td><code>the application &lt;slug&gt;: its API document is invalid: &lt;pointer&gt;: &lt;rule&gt;</code> (or the other cause, in the same form)</td></tr>
+<tr><td><code>api_version</code></td><td>the major of the document's <code>info.version</code> is not the manifest's <code>api.major</code></td><td><code>the application &lt;slug&gt;: its manifest names API major &lt;m&gt; and its agent serves major &lt;n&gt;</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>The refusal is logged once (<code>api.document_refused</code>, with the application and the agent's handle), and the launch tells its caller. Exactly one agent serves an application: of two handles of the member on the application's channel, online or suspended for the daemon's restart, the lower number serves. An agent that opens its stream while a lower handle is still a member is refused (its stream ends after the welcome, <code>api.attach_refused</code> is logged), so a newcomer cannot take the API in the gap of a restart; a stop followed by a launch under the next number is never refused, and the daemon's own restart rejoins the handle it had.</p>
+<p><strong>The first calls.</strong> An agent's first two posts, its answer to the request for the document and its <code>status</code>, arrive in either order, so a team that reads as up may have no document for a moment. A call or a stream that finds the document still being asked for <strong>waits for it once</strong>, until it is checked or refused, the agent leaves, the daemon stops, or the request's own 15,000 ms are up, and is then answered as it would have been. The wait counts among the page's 8 calls and the application's 32, so a flood of waits is <code>busy</code> at once, and a page that hangs up frees its place. A call to a team that is not running, or whose document was refused, is answered at once. A page's <code>up</code> keeps its meaning (the team's members are online), and the kit retries nothing.</p>
+</section>
+<section id="call">
+<h2>A call</h2>
+<p>The daemon checks, in this order, so that each caller is told only what it may know:</p>
+<ol>
+<li><strong>The caller and the slug.</strong> An application key of another application is <code>forbidden</code> and learns nothing of what exists.</li>
+<li><strong>The user.</strong> Only the relay's own credential may state a user, in the header <code>asha-user</code>, and it must: without it the call is <code>bad_request</code>, never the Mac account's; from any other caller the header is <code>forbidden</code>.</li>
+<li><strong>The application</strong>: <code>unknown_app</code>; <code>no_api</code> for one with no API.</li>
+<li><strong>The size the request declares:</strong> a <code>content-length</code> over 32,768 is <code>too_large</code> and its body is never read.</li>
+<li><strong>The running team and its document:</strong> <code>not_running</code> (with the wait of <a href="#launch">launch</a>).</li>
+<li><strong>The operation:</strong> none for the method and path is <code>unknown_operation</code>; then the query: a name given twice is <code>bad_request</code>.</li>
+<li><strong>The body and the parameters:</strong> the body is read until a chunk takes it past 32,768 bytes (<code>too_large</code>) and must arrive within 15,000 ms of the request's start (<code>timeout</code>); then the parameters and the body against the document, <code>bad_request</code> naming a place and never a value. A route with no <code>input</code> refuses any body, and one with an <code>input</code> refuses an empty body.</li>
+<li><strong>The agent</strong>, found again just before the call is counted: one that a restart replaced while the body was read is no longer the application's, and the call is <code>not_running</code>, to be tried again.</li>
+<li><strong>The limits:</strong> <code>busy</code> (<a href="#limits">the table</a>).</li>
+</ol>
+<p>The call is then sent to the agent as <code>api_call</code> (id, operation, user, params, query, body, <code>deadlineMs</code>), the id 128 random bits and never used twice. The answer is the status and JSON body the agent posts to <code>/agent/v1/api/&lt;id&gt;</code>: nothing it sends becomes a response header; its answer is at most 65,536 bytes (more is <code>too_large</code>) and no container of it is nested deeper than 32 levels (more is <code>api_failed</code>); its status is a whole number from 200 to 599 that is not a redirect; an id is answered once, by the agent it was sent to.</p>
+<p>The page's hang-up and its key's end are listened for from the route's first line, the read of the body included, so nothing is sent to the agent for a call whose page or key is gone before its body is in (a key that ended is 401, a page that hung up is logged 499).</p>
+<p><strong>A call ends in one way:</strong> answered; the 15,000 ms (<code>timeout</code>, and the agent is sent <code>api_cancel</code>); the page's hang-up (<code>api_cancel</code>); the agent's leaving (<code>agent_left</code>, at once, not after 15 s); the page's key ending (401 <code>unauthenticated</code>, and <code>api_cancel</code>); or the daemon's stop (<code>not_running</code>, 503). After any, nothing of the call is held. The agent's handler is cancelled in the container when the page hangs up or the 15,000 ms pass: its <code>signal</code> aborts, and what it returns later is ignored.</p>
+<p><strong>One <code>api.call</code> line</strong> is logged for each: the application (<code>&lt;slug&gt;</code> for a name that is none), the operation, the status, the time and the sizes of the request and the answer, and never a path or query value, a body, a key or a user. A page that hung up is logged 499.</p>
+<h3 id="failures">Failures</h3>
+<p>Every failure has one form, <code>{ code, message, retryable, retryAfterMs? }</code>, and a failure the daemon answers itself carries the header <strong><code>asha-failure: 1</code></strong>, which no answer of an agent can carry, so a page tells the key's end (a marked 401) from a 401 of the application's own. The daemon's codes:</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Code</th><th>Status</th><th><code>retryable</code></th><th>When</th></tr></thead>
+<tbody>
+<tr><td><code>unauthenticated</code></td><td>401, with <code>www-authenticate: Bearer</code></td><td>no</td><td>no key, a wrong key, an ended key</td></tr>
+<tr><td><code>forbidden</code></td><td>403</td><td>no</td><td>a key of another application or a route a key may not use</td></tr>
+<tr><td><code>unknown_app</code></td><td>404</td><td>no</td><td>no such application</td></tr>
+<tr><td><code>no_api</code></td><td>404</td><td>no</td><td>the application has no API</td></tr>
+<tr><td><code>unknown_operation</code></td><td>404</td><td>no</td><td>no operation for this method and path</td></tr>
+<tr><td><code>bad_request</code></td><td>400</td><td>no</td><td>a parameter or body the document refuses; a path the page cannot form</td></tr>
+<tr><td><code>too_large</code></td><td>413</td><td>no</td><td>a request or an answer over its limit</td></tr>
+<tr><td><code>not_running</code></td><td>409 (503 while the daemon stops)</td><td>yes while the agent is away and its team still runs, or its document is being asked for again; no for a team that is not running and for the daemon's stop</td><td>the team is not up</td></tr>
+<tr><td><code>busy</code></td><td>429, with <code>retry-after</code> in whole seconds where known</td><td>yes</td><td>a limit of <a href="#limits">the table</a></td></tr>
+<tr><td><code>timeout</code></td><td>504</td><td>yes</td><td>15,000 ms</td></tr>
+<tr><td><code>agent_left</code></td><td>503</td><td>yes</td><td>the agent left before it answered</td></tr>
+<tr><td><code>api_failed</code></td><td>502</td><td>no</td><td>the agent's answer to a call or a stream was unusable (no JSON, a status that is not a whole number from 200 to 599 or is a redirect, a body nested deeper than 32 levels, a batch of events in no known form); the id is in the message. The SDK's own <code>api_failed</code>, for a handler that threw or an answer that did not fit its shape, is the application's answer: status 500, no <code>asha-failure</code></td></tr>
+<tr><td><code>agent_stopping</code></td><td>503</td><td>yes</td><td>the agent is being stopped: its own answer to a call, unmarked</td></tr>
+<tr><td><code>switch_off</code>, <code>input_off</code></td><td>declared</td><td></td><td>the website's switch is off; the machine's channels are watch only. Part 2 gives them and the local route never does</td></tr>
+</tbody>
+</table>
+</div>
+<p>An application adds its own codes in its document and its handlers. Eight codes are the daemon's alone (<code>unauthenticated</code>, <code>forbidden</code>, <code>unknown_app</code>, <code>not_running</code>, <code>no_api</code>, <code>agent_left</code>, <code>switch_off</code>, <code>input_off</code>): an agent that ends a stream with one is given <code>api_failed</code> in its place, logged once as <code>api.stream_refused</code> with the application, the agent's handle and the code (an application's own answer to a call passes unchanged, whatever its code). A <code>retryAfterMs</code> above 60,000 in a stream's failure is handed on as 60,000, and the page's host holds to it again for any failure it reads; an application's own answer to a call reaches the page unchanged.</p>
+<p><strong><code>agent_left</code> does not say the change was not made.</strong> It says the agent left before its answer came: the change may have been made, or may not. A page reads the state again before it repeats a call that changes something, and a prompt is repeated under its own key only.</p>
+</section>
+<section id="limits">
+<h2>Limits</h2>
+<p>One number each, the same on the local page and through the relay.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>What</th><th>Limit</th></tr></thead>
+<tbody>
+<tr><td>A request's body</td><td>32,768 bytes; the page's host refuses a longer one in words before it sends</td></tr>
+<tr><td>The time for a body to arrive</td><td>15,000 ms from the request's start</td></tr>
+<tr><td>An answer's body</td><td>65,536 bytes; a container's nesting at most 32 levels</td></tr>
+<tr><td>The time of a call</td><td>15,000 ms; also the time an agent has to give its document. The page's own wait for the daemon's answer is 18,000 ms, so that the daemon's <code>timeout</code> comes first</td></tr>
+<tr><td>Calls at once</td><td>8 for a page, 32 for an application, then <code>busy</code> with <code>retry-after</code></td></tr>
+<tr><td>Streams at once</td><td>2 for a page, 64 for an application, counted apart from calls, then <code>busy</code> with no <code>retry-after</code></td></tr>
+<tr><td>One stream event</td><td>16,384 bytes</td></tr>
+<tr><td>What a slow page may leave waiting on a stream</td><td>256 events or 1,048,576 bytes</td></tr>
+<tr><td>After a stream's last frame</td><td>5,000 ms for its page's connection to take what is left</td></tr>
+<tr><td>A stream's position</td><td>1 to 128 printable ASCII characters</td></tr>
+<tr><td>A wait between tries</td><td>at most 60,000 ms, whatever the container asks</td></tr>
+<tr><td>The document</td><td>65,536 bytes, 64 operations (<a href="#subset">the subset</a>)</td></tr>
+<tr><td>An <code>EventFeed</code></td><td>256 events and 1,048,576 bytes a user; a user's log with no reader is dropped 900,000 ms after it was last used, found at the next use, at most once a minute</td></tr>
+<tr><td>A <code>thread</code> or a <code>key</code></td><td>1 to 64 of <code>A-Z a-z 0-9 _ -</code></td></tr>
+<tr><td>The memory of posted keys</td><td>1,000 a channel, the oldest posted forgotten first</td></tr>
+<tr><td>Prompts held</td><td>5 a person over every application; of those not sent, the newest 20 for 3,600,000 ms; a prompt waits 900,000 ms</td></tr>
+<tr><td>An opening code, an application key</td><td>60,000 ms once; 43,200,000 ms; at most 32 codes and 100 keys held, a new one ending the oldest</td></tr>
+<tr><td><code>saveState</code></td><td>a checkpoint at once, or at the end of 2,000 ms after the last began; the SDK waits at most 130,000 ms</td></tr>
+<tr><td><code>eraseThread</code></td><td>at most 60,000 ms</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="callers">
+<h2>Who may call</h2>
+<p><strong>The harness authenticates every request, before any route reads it.</strong> Nothing in an address, a query, a body or a page's own code answers <em>is this caller genuine</em> or <em>who is it</em>. A request that no rule admits is refused.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Caller</th><th>How it is authenticated</th><th>Who the user is</th></tr></thead>
+<tbody>
+<tr><td>A local page</td><td>an <strong>application key</strong> in <code>Authorization: Bearer</code> on every request, streams included</td><td>fixed by the daemon when it made the key</td></tr>
+<tr><td>The command line and the portal</td><td>the main key, readable only by the Mac account that runs the harness</td><td>that Mac account</td></tr>
+<tr><td>The relay</td><td>its own credential, made at each daemon start and held in memory, and the user in the header <code>asha-user</code></td><td>the user it states; with none the call is <code>bad_request</code>, never the Mac account</td></tr>
+<tr><td>An agent</td><td>its own agent key, and an answer only to a call it was given</td><td>none</td></tr>
+<tr><td>The website's own sessions</td><td>the sealed session, checked when it opens; or, direct to the machine, an application key tied to the website's origin, the application, the user and that session</td><td>the owner's sessions: the Mac account; a shared person's: an id the machine makes from their signed-in account</td></tr>
+</tbody>
+</table>
+</div>
+<p>An <strong>application key</strong> is made from a one-time opening code and reaches only its own application: its state, starting and stopping its team, its licences, its channel's messages and its API (<code>APP_KEY_ROUTES</code> in <a href="../../src/daemon/apps/key-routes.ts"><code>src/daemon/apps/key-routes.ts</code></a>); any other route is 403 <code>forbidden</code>. How the code and the key are made, held and ended is in <a href="index.html#token">the credentials</a>. For an application with an API a key sees only its own user's messages, model events, tool events and history.</p>
+<p><strong>What a caller's identity is inside the image.</strong> It is <code>request.user</code>, a string the daemon passes with every call, from the key and never from the request. For an application with an API the user is the Mac account running the harness (<code>loginNameToUserId</code> of the login name), locally and for the owner on the website, so both show the same data; a typed <code>user=</code> is refused at <code>asha --app</code> and on the application's channel. A <strong>shared person</strong>, someone the owner invited to the server, is the id the machine derives from their account: <code>c</code> and 31 lower-case hex characters. An image tells the two apart with <code>isSharedUser(user)</code>, which <code>src/agent-sdk/index.ts</code> exports from the harness's own rule (<code>src/shared/shared-user.ts</code>; a file that <code>api:check</code> loads imports it from there), so no image copies the pattern. A shared person sees their own chats and never the owner's.</p>
+<p><strong>What a person on the website is shown</strong>. Whatever the daemon sends under a session key is built field by field from a list of fields, secrets taken out, and none of the daemon's own words leave it: a phase's <code>detail</code> is empty and the <code>detail</code> of an <code>error</code>, of a <code>not_sent</code> and of a held prompt is a fixed sentence by reason. The page's calls go as <code>api_req</code> frames and its live text as the stream of its channel inside them; the frames are built and their limits are in <a href="cloud-relay.html#api">the cloud relay</a>, and the calls carried over them are Part 2's.</p>
+<p>An application key proves access to the Mac account, not which person is at the keyboard: people who share one Mac account share its data.</p>
+</section>
+<section id="streams">
+<h2>Streams</h2>
+<p>A <code>GET</code> operation that answers <code>text/event-stream</code> is a stream.</p>
+<ul>
+<li><strong>The agent numbers its events.</strong> An <code>EventFeed</code> keeps each user's newest 256 events (and at most 1,048,576 bytes); <code>feed.publish(user, event)</code> keeps one and throws, to the handler that called it, for an event that is not JSON or holds more than 16,384 bytes, and for no user. The position of an event, <code>at</code>, is <code>&lt;feed id&gt;.&lt;count&gt;</code>, opaque to the page; the feed id is made when the process starts. A stream opened without a position goes on from now.</li>
+<li><strong>The page resumes</strong> by sending the last position it handled in the header <code>last-event-id</code> (<code>after</code> in the host's call). When the feed cannot resume from it, because it restarted, the position is older than the feed keeps, or it is another feed's or user's, the stream's first line is <code>reset</code>, and the page reads the current state again with ordinary calls.</li>
+<li><strong>What the page reads:</strong> the daemon answers 200 <code>text/event-stream</code> (<code>cache-control: no-store</code>) as soon as the agent is sent its call, with a <code>: heartbeat</code> comment while nothing else is written (none while the page's socket needs a drain: a page that stopped reading is given nothing more to hold), then a frame <code>{type: &quot;event&quot;, at, event}</code> for each event, <code>{type: &quot;reset&quot;, at}</code> for a <code>reset</code>, and one last <code>{type: &quot;end&quot;, failure?}</code>, with the failure when it did not end well. A stream has no time limit of its own: no timer of 15,000 ms, and the socket's idle timeout is taken off. The daemon keeps no event: it only bounds what waits for a slow page. A position in the page's <code>last-event-id</code> that is not 1 to 128 printable ASCII characters is <code>bad_request</code>.</li>
+<li><strong>A stream ends in one way:</strong> the agent's end (no failure); the agent's own answer to its id instead of a stream (the failure it gives, or <code>api_failed</code>); the page's hang-up (<code>api_cancel</code>, nothing written); its key's end (a last frame with <code>unauthenticated</code>); the agent leaving or another taking the application (<code>agent_left</code>); the daemon's stop (<code>not_running</code>); a slow page (<code>busy</code>, retryable: it connects again with its last position); or a bad batch. After any, no id, timer, heartbeat, listener or count is left; a stream keeps its place in the counts of 2 and 64 until its page's connection has taken what was left, or 5,000 ms have passed. A stream's end never cancels work in the container. <code>api.stream_open</code> is logged when it opens and <code>api.stream_end</code> when it ends (the application and the operation; the time, the counts of events and bytes written and how it ended; warn for a slow page, <code>too_large</code> and <code>api_failed</code>), and never an event, a position, a user or a query value.</li>
+<li><strong>The agent posts</strong> a stream's events in batches to <code>POST /agent/v1/api/&lt;id&gt;/events</code> (at most 64 events and 49,152 bytes a batch; the daemon reads at most 65,536 bytes of one), then a batch that ends it: short requests, because Node cuts off a request body that takes longer than five minutes.</li>
+</ul>
+<p><code>host.api.stream</code> keeps a stream for the page: after a dropped connection, an end with no failure or a retryable failure it connects again with the last position <code>onEvent</code> returned from, waiting 2,000 ms, or <code>retryAfterMs</code> when that is more (at most 60,000 ms). A failure that is not <code>retryable</code> ends it, whoever gives it: <code>not_running</code> of a team that is not running is one, and the page reads it as the end of the stream, not a fault to retry; <code>agent_left</code>, <code>busy</code> and <code>timeout</code> are retryable and the host connects again. Counter's page opens its feed when <code>up</code> turns true, once for each start, and reads the end of it:</p>
+<pre><code class="language-ts">// tests/fixtures/apps/counter/src/app.ts
+  const openFeed = (): (() =&gt; void) =&gt;
+    api === undefined
+      ? () =&gt; undefined
+      : api.stream(
+          &#39;/changes&#39;,
+          {},
+          (event: ApiStreamEvent) =&gt; {
+            if (closed) return;
+            if (!(&#39;reset&#39; in event)) state.changes = [...state.changes, changeText(event.event)];
+            render();
+            void refresh();
+          },
+          (failure) =&gt; {
+            if (closed) return;
+            // The end of the feed is final. `not_running` is the team having stopped: the run says what is true now.
+            stopFeed = undefined;
+            if (failure.code === &#39;not_running&#39;) {
+              setUp(false);
+              void readRun();
+            } else show(`${failure.code}: ${failure.message}`);
+          },
+        );
+</code></pre>
+</section>
+<section id="saving">
+<h2>Saving</h2>
+<p>A call's handler may change what the agent keeps in its persisted folders (<code>/workspace</code>, <code>/memory</code>). The daemon saves them as a checkpoint after each acknowledged message; an API call has no message, so a handler that changes data <strong>calls <code>context.saveState()</code> before it answers</strong>, and a success then means the change is on disk. Counter's every write ends with <code>await saved(context, request.user, event)</code> (<a href="#route">above</a>): <code>await context.saveState()</code>, then the change is published to the stream.</p>
+<ul>
+<li><strong>What it waits for.</strong> <code>saveState</code> resolves once a checkpoint that began after the call is promoted, never one that began before it. With no checkpoint of its own begun in the last 2,000 ms it starts one at once; calls that come while one runs, or within those 2,000 ms of its beginning, share the next. So one save is as fast as one rename, and a burst makes two checkpoints (<a href="channel.html#persisted">how the daemon does it</a>). A save the daemon cannot make throws <code>StateSaveError</code> (<code>retryable</code> says whether asking again can work); an agent that persists nothing throws <code>HarnessRequestError</code>; the SDK waits at most 130,000 ms.</li>
+<li><strong>What must hold.</strong> The harness does not pause the agent: a checkpoint copies the folders while it runs. So what is in them is whole at every moment, a file written beside its place and renamed into it, a database copied with its own backup, never a half-written one, and the change is on disk (written, closed, renamed) before <code>saveState</code> is called.</li>
+<li><strong>A slow save</strong> can outlast the call's 15,000 ms: the page gets <code>timeout</code>, which is retryable, so a handler must give the same result when it is repeated.</li>
+<li><strong>Chat's store, a folder many people share</strong> (<code>images/chat/src/store.ts</code>, <code>docs/plans/chat.md</code> R165). Chat keeps one database file a person in its persisted <code>/workspace</code>, a file of at most 7,340,032 bytes for the owner and 524,288 for a person the server is shared with, and at most 7,340,032 bytes and 250 people in the folder, so that the owner is never shut out by the people they invite: (a) for anyone but the owner, a new chat or message answers <code>folder_full</code> (507, not retryable) once the folder's sum is over its bound less 1,048,576 bytes, and they hold at most 249 of the 250 places; (b) a person's deleted chat ids are kept to the newest 500, so an older one may be used again; (c) a checkpoint that copies a file while a larger one is renamed over it could save it cut short. That is accepted, because the store asks for a save after every flush, so the next checkpoint repairs it.</li>
+</ul>
+</section>
+<section id="erasing">
+<h2>Erasing a person's data</h2>
+<p>Two generic operations make a deletion complete.</p>
+<ul>
+<li><strong>One thread.</strong> <code>context.eraseThread(user, thread)</code> erases one user's one thread from everywhere the daemon keeps it: the lines of the channel's <a href="transcripts.html#thread">transcripts</a> (all four types a conversation writes, from every day file, and no other line), the conversations of it that are open now, the record of unsaved messages of every persisted agent of the channel, and the prompts of it that were not sent. A new message to the same thread is a new conversation and is written. It answers once all are done, within 60,000 ms, and it is allowed only while the agent holds a call or a delivery of that user, on the agent's own channel: any other is 403 and nothing is read. <code>thread</code> is a label of 1 to 64 of <code>A-Z a-z 0-9 _ -</code>. A record that cannot be erased throws one error (500) after the others are done; asking again erases the rest. Not touched: the memory of posted keys (a hash of the text and no more: forgetting it would let a page's repeat post the erased message again) and the files attached to the thread's messages.</li>
+<li><strong>What the agent copied is its own to remove:</strong> into its memory, its workspace, its notes, a file, a log, or a message of another thread. Counter's <code>DELETE /threads/{thread}</code> route is the example: it checks the label, calls <code>context.eraseThread(request.user, thread)</code> and answers.</li>
+<li><strong>One user.</strong> An image whose <code>image.json</code> says <code>&quot;eraseUser&quot;: true</code> implements the mode <code>erase-user --channel &lt;c&gt; --user &lt;u&gt;</code>, for <code>asha --reset-state … user=&lt;id&gt;</code>: the daemon runs the image once with no network, no <code>ASHA_URL</code> and no token, on a copy of the saved folder; the mode removes that person's files and prints one line, <code>{&quot;erased&quot;:{&quot;files&quot;:&lt;n&gt;,&quot;bytes&quot;:&lt;n&gt;}}</code>; it exits 0, 2 for arguments it does not take, and 1 for any other failure. It is bounded by 60,000 ms and 4 KiB of output, and the daemon accepts the result only when the saved folder is the old one with files removed and none added or changed. So an application keeps each person's data in files of its own, and its mode deletes them without opening any other file. The contract is told once, in <a href="memory.html#persisted">Agent memory</a>, and implemented in <code>images/memory/src/main.ts</code>, the pattern, and, failing on purpose for a test, in <code>images/suite-erase-fails/src/main.ts</code>; Counter and Notes have none. This tree's daemon saves and checks <code>/memory</code> alone: an image that keeps a person's data in <code>/workspace</code> has the mode, and the daemon's use of it for <code>/workspace</code> is not built here.</li>
+</ul>
+</section>
+<section id="prompt">
+<h2>Starting the team by a prompt</h2>
+<p>Giving a prompt starts the team if it is not running. It is a feature of every application and names none: a page sends <code>host.say(text, attached, { thread?, key, start: true, onStart? })</code>, and the daemon holds the prompt, starts the team through the same start <code>POST /v1/apps/run</code> uses, and posts the prompt once every member is online, whether or not the page stays.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>When a prompt is sent</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>The team is running</td><td>delivered at once</td></tr>
+<tr><td>The team is stopped</td><td>the daemon accepts and holds the prompt, starts the team, and posts it when every member is online</td></tr>
+<tr><td>The team is already starting, from any tab or person</td><td>the prompt joins that start; prompts are delivered in the order they arrived</td></tr>
+<tr><td>Only some of the team is running</td><td>not sent (<code>partly_up</code>); the page offers Stop, then Start</td></tr>
+<tr><td>The team cannot start</td><td>not sent, with the reason; the text goes back in the box</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Only a person's act starts a team.</strong> Opening or reloading the page, <code>run</code>, <code>watch</code>, <code>describe</code>, <code>request</code> and <code>stream</code> start nothing; an API call to a stopped team is <code>not_running</code>.</li>
+<li><strong>The key makes a repeat harmless.</strong> A repeat of a prompt's key, with <code>start</code> or without, sends nothing and starts nothing: its stream is given the events of the start so far and ends with the first's outcome, <code>posted</code> or the same <code>not_sent</code>. The same key with another text, <code>thread</code> or <code>to</code> is 409 <code>key_reused</code>.</li>
+<li><strong>Not sent.</strong> The reasons are <code>licences</code>, <code>module_off</code>, <code>no_memory</code>, <code>partly_up</code>, <code>stopped</code>, <code>timeout</code>, <code>too_many</code> and <code>failed</code>, and <code>switch_off</code>, which the website's route gives and the local one never does. A reloaded page finds the person's own prompts in <code>host.run().prompts</code>, held or not sent, with <code>attached: true</code> for one that had an attachment so that the page asks for the file again.</li>
+<li><strong>How the daemon holds, posts and forgets them</strong>, and what a stop does to them, is in <a href="index.html#held-prompts">held prompts</a>. The numbers are in <a href="#limits">the limits</a>.</li>
+</ul>
+</section>
+<section id="page">
+<h2>The page</h2>
+<p>A page is one ES module whose entry (<code>application.entry</code>, <code>app.js</code>) exports <code>mount(root, host)</code> and returns the function that unmounts it. Counter's <code>tests/fixtures/apps/counter/src/app.ts</code> is the pattern: it imports only types, which are erased, so the file stands alone as a bundle's entry, and its header says what a page of this kind does.</p>
+<ul>
+<li><strong>Where.</strong> A test-only page is <code>tests/fixtures/apps/&lt;name&gt;/src/app.ts</code> and <code>static/app.css</code>; <code>tests/helpers/test-apps.ts</code> transpiles it to the entry and copies the stylesheet, so the application is <code>ready</code> in a test daemon with nothing built. A shipped page is <code>modules/app_&lt;name&gt;/src/*.ts</code> and <code>static/*</code>; <code>npm run build</code> compiles it with <code>tsconfig.apps.json</code> (the browser's types alone, so a Node global fails the check) and <code>tools/apps/bundle.mts</code> bundles it into <code>dist/apps/&lt;slug&gt;/</code>: only <code>.js</code>, <code>.css</code> and <code>.svg</code>, at most 2 MB, the kit's imports rewritten to its copy in the bundle.</li>
+<li><strong>Typed.</strong> <code>npm run typecheck</code>: a shipped page by <code>tsconfig.apps.json</code>, a test-only page's compiled form by <code>tsconfig.apps-fixtures.json</code> (its own project, which <code>tsconfig.apps.json</code> never lists), a fixture page's DOM test by <code>tsconfig.dom-tests.json</code>.</li>
+<li><strong>Tested.</strong> By a DOM test, <code>tests/unit/suite-app-counter-page.dom.test.ts</code>: the page mounted on the fake DOM of <code>tests/fixtures/apps/app-dom.ts</code>, with a host that answers from a script; it runs with <code>npm test</code>. And by a browser test in Chromium and Firefox, <code>tests/integration/apps-api-browser.test.ts</code>, which is never started on a Mac: it runs on the studio (<a href="../testing/index.html">Testing</a>).</li>
+</ul>
+</section>
+<section id="host">
+<h2>What a page gets from its host</h2>
+<p>A page is a bundle of JavaScript, CSS and SVG, at most 2 MB, with no <code>fetch</code> and no network of its own. It is mounted with one object, <code>host</code>, whose type is <code>ApplicationHost</code> in <a href="../../src/app-kit/contract.ts"><code>src/app-kit/contract.ts</code></a> (a file that imports nothing and is copied byte for byte to the website); the daemon's shell (<code>src/app-shell/</code>) and the website's host implement the one interface. The contract is <strong>1.6</strong> (<code>major</code> 1, <code>minor</code> 6); a change that adds a capability, an event type or an optional field raises <code>minor</code>, and one that removes or changes one raises <code>major</code>. A page names the contract it needs in its manifest, <code>{ major, minMinor }</code>, and the shell refuses to mount one whose major differs from the host's or whose <code>minMinor</code> is above the server's.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th><code>minor</code></th><th>Added</th></tr></thead>
+<tbody>
+<tr><td>1.1</td><td>the host's optional <code>save</code> (a returned file saved to the person's computer)</td></tr>
+<tr><td>1.2</td><td>the event <code>model_start</code></td></tr>
+<tr><td>1.3</td><td>the optional <code>model</code> of <code>model_start</code> and <code>model_done</code></td></tr>
+<tr><td>1.4</td><td>the optional <code>reusable</code> of an upload, and the refusal <code>upload-gone</code></td></tr>
+<tr><td>1.5</td><td>the capability <strong><code>api.call</code></strong> and with it <code>host.api</code> (<code>describe</code>, <code>request</code>, <code>stream</code>); the optional <code>failure</code> of a refusal; the optional <code>text</code> of <code>model_delta</code> where its <code>part</code> is <code>text</code>; the optional <code>options</code> of <code>say</code> (<code>thread</code>, <code>key</code>, <code>start</code>, <code>onStart</code>) and <code>notSent</code> of its refusal; the optional <code>thread</code> of a message and of the events of a conversation's calls; the optional <code>prompts</code> of the run</td></tr>
+<tr><td>1.6</td><td>the capability <strong><code>modules.setup</code></strong> and with it <code>host.modules</code> (<code>state</code>, <code>save</code>, <code>test</code>): the capabilities of the application's team, as the server describes them (an optional module's <code>capability</code>): any person's state, and the owner's settings and test of one; a new provider needs no page or contract change (<em>since 2026-12-19</em>, <code>docs/plans/chat.md</code>, &quot;Capabilities&quot;)</td></tr>
+</tbody>
+</table>
+</div>
+<p>A bundle written for 1.4 works unchanged. <strong><code>host.api</code> is present only when the server states <code>api.call</code>, and only for an application with an API</strong>; a page of any other application has none, and a server that does not state the capability gives none. A page reads <code>host.contract</code> and <code>host.capabilities</code>, and hides what its host lacks.</p>
+<ul>
+<li><strong><code>host.api.describe()</code></strong> gives the checked document; an answer of any other status than 200 that carries no mark is no document the server writes, and it is the refusal <code>failed</code> with the failure <code>api_failed</code>, never an exception. <strong><code>host.api.request(method, path, { query?, body?, signal? })</code></strong> makes one call: the path begins with <code>/</code>, each of its segments is already percent-encoded by the page (<code>encodeURIComponent</code>: a space, a non-ASCII letter or a <code>/</code> inside a segment is refused), and it holds no <code>..</code>, empty segment, scheme, <code>?</code> or <code>#</code> (a query goes in <code>query</code> alone), and a body of more than 32,768 bytes of JSON is refused before anything is sent. The application's own answer, whatever its status, is a success <code>{ status, body }</code> (a 401 or 403 of its own is the application's to read and asks for no new key); a failure the daemon wrote itself, marked with <code>asha-failure: 1</code>, is the refusal, with its <code>failure</code> beside the words (<code>timeout</code> as <code>timeout</code>, <code>api_failed</code> and <code>agent_left</code> as <code>failed</code>, the rest <code>refused</code>), and a marked 401 alone is the key's end, which asks to be opened again. A method outside the four, a path that is no text, a path that leaves the API and an address of more than 8,192 bytes are refused in the page, as is a body over the limit (<code>too_large</code>); a <code>signal</code> that aborts is a refusal. None of them is an exception. <strong><code>host.api.stream(path, { query?, after?, signal? }, onEvent, onEnd?)</code></strong> returns the function that closes it (<a href="#streams">streams</a>); <code>onEnd(failure)</code> is called once when it stops for good, and closing it or aborting <code>signal</code> stops it with no timer, request or listener left and no <code>onEnd</code>.</li>
+<li><strong><code>host.say(text, attached?, { thread?, key?, start?, onStart? })</code></strong> sends one message to the team's entry. <code>thread</code> is a label of the application's choosing, given back on the conversation's messages and events and with no meaning to the server; <code>key</code> makes a repeat harmless (a repeat of a posted message is answered with it, one still being sent joins it, a send that failed is forgotten so the same key may be tried again, and the same key with other text is refused); <code>start: true</code> is <a href="#prompt">starting the team by a prompt</a>. A <code>say</code> without <code>start</code> first reads the run to find the entry; when that read fails in any way (a refusal, a status of failure, a busy relay, an answer that is no JSON, a lost connection) its own request is never made, and the refusal says in words that the message was not sent (&quot;the message was not sent: &quot; and the reason) and carries the failure <code>not_sent</code>, retryable, which the page reads as a send that did not go and never as an answer that was lost; a key that ended stays the failure <code>unauthenticated</code>. A failure of the send's own request is told as it was. <code>model_delta</code> carries its <code>text</code> when its <code>part</code> is <code>text</code>.</li>
+<li><strong><code>host.run()</code></strong> is the run as it is now: <code>up</code>, the roster, the agents online and the person's <code>prompts</code>. <code>host.user</code> is the person's user id.</li>
+</ul>
+<p><strong>What a page does about a team that stops or starts.</strong> A page reads <code>host.run()</code> when it opens, on each event of the channel that can change it (<code>agent_joined</code>, <code>agent_left</code>, a start's end, a live message), when its tab is seen again, and after a prompt is answered. It opens each of its streams when <code>up</code> turns true, once for each start, and closes them when it turns false: a stream's <code>not_running</code> is its end, not a fault, because a retry would either start a team nobody asked for or ask for ever. A page shows every refusal and every error and keeps it until the person's next action succeeds, and, after an <code>agent_left</code>, reads the state again before it repeats a call that changes something. Counter's page (<code>tests/fixtures/apps/counter/src/app.ts</code>) does each of these once and plainly: it is the pattern an application's page is written from.</p>
+</section>
+<section id="counter">
+<h2>Counter, and how it is tested</h2>
+<p>Counter is a test-only application of one scripted member (no model call): create, read, change and delete a counter, list a person's counters, a stream of their changes, and <code>DELETE /threads/{thread}</code>, which calls <code>context.eraseThread</code> so a test reaches it through the real daemon. Notes is a second, with entirely different routes, state and feed; it runs beside Counter in one daemon with no file of <code>src/</code> or <code>tools/</code> naming either, which the names guard holds. Neither is in a release (<a href="#release">releasing</a>).</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Layer</th><th>What it proves</th></tr></thead>
+<tbody>
+<tr><td><code>api-document.test.ts</code>, <code>agent-sdk-api.test.ts</code>, <code>api-check.test.ts</code></td><td>the subset and each of its refusals; the SDK's checks of input and output, its cancels and its stream; the check of a committed document, on fixture folders</td></tr>
+<tr><td><code>apps-api-route.test.ts</code>, <code>apps-api-calls.test.ts</code>, <code>apps-api-streams.test.ts</code>, <code>apps-api-stream-route.test.ts</code></td><td>the daemon's route, its registry of calls and its streams, with controlled promises and no daemon process</td></tr>
+<tr><td><code>suite-app-counter.test.ts</code>, <code>suite-app-notes.test.ts</code></td><td>each application's own store</td></tr>
+<tr><td><a href="../../tests/integration/apps-api.test.ts"><code>tests/integration/apps-api.test.ts</code></a></td><td>both applications over a real daemon with the real SDK in a child <code>node</code> process (the container runtime, the model server and the model store are fakes): every operation and refusal, a restart that keeps what was saved, a container killed in the middle of a call or of a checkpoint, a stream that resumes and one whose container restarted, a prompt that starts the stopped team, a stop during a start, the same key twice, two people who never see each other's data, an erased thread through the composed daemon, both applications at once, a wait that ends when its caller goes and one that ends when the 15,000 ms are up</td></tr>
+<tr><td><a href="../../tests/integration/apps-api-browser.test.ts"><code>tests/integration/apps-api-browser.test.ts</code></a></td><td>Counter's page in Chromium and Firefox at 1280x800 and 390x844, over a real daemon: a prompt typed in the page starts the team and its answer is read from the page, a call, a stream, a reload; no sideways scroll, no address that is not the daemon's, no unprovoked answer of 400 or more, no console error</td></tr>
+<tr><td><code>suite-app-counter-page.dom.test.ts</code></td><td>the page on a host that answers from a script</td></tr>
+<tr><td><code>application-names-guard.test.ts</code></td><td>no application's slug, title, route or operation id in <code>src/</code> or <code>tools/</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>The tests are described, with their counts, in <a href="../testing/index.html">Testing</a>.</p>
+</section>
+<section id="release">
+<h2>Releasing an application</h2>
+<p>A release (<code>npm run release</code>; <a href="../deployments/index.html#release">Deployments</a>) carries a shipped application and its image, and leaves out what <code>tools/release/preconditions.mts</code> lists (<code>images/suite-*</code>, <code>teams/suite-*</code>, <code>recipes/suite-*</code>, <code>modules/suite_*</code>) and what <code>tools/release/held-back.mts</code> holds back, which is nothing since Chat's release task (<code>docs/plans/chat.md</code> T28) took Chat's entries out. A test-only application is therefore in no release, whatever its tests, and the release refuses a tarball that holds one's bundle, module or team (<a href="#fixture-bundle">a test-only bundle</a>). For a shipped application with an API the release also asks that its <code>openapi.released.json</code> is committed and equals its <code>openapi.json</code> at HEAD (<code>tools/release/api-records.mts</code>), which is why <code>npm run api:check -- --record</code> is run and its files committed before the tag. <code>--record</code> writes for a test-only image too: leave out the <code>openapi.released.json</code> it makes under <code>images/suite-*</code>.</p>
+</section>
+<section id="fixture-bundle">
+<h2>A test-only application's bundle</h2>
+<p>The staging website needs Counter's page so that browser tests can drive it, and no release, public list or live website may hold it. The bundle is therefore made only on request, into a folder no release can contain:</p>
+<ol>
+<li><code>npm run build:fixture-app -- counter</code> (the folder's name; its bundle is <code>dist-fixtures/apps/suite-counter/</code>, for the slug <code>suite-counter</code>) removes <code>dist-fixtures/build/</code>, compiles the kit and the folder's page with <code>tsconfig.apps-fixtures.json</code> into it, and runs <code>tools/apps/bundle.mts --fixture counter</code>, which clears <code>dist-fixtures/apps/</code> and writes <code>dist-fixtures/apps/&lt;slug&gt;/ui/</code> and <code>bundle.json</code> (the same form as a shipped application's, with <code>api: true</code> after <code>stage</code> when the manifest has an <code>api</code>) and prints <code>fixture &lt;slug&gt; &lt;version&gt;: bundle &lt;id&gt; in dist-fixtures/apps/&lt;slug&gt;</code>. The folder name must be a folder of <code>tests/fixtures/apps/</code> that holds a <code>module.json</code>; anything else is refused, naming those there are, before a file is written or the folder of an earlier bundle is cleared. The npm script is the route: <code>bundle.mts --fixture &lt;folder&gt;</code> run by hand bundles whatever the compile in <code>dist-fixtures/build/</code> holds, which may be older than the page's source. The bundle id is the hash of <code>ui/</code> (<a href="modules.html#application">the bundle</a>), so the same source gives the same id from any folder it is built in.</li>
+<li>The kit import of a page is rewritten to <code>./kit/</code> as a shipped page's is; its prefix is the one of the page's own place (<code>../../../../../src/app-kit/</code> for a folder of <code>tests/fixtures/apps/</code>, <code>../../../src/app-kit/</code> for <code>modules/app_*</code>), and each place refuses the other's.</li>
+<li><code>dist-fixtures/</code> is ignored by git and by the linter, is in no entry of a release, and is named by no Dockerfile. The release's check of the finished tarball (<code>tarballProblem</code>) refuses any entry of <code>dist-fixtures/</code>, any page of <code>tests/fixtures/apps/</code> compiled under <code>dist/apps-build/</code>, and, for each test-only application in the tree, its <code>dist/apps/&lt;slug&gt;/</code>, its <code>modules/&lt;id&gt;/</code>, its <code>teams/&lt;team&gt;/</code> and its page compiled under <code>dist/tests/fixtures/apps/&lt;folder&gt;/</code>, each as a folder at the release's top (a link or a file of the folder's name counts) and not as words deeper in a path. The list of test-only applications is a required argument of <code>tarballProblem</code>; a caller with none passes <code>[]</code>. The check is by name, so a shipped application may not take a slug, module id or team of a test-only one, which <code>tests/unit/apps-fixture-bundle.test.ts</code> holds. <code>npm run build</code> and <code>npm run build:fixture-app</code> can be run in either order: the first clears <code>dist/</code>, the second <code>dist-fixtures/build/</code> and <code>dist-fixtures/apps/</code>, and neither writes in the other's.</li>
+<li>A test-only application's <strong>slug begins <code>suite-</code></strong> (<code>suite-counter</code>, <code>suite-notes</code>), as its module id (<code>app_suite_*</code>), its team (<code>suite_*</code>) and its image (<code>suite-app-*</code>) do, though its folder is <code>counter</code> and <code>notes</code> (R248). The website keys what the production site leaves out by slug (<code>only: &#39;beta&#39;</code>), so a shipped application that took <code>counter</code> or <code>notes</code> would either publish a test page or be hidden; with the prefix no shipped application can (<code>tests/unit/apps-fixture-bundle.test.ts</code> holds that a test application's slug begins <code>suite-</code> and no application of <code>modules/</code> does). A test finds the slug in the manifest (<code>slugOfTestApp</code>), not in the folder's name.</li>
+<li><code>tools/stage-e2e/place-test-app.mts &lt;a stage build&#39;s copy of the tree&gt; &lt;folder&gt;</code> (internal: the public export leaves it out, as it does <code>place-stub.mts</code>) places the application on a stage build: its module under <code>modules/&lt;id&gt;/</code>, its team under <code>teams/&lt;team&gt;/</code>, its image and the image's compiled code, and its bundle under <code>dist/apps/&lt;slug&gt;/</code>, from the checkout the script runs from, so the stage daemon states the bundle id the website holds. A stage build is a clone of the checkout and holds the image already: an image folder the copy holds that is the checkout's own is left as it is, one that differs is refused. It refuses, before writing anything and in this order: this checkout, by real paths in the case the folder is stored in (<code>realpathSync.native</code>, as <code>place-stub.mts</code> compares), so a link to it, the checkout given by a link and its path in capitals on a volume that does not tell the cases apart are the same folder; any tree that is not a stage build, which is one that holds the placed stub's own record (a <code>package.json</code> beside <code>modules/</code>, a <code>modules/image_generation</code> whose manifest names that id and holds the hash of the stub's recipe <code>stage.json</code>, and no <code>modules/suite_app_stage</code>), not a folder that has a file of that name; a folder that is no test-only application; a checkout without the bundle, the image or its compiled code; a bundle that is not the one its <code>bundle.json</code> describes (a page changed or removed by hand, one the record does not list, another application's record, an id that is not the hash of the files: each says to build it again); a destination the copy holds already (a link counts, even one that leads nowhere), so a placement never mixes with an earlier one; a destination inside the checkout once links are followed; and one outside the copy (a link in the copy that leads to another tree). It then builds every folder beside the copy's own, under <code>.placing-test-app</code>, and renames them into place; a rename that fails removes what was placed and the folders made for it. The script is never run against a tree of this repository, its own checkout included: its tests give it folders of their own.</li>
+</ol>
+</section>
+<section id="chat">
+<h2>Chat, the second application</h2>
+<p>Chat (<code>docs/plans/chat.md</code>, Part 3) is built on this page's framework with no change to it: the image <a href="../../images/chat/image.json"><code>images/chat</code></a> exports its <code>api</code> from <code>src/api.ts</code> and serves eight operations, <code>listSessions</code>, <code>createSession</code>, <code>getSession</code>, <code>renameSession</code>, <code>deleteSession</code>, <code>listMessages</code>, <code>stopReply</code> and the stream <code>watchChats</code> at <code>/updates</code> (R157), each scoped to <code>request.user</code>; its document is <code>images/chat/openapi.json</code>, recorded as the one a release holds it to in <code>openapi.released.json</code>. Its team is the pack <a href="modules-chat.html"><code>chat</code></a>, one member whose recipe names this API's member, and its page is the application <a href="modules-app-chat.html"><code>app_chat</code></a>, which calls the API only through <code>host.api</code> and sends a person's words only through <code>host.say</code>. It keeps each person's chats in its persisted <code>/workspace</code> and saves after every change (<a href="#saving">saving</a>), and erases a person or one chat with the two generic operations (<a href="#erasing">erasing</a>). Its scripted twin for the website's stage suite is <a href="modules-suite-app-chat.html"><code>suite_app_chat</code></a>. Since its release task (T28) emptied the list of what is held back, a release and the public export carry it.</p>
+</section>
+<section id="second">
+<h2>Writing another application</h2>
+<ol>
+<li><strong>The files</strong> of <a href="#files">the table</a>: a test-only application is a folder <code>tests/fixtures/apps/&lt;name&gt;/</code> and an image <code>images/suite-app-&lt;name&gt;/</code>, copied from Counter's and renamed; <code>application.api</code> <code>{ member, major: 1 }</code> and <code>contract.minMinor</code> 5 are in the manifest, and the member's recipe is <code>team/&lt;member&gt;.json</code>.</li>
+<li><strong>The image.</strong> Write <code>images/suite-app-&lt;name&gt;/src/api.ts</code> (routes, shapes, <code>ApiError</code>s; every query limited to <code>request.user</code>; every write ending in <code>await context.saveState()</code>) and pass its <code>api</code> to <code>serveAgent</code> in <code>src/main.ts</code>. Counter's <code>images/suite-app-counter/src/main.ts</code> is the template for the rest of that file (the client and its bounds, <code>serveAgent</code>'s options, the stop, the log); its <code>handler</code> is Counter's scripted reply, and a real image writes its own. The persisted folder is <code>/workspace</code>, unless a test that runs the image as a child process names another in <code>SUITE_APP_WORKSPACE</code> (<code>images/suite-app-counter/src/counter.ts</code>). Give the member's recipe <code>&quot;persist&quot;: [&quot;workspace&quot;]</code> if it writes.</li>
+<li><strong>The document:</strong> <code>npm run api:check -- --write</code>, and commit <code>openapi.json</code> with the code.</li>
+<li><strong>The page</strong> after Counter's (<a href="#page">the page</a>): one state and one <code>render()</code>, <code>host.api</code> for every call, <code>say(…, { start: true })</code> for the first prompt, and the run read as <a href="#host">above</a>.</li>
+<li><strong>The tests of the API, with two people at once.</strong> <code>AppsWorld</code> (<code>tests/helpers/apps-world.ts</code>) puts the application in a real daemon: <code>AppsWorld.make(agents, [app])</code> with <code>agents</code> from <code>buildAgents([imageOfTestApp(app)])</code> (<code>tests/helpers/agent-process-build.ts</code>, <code>tests/helpers/test-apps.ts</code>), then <code>world.start()</code>; <code>world.keyOf(app)</code> is the Mac's person and <code>world.keyOf(app, user)</code> another, stated through the relay's credential; <code>world.call(app, key, method, path, { query?, body? })</code>, <code>world.stream(app, key, path, after?)</code>, <code>world.say</code>, <code>world.run</code>, <code>world.stopTeam</code>, <code>world.restart()</code> and <code>world.timers.fire(ms)</code> are what a page does, and <code>world.runtime.signal(container, &#39;SIGKILL&#39;)</code> kills a member's process. <code>tests/integration/apps-api.test.ts</code> is the pattern. Its generic cases are written once for every <code>Kit</code> of <code>KITS</code> (a kit needs the application's scripted <code>reply</code> and an <code>erase</code> route): add a kit there, or copy that file's set-up (<code>beforeAll</code>, <code>afterEach</code>) into a file of your own. The application's own store is tested by <code>tests/unit/suite-app-&lt;name&gt;.test.ts</code>, as Counter's is, and its page by a DOM test and a browser case (<a href="#page">the page</a>).</li>
+<li><strong>Hand-kept lists.</strong> Four name today's test-only applications and fail when a third exists: the two lists of <code>tests/unit/test-apps.test.ts</code> (the applications and their images), the images of <code>tests/unit/definitions.test.ts</code> and the Dockerfiles of <code>tests/unit/dependencies.test.ts</code>. Add the new application to each. The names guard needs no change.</li>
+<li><strong>Before a release</strong> (<a href="#release">releasing</a>): a test-only application needs nothing, and the records <code>--record</code> writes for <code>images/suite-*</code> are not committed. A shipped one is recorded with <code>npm run api:check -- --record</code>.</li>
+</ol>
+</section>
+<footer class="page"><span>Source: <code>docs/architecture/application-api.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

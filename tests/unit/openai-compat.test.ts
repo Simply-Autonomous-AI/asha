@@ -1,4 +1,4 @@
-// The OpenAI-compatible route's translation and answers (docs/plans/openai-compatible-endpoint.md R4–R14, R19; A1,
+// The OpenAI-compatible route's translation and answers (docs/plans/archive/openai-compatible-endpoint.md R4–R14, R19; A1,
 // A2, A7): `parseOpenAiChat`'s every mapping and refusal, exact; the bodies stock clients actually sent (the probe of
 // 2026-11-03, copied in tests/fixtures/probes/openai-clients-2026-11-03/) translated whole; the completion, chunk,
 // usage and error bodies; and a `CompletionStream` over a recording sink, byte for byte.

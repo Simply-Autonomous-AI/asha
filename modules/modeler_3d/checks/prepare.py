@@ -1,4 +1,4 @@
-"""The preparer (docs/plans/nonneural-3d-modeler.md R15, B13).
+"""The preparer (docs/plans/archive/nonneural-3d-modeler.md R15, B13).
 
 ``python -I -B prepare.py <spec_path> <candidates_dir> <review_dir>``: for each
 candidate folder holding an exported ``candidate.json`` (not the exporter's failure

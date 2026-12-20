@@ -1,6 +1,6 @@
-// The entries a laddered environment's server is given (docs/plans/image-generation.md R6; A5's pure half), each a
+// The entries a laddered environment's server is given (docs/plans/archive/image-generation.md R6; A5's pure half), each a
 // copy of the repository's image_generation pack's HiDream entry under another id. Shipped with the image_generation
-// pack from 0.2.11 (docs/plans/oss-release.md R2, R12; until then an internal twin, its template the pack the export
+// pack from 0.2.11 (docs/plans/archive/oss-release.md R2, R12; until then an internal twin, its template the pack the export
 // left out); the rest of the ladder's cases are in ladder.test.ts.
 
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

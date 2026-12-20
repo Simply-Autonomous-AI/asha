@@ -1,4 +1,4 @@
-// The scorers of the reasoning eval (docs/plans/model-training-team.md R23): a script and no model. Each takes what a
+// The scorers of the reasoning eval (docs/plans/archive/model-training-team.md R23): a script and no model. Each takes what a
 // member answered, read by the director's own readers where the director has one, and the case's answer key, and says
 // whether the case passed and why, in words a log keeps whole. It lies in the eval's folder, so model-ladder R14's
 // evalSha256 binds a rung's pass to it.

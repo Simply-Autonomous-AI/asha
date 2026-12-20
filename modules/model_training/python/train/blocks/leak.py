@@ -1,4 +1,4 @@
-# The `leak` block (docs/plans/model-training-team.md R14 (3), R36; its build notes "The blocks" and "A written item"):
+# The `leak` block (docs/plans/archive/model-training-team.md R14 (3), R36; its build notes "The blocks" and "A written item"):
 # the rows of a training-set version against every item of every frozen set and, when it is given `input`, of every
 # file of `input/` that reads as an evaluation set, frozen or not, by R14's three rules (blocks/matcher.py). It loads
 # no model. A row that matches an item makes the job fail, the failure naming each such row by its position and the

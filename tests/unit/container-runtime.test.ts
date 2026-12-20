@@ -14,12 +14,12 @@
 // cases round 2's review named, each fake's whole record and each error compared whole (the checks still weaker are
 // debt D83's T1), the prune's 10 s bound after a batch is removed, and each of the four rule scripts taking the rules
 // lock once, before it reads the rules; two packs' environment images of one environment id kept by the prune, each its
-// own pack's repository, where under one shared name the older pack's was removed (`docs/plans/nonneural-3d-modeler.md`
+// own pack's repository, where under one shared name the older pack's was removed (`docs/plans/archive/nonneural-3d-modeler.md`
 // R5); the image listing's rows read with their zone offsets and an untagged `<none>` row skipped (2026-11-05, removal step
 // 9's R1-SEM-002); `vmResourcesWhenRunning` — the runtime ensured running once before the first VM read, one start and
 // one read shared by askers at once, a read kept once it succeeds and neither a failed start nor a failed read kept —
 // and one `colima start` for an `ensureRunning` and an `ensureReady` at once on a stopped VM
-// (`docs/plans/host-pack-auto-install.md` R15); a copy out's `missing`, set only for docker's own sentence naming the
+// (`docs/plans/archive/host-pack-auto-install.md` R15); a copy out's `missing`, set only for docker's own sentence naming the
 // path and the container asked for — not for a daemon it cannot reach, a container that is gone or another path's
 // sentence, each for a path that holds the words (the short review of `c4cbbe21`); asha's own VM
 // (`docs/plans/archive/asha-vm.md` R2–R7; A2–A4, A6's half, A9, A10) — a VM colima does not list created at `vmSizes`'
@@ -2991,7 +2991,7 @@ describe('ColimaRuntime docker operations', () => {
       });
     });
 
-    // docs/plans/model-training-team.md R29 (A32): a member of a team's spaces gets each space's volume at
+    // docs/plans/archive/model-training-team.md R29 (A32): a member of a team's spaces gets each space's volume at
     // /spaces/<name>, after the channel's, and nothing else changes.
     it("mounts each of a member's spaces at /spaces/<name> after the channel volume, in the order given (model-training R29)", async () => {
       const runner = new FakeRunner().on('docker create', ok('0123abcd\n'));
@@ -3024,7 +3024,7 @@ describe('ColimaRuntime docker operations', () => {
       ]);
     });
 
-    // docs/plans/coding-team.md R8, R9 (A8): a member of a team that declares a workspace gets the launch's workspace
+    // docs/plans/archive/coding-team.md R8, R9 (A8): a member of a team that declares a workspace gets the launch's workspace
     // volume at /repo beside the channel's, read-only (`:ro`) for a read-only member; a spec without one mounts only
     // the channel's, as ever.
     it.each([
@@ -3095,7 +3095,7 @@ describe('ColimaRuntime docker operations', () => {
       expect(callAt(runner, 0).args.filter((a) => a === '-v' || a === '--mount')).toEqual(['-v']);
     });
 
-    // docs/plans/coding-team.md R4 (A4): a workspace team's director, its one folder member, runs as uid 0 with R9's three
+    // docs/plans/archive/coding-team.md R4 (A4): a workspace team's director, its one folder member, runs as uid 0 with R9's three
     // capabilities and CHOWN, no new privileges, an init, 1,024 processes, two CPUs and 4 GiB with swap equal to it, and
     // mounts the channel volume and the workspace read-write, nothing else.
     it("creates a workspace team's director as root with R4's five capability flags and its limits, mounting the channel and the workspace alone (coding-team A4)", async () => {
@@ -3153,21 +3153,25 @@ describe('ColimaRuntime docker operations', () => {
         director: true,
       } as const;
       expect(() => parts.runtime.start(base)).toThrow(
-        "asha-x: a director's container needs its team's workspace, read-write (docs/plans/coding-team.md R4)",
+        "asha-x: a director's container needs its team's workspace, read-write (docs/plans/archive/coding-team.md R4)",
       );
       expect(() =>
         parts.runtime.start({
           ...base,
           workspace: { volume: 'asha-ws-run1', path: '/repo', readOnly: true },
         }),
-      ).toThrow("asha-x: a director's container needs its team's workspace, read-write (docs/plans/coding-team.md R4)");
+      ).toThrow(
+        "asha-x: a director's container needs its team's workspace, read-write (docs/plans/archive/coding-team.md R4)",
+      );
       expect(() =>
         parts.runtime.start({
           ...base,
           workspace: { volume: 'asha-ws-run1', path: '/repo', readOnly: false },
           folder: { memoryGiB: 2, cpus: 1 },
         }),
-      ).toThrow("asha-x: a director's container takes R4's limits, never a task's (docs/plans/coding-team.md R4)");
+      ).toThrow(
+        "asha-x: a director's container takes R4's limits, never a task's (docs/plans/archive/coding-team.md R4)",
+      );
       expect(() =>
         parts.runtime.start({
           ...base,
@@ -3175,7 +3179,7 @@ describe('ColimaRuntime docker operations', () => {
           spaces: [{ name: 'data', volume: 'asha-space-data' }],
         }),
       ).toThrow(
-        "asha-x: a director's container mounts the channel and the workspace and nothing else, never a space (docs/plans/coding-team.md R4)",
+        "asha-x: a director's container mounts the channel and the workspace and nothing else, never a space (docs/plans/archive/coding-team.md R4)",
       );
       expect(recorded(parts).calls).toEqual([]);
     });
@@ -4038,7 +4042,7 @@ describe('ColimaRuntime confinement (R10, R12–R14)', () => {
       // The mismatch, and how to recover from it (R13).
       expect(whole(error)).toEqual({
         type: ContainerIsolationFailed,
-        message: `container isolation failed: network ${NETWORK}: no longer what this daemon created: ${named}; asha --stop, then any command, starts a daemon that recreates it`,
+        message: `container isolation failed: network ${NETWORK}: no longer what this daemon created: ${named}; asha --stop, then asha --start, starts a daemon that recreates it`,
         cause: undefined,
         fields: { name: 'ContainerIsolationFailed', what: `network ${NETWORK}` },
       });
@@ -4375,7 +4379,7 @@ describe('ColimaRuntime confinement (R10, R12–R14)', () => {
 
     expect(whole(error)).toEqual({
       type: ContainerIsolationFailed,
-      message: `container isolation failed: network ${NETWORK}: docker network inspect failed (asha --stop, then any command, starts a daemon that recreates it):\n\nError response from daemon: network ${NETWORK} not found`,
+      message: `container isolation failed: network ${NETWORK}: docker network inspect failed (asha --stop, then asha --start, starts a daemon that recreates it):\n\nError response from daemon: network ${NETWORK} not found`,
       cause: undefined,
       fields: { name: 'ContainerIsolationFailed', what: `network ${NETWORK}` },
     });
@@ -6430,7 +6434,7 @@ describe('ColimaRuntime and the channel file spaces (docs/plans/archive/agent-fi
     ]);
   });
 
-  // docs/plans/film-crew.md R32b, A18.
+  // docs/plans/archive/film-crew.md R32b, A18.
   it("lists a space by a fixed root one-shot whose arguments end -e <LIST_SPACE_SCRIPT> -- /channel <after> <page>, so a name an agent chose is never an option of node's own: -draft.txt, --require=/channel/x.cjs", async () => {
     const page = 'file 7 3 -draft.txt\0vanished 0\0unnamed 0 0\0free 1 2\0more\0';
     const runner = new FakeRunner().on(
@@ -7085,7 +7089,7 @@ describe('only agent containers carry the DNS flags (debt-paydown R1, A1; D18)',
   });
 });
 
-describe("the module operations' answers, refusals and failures (docs/plans/extension-modules.md R5, R6, R30, R34)", () => {
+describe("the module operations' answers, refusals and failures (docs/plans/archive/extension-modules.md R5, R6, R30, R34)", () => {
   const BRIDGE = `ashae${HOME_ID}`;
   const PLUGIN = {
     name: 'asha-plugin-1',
@@ -9352,7 +9356,7 @@ describe('a removed tag stays local: --pull never and ImageGone (debt-paydown-2 
   });
 });
 
-describe("a pack environment container's create (docs/plans/nonneural-3d-modeler.md R5, R6; A6)", () => {
+describe("a pack environment container's create (docs/plans/archive/nonneural-3d-modeler.md R5, R6; A6)", () => {
   it('is created on no network, with the environment’s limits and user, the prefix words the arguments, and no proxy variable', async () => {
     const runner = new FakeRunner().on('docker create --pull never --name asha-env-pack_test-csg-aaaaaaaaaaaa', ok(''));
     const parts = await readyRuntime(runner);
@@ -9479,7 +9483,7 @@ describe('vmResourcesWhenRunning: the VM read only once the runtime runs, kept o
   });
 });
 
-describe('ColimaRuntime.imagePresent: whether colima holds an environment image (docs/plans/nonneural-3d-modeler.md R2 (c))', () => {
+describe('ColimaRuntime.imagePresent: whether colima holds an environment image (docs/plans/archive/nonneural-3d-modeler.md R2 (c))', () => {
   const HEX = 'c'.repeat(64);
   const INSPECT = dockerCall('image', 'inspect', '--format', '{{ json .Config.Labels }}', `asha-env-p-csg:${HEX}`);
 
@@ -9629,7 +9633,7 @@ describe('ColimaRuntime copyBundleIn (coding-agent R12)', () => {
   });
 });
 
-describe("the coding team's install stage container (docs/plans/coding-team.md R36; ColimaRuntime.runStage)", () => {
+describe("the coding team's install stage container (docs/plans/archive/coding-team.md R36; ColimaRuntime.runStage)", () => {
   const PROXY_ALIAS = 'asha-egress';
   const LIMITS = {
     capDropAll: true,
@@ -9787,12 +9791,12 @@ describe("the coding team's install stage container (docs/plans/coding-team.md R
       whole(await parts.runtime.runStage(spec, undefined, 1_000, 8).catch((e: unknown) => e));
     expect(await refused({ ...FETCH, limits: { ...LIMITS, readOnlyRoot: false } as unknown as typeof LIMITS })).toEqual(
       runtimeError(
-        "asha-h-run-r1-fetch: an install stage's container takes R36's limits exactly (docs/plans/coding-team.md R36)",
+        "asha-h-run-r1-fetch: an install stage's container takes R36's limits exactly (docs/plans/archive/coding-team.md R36)",
       ),
     );
     expect(await refused({ ...FETCH, env: { ...FETCH.env, ASHA_AGENT_TOKEN: 't' } })).toEqual(
       runtimeError(
-        "asha-h-run-r1-fetch: an install stage's environment holds PATH, HOME and the proxy alone, never ASHA_AGENT_TOKEN (docs/plans/coding-team.md R36)",
+        "asha-h-run-r1-fetch: an install stage's environment holds PATH, HOME and the proxy alone, never ASHA_AGENT_TOKEN (docs/plans/archive/coding-team.md R36)",
       ),
     );
     expect(parts.runner.calls).toEqual([]);

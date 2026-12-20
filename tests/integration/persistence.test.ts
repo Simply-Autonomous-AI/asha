@@ -782,7 +782,7 @@ describe("the git-tree check at the daemon's start (R2; A2)", () => {
   });
 });
 
-// docs/plans/image-generation.md R39 (the owner, 2026-12-06: the Image Generation app's past images all said "The server
+// docs/plans/archive/image-generation.md R39 (the owner, 2026-12-06: the Image Generation app's past images all said "The server
 // no longer has this picture"): a team that persists its files keeps each returned file's id with them, so the daemon's
 // file route — what the website's past-image read asks (cloud/app-reads.ts) — answers a reply's file by the same id
 // after a stop and a start: from the saved generation before the team is launched again, and from its restored space

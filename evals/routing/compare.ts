@@ -1,4 +1,4 @@
-// Compares two routing results files' first requests, case by case (docs/plans/extension-modules.md R38; A38 (b)):
+// Compares two routing results files' first requests, case by case (docs/plans/archive/extension-modules.md R38; A38 (b)):
 // with modules unused nothing a model sees changes, so every case's first request — its sha256, recorded by the run
 // (record.ts) — must equal the base commit's. Exits 1 naming the first case that differs, or is in one file only.
 //

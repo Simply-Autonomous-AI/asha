@@ -1,4 +1,4 @@
-// The analyst's eval, its cases and its scoring (docs/plans/image-generation.md R27, R28, A26): the cases file read
+// The analyst's eval, its cases and its scoring (docs/plans/archive/image-generation.md R27, R28, A26): the cases file read
 // strictly — each case's history its builds' records, each rendered by the director's own recordLine — each case's
 // consult the director's own (analystAsk), and an answer scored as the user gets it: read by the director's own reader
 // (analysisOf), then a redo corrected from the case's records by the director's own correctedRedo (the record's kind;

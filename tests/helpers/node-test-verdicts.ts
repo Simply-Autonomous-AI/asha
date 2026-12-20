@@ -1,6 +1,6 @@
 // What `node --test` said of one named test, from its output in either reporter it prints to a pipe: TAP on Node 22
 // (`ok <n> - <name>`, `not ok <n> - <name>`) and the spec reporter on Node 24 (`✔ <name> (<ms>ms)`, `✖ <name> (<ms>ms)`)
-// (docs/plans/node-24-upgrade.md R9; tests/unit/node-test-verdicts.test.ts).
+// (docs/plans/archive/node-24-upgrade.md R9; tests/unit/node-test-verdicts.test.ts).
 
 /** A test's verdict as one reporter line gives it. */
 export type Verdict = 'ok' | 'not ok';

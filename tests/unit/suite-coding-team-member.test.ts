@@ -1,4 +1,4 @@
-// The twin's opencode stand-in (docs/plans/coding-team.md R29; images/suite-coding-team-member/src/stand-in.ts and
+// The twin's opencode stand-in (docs/plans/archive/coding-team.md R29; images/suite-coding-team-member/src/stand-in.ts and
 // twin.ts): each member's plan, given the director's consult texts as images/coding-team-director/src/protocol.ts
 // and rounds.ts word them, checked by the director's own checks — the profile by checkProfile on the demo repository
 // and on run 1's, 6's and 7's variants, each findings.json by checkFindings, the skeptic's verdicts by checkVerdicts,

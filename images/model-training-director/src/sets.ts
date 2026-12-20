@@ -1,4 +1,4 @@
-// The sets a run reads, and when (docs/plans/model-training-team.md R2, R10, R16, R28; A1's director half, A31's
+// The sets a run reads, and when (docs/plans/archive/model-training-team.md R2, R10, R16, R28; A1's director half, A31's
 // update half, A41): which frozen sets are in force and which are reported; what `parity`, an iteration and the
 // release check each read; an iteration's met and missed objectives, over the objectives in force alone; where an
 // updated set's objective stands after `parity`; and the check at an iteration's start that the specification and every

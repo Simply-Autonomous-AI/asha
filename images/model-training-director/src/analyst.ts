@@ -1,4 +1,4 @@
-// An iteration's verdict (docs/plans/model-training-team.md R3a, R3c, R13, R16; its build notes "The director", unit 5;
+// An iteration's verdict (docs/plans/archive/model-training-team.md R3a, R3c, R13, R16; its build notes "The director", unit 5;
 // the answer forms' `analyst`): the numbers its readings recorded, its met and missed objectives over those in force,
 // whether it is better than the best, the finding its change made against its parent, and its hours; and the analyst's
 // answer, `CAUSE <one line>` optionally followed by `GAP <one line>`. Pure.

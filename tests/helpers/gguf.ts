@@ -1,4 +1,4 @@
-// A GGUF file's bytes for tests (docs/plans/model-training-team.md R33 (4), (5)): a version-3 header with the pairs
+// A GGUF file's bytes for tests (docs/plans/archive/model-training-team.md R33 (4), (5)): a version-3 header with the pairs
 // given, then `tensorBytes` bytes standing for the tensor infos and data, which the header reader never reads.
 
 /** One pair: a string, an unsigned 32-bit integer, or an array of strings. */

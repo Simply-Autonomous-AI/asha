@@ -2,10 +2,14 @@
 // the say, watch and history failures, and the drops no log line named (the lead's decisions 1 and 3 of that evening,
 // recorded in the plan's A10). History is replayed as up to 50 `ch_event`s at the kind's 4 a second; a reply, a
 // mode change and a live event must not wait behind it, and every frame and action the relay drops or refuses is
-// logged with its reason (PRINCIPLES §11).
+// logged with its reason (PRINCIPLES §11); since the stage run stg-mxsuaig2-0c3319, a page's frame dropped also with its
+// kind, counter and session tag. Not tested here: `no-direct-uploads`, which neither this world nor the daemon's wiring
+// can reach (both always wire direct uploads); its line goes through the same `count` as `no-session` (the review of
+// relay-drops, M1).
 
 import { describe, expect, it } from 'vitest';
 
+import { sessionTag } from '../../src/daemon/cloud/relay-sessions.js';
 import { message, world, type World } from '../helpers/channel-relay-world.js';
 
 /** The pump's tick (R14): "leaves within one tick" is the bound each case below holds. */
@@ -36,6 +40,20 @@ function eventId(frame: Record<string, unknown>): unknown {
   const body = eventBody(frame);
   return (body['message'] as Record<string, unknown> | undefined)?.['id'];
 }
+
+describe('a frame the relay only counts is logged with its kind, counter and session, never its contents (the stage run stg-mxsuaig2-0c3319, S20)', () => {
+  it('logs an upload frame for a session it does not hold with its kind, counter and session', async () => {
+    const w = world();
+    await w.relay.start();
+    const head = { app: 'image-generation', name: 'across.png', size: 9, sha256: 'a'.repeat(64) };
+    w.relay.frame('gone', { kind: 'up_s3', up: { form: 'check', uid: 'u2', head } }, 20);
+    const dropped = w.logger.entries.filter((each) => each.event === 'cloud.channel_dropped');
+    expect(dropped.map((each) => each.fields)).toEqual([
+      { reason: 'no-session', session: sessionTag('gone'), kind: 'up_s3', n: 20 },
+    ]);
+    expect(JSON.stringify(w.logger.entries)).not.toContain('across.png');
+  });
+});
 
 describe('frames ahead of a 50-message history replay (A10 say and watch; R10, R11, R14, R32)', () => {
   it('sends a reply, a mode change and a live event each within one tick, history after them in its order', async () => {
@@ -172,7 +190,7 @@ describe('every refusal and drop the relay makes is logged with its reason (A10 
   it('logs an action for a session the relay does not hold, and an event dropped from a full queue', async () => {
     const w = world();
     await w.relay.start();
-    w.relay.frame('gone', { kind: 'ch_action', id: 1, action: { a: 'list' } });
+    w.relay.frame('gone', { kind: 'ch_action', id: 1, action: { a: 'list' } }, 1);
     w.open('s1');
     await w.act('s1', 1, { a: 'subscribe', channel: 'chat', details: false });
     // 300 live events at once: the queue holds 256 frames, so the channel's waiting events go and one gap stands.
@@ -182,7 +200,11 @@ describe('every refusal and drop the relay makes is logged with its reason (A10 
         message: message({ id: `x-${String(i)}`, conversation: `x-${String(i)}` }) as never,
       });
     const dropped = w.logger.entries.filter((each) => each.event === 'cloud.channel_dropped');
-    expect(dropped[0]).toEqual({ level: 'warn', event: 'cloud.channel_dropped', fields: { reason: 'no-session' } });
+    expect(dropped[0]).toEqual({
+      level: 'warn',
+      event: 'cloud.channel_dropped',
+      fields: { reason: 'no-session', session: sessionTag('gone'), kind: 'ch_action', n: 1 },
+    });
     const full = dropped.filter((each) => each.fields['reason'] === 'queue-full');
     expect(full).toHaveLength(w.relay.counts.get('queue-full') ?? -1);
     expect(full[0]?.fields).toEqual({ reason: 'queue-full', cal: 'cal-s1', channel: 'chat' });

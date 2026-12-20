@@ -30,11 +30,13 @@ import { FIRST_SAMPLE_AFTER_HELLO_MS, type UsageHook } from '../../src/daemon/cl
 import { RelayFiles, type RelaySettings, type RelayStatus } from '../../src/daemon/cloud/relay-settings.js';
 import type { SocketLike } from '../../src/daemon/cloud/relay-socket.js';
 import { FIRST_RECONNECT_MS, Relay, SESSION_RENEW_MS, type RelayInference } from '../../src/daemon/cloud/relay.js';
+import type { ApiSink } from '../../src/daemon/cloud/api-frames.js';
 import { InferenceRelay } from '../../src/daemon/cloud/inference.js';
 import { InferenceSwitch, type InferenceState } from '../../src/daemon/cloud/inference-settings.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import { present } from '../../src/shared/assert-present.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { taken } from '../helpers/publish-taken.js';
 import { FakeModelServer } from '../helpers/daemon-fakes.js';
 import { servedEntry } from '../helpers/licence-fixtures.js';
 import { FakeHostHoldings } from '../helpers/modules.js';
@@ -110,6 +112,9 @@ class FakeAppSync implements SocketLike {
   onSubscribe: (channel: string) => 'ok' | 'silent' | Errors = () => 'ok';
   /** `undefined` accepts a publish, a list of errors refuses it. */
   onPublish: (channel: string) => Errors | undefined = () => undefined;
+  /** Whether a publish waits for `answerHeld` to be answered. */
+  holdPublishes = false;
+  private held: (() => void)[] = [];
 
   constructor(readonly url: string) {
     queueMicrotask(() => {
@@ -130,15 +135,27 @@ class FakeAppSync implements SocketLike {
     }
     if (message['type'] === 'publish') {
       const errors = this.onPublish(channel);
-      this.say(
-        errors === undefined
-          ? { type: 'publish_success', id, successful: [], failed: [] }
-          : { type: 'publish_error', id, errors },
-      );
+      const answer = (): void => {
+        this.say(
+          errors === undefined
+            ? { type: 'publish_success', id, successful: taken(message), failed: [] }
+            : { type: 'publish_error', id, errors },
+        );
+      };
+      if (this.holdPublishes) this.held.push(answer);
+      else answer();
     }
   }
   close(): void {
     this.readyState = 3;
+  }
+  get closed(): boolean {
+    return this.readyState === 3;
+  }
+  answerHeld(): void {
+    this.held.splice(0).forEach((answer) => {
+      answer();
+    });
   }
   addEventListener(type: string, listener: (event: { readonly data: unknown }) => void): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
@@ -278,6 +295,8 @@ interface WorldOptions {
   readonly inference?: (clock: FakeClock, logger: RecordingLogger) => RelayInference;
   /** host-facts R13: the usage figures each console session's samples add. */
   readonly usage?: UsageHook;
+  /** The relay's calls in (chat part 2, T8b): handed each console session's API calls and its close. */
+  readonly api?: ApiSink;
 }
 
 interface World {
@@ -346,6 +365,7 @@ function relayWorld(options: WorldOptions = {}): World {
     sample: options.sample === undefined ? () => Promise.resolve(undefined) : options.sample(clock, logger),
     ...(options.inference === undefined ? {} : { inference: options.inference(clock, logger) }),
     ...(options.usage === undefined ? {} : { usage: options.usage }),
+    ...(options.api === undefined ? {} : { api: options.api }),
   });
   return Object.assign(w, { relay });
 }
@@ -1212,6 +1232,56 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
   });
 });
 
+describe('the daemon stopping tells each open page, before its connection closes (the web plan live-resilience R25)', () => {
+  it('the owner’s session and a shared one are told `stopping`, on a socket still open, and the stop ends once AppSync has both', async () => {
+    const w = relayWorld();
+    await w.relay.start();
+    await settle();
+    const owner = await opened(w, 1);
+    const shared = await opened(w, 2, CAL2);
+    const socket = w.sockets.at(-1);
+    if (socket === undefined) throw new Error('no connection');
+    socket.holdPublishes = true;
+    let stopped = false;
+    const stopping = w.relay.stop().then(() => {
+      stopped = true;
+    });
+    await settle();
+    expect([stopped, socket.closed]).toEqual([false, false]);
+    socket.answerHeld();
+    await stopping;
+    expect([owner.frames().at(-1), shared.frames().at(-1)]).toEqual([
+      { k: 'host_bye', why: 'stopping' },
+      { k: 'host_bye', why: 'stopping' },
+    ]);
+    expect([socket.closed, w.relay.openSessions]).toEqual([true, 0]);
+  });
+
+  it('is held up 2 s at most by a relay that does not answer, and not at all with no page open', async () => {
+    const w = relayWorld();
+    await w.relay.start();
+    await settle();
+    await opened(w, 1);
+    const socket = w.sockets.at(-1);
+    if (socket === undefined) throw new Error('no connection');
+    socket.holdPublishes = true;
+    let stopped = false;
+    const stopping = w.relay.stop().then(() => {
+      stopped = true;
+    });
+    await w.clock.advance(1_999);
+    expect([stopped, socket.closed]).toEqual([false, false]);
+    await w.clock.advance(1);
+    await stopping;
+    expect(socket.closed).toBe(true);
+    const none = relayWorld();
+    await none.relay.start();
+    await settle();
+    await none.relay.stop();
+    expect(none.sockets.at(-1)?.closed).toBe(true);
+  });
+});
+
 describe('the settings file the tab never writes (R27)', () => {
   let dir = '';
   afterEach(async () => {
@@ -1240,6 +1310,40 @@ describe('the settings file the tab never writes (R27)', () => {
       sharing: false,
     });
     expect((await readFile(join(dir, 'cloud', 'relay-status.json'), 'utf8')).includes('"state"')).toBe(true);
+  });
+});
+
+describe('the relay’s calls in, wired into the relay (chat part 2, T8b)', () => {
+  it('hands each session’s api_req and api_cancel to its sink with that session, and its close, two tabs apart', async () => {
+    const told: string[] = [];
+    const api: ApiSink = {
+      request: (session, frame) => {
+        told.push(`request ${session.sid} ${session.role} ${session.cal} ${frame.id} ${frame.method} ${frame.target}`);
+      },
+      cancel: (sid, id) => {
+        told.push(`cancel ${sid} ${id}`);
+      },
+      closed: (sid, reason) => {
+        told.push(`closed ${sid} ${reason}`);
+      },
+    };
+    const w = relayWorld({ api });
+    await w.relay.start();
+    await settle();
+    const one = await opened(w, 1);
+    const two = await opened(w, 2, CAL2);
+    one.send({ k: 'api_req', id: 't1', method: 'GET', target: '/v1/apps/counter/api/counters' });
+    two.send({ k: 'api_req', id: 't1', method: 'GET', target: '/v1/channel?name=app-counter' });
+    one.send({ k: 'api_cancel', id: 't1' });
+    await settle();
+    one.bye();
+    await settle();
+    expect(told).toEqual([
+      `request ${sidOf(1)} owner ${CAL} t1 GET /v1/apps/counter/api/counters`,
+      `request ${sidOf(2)} operator ${CAL2} t1 GET /v1/channel?name=app-counter`,
+      `cancel ${sidOf(1)} t1`,
+      `closed ${sidOf(1)} bye`,
+    ]);
   });
 });
 

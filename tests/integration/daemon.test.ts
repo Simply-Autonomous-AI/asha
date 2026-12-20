@@ -41,6 +41,7 @@ import type { ContainerSpec } from '../../src/daemon/container-runtime/index.js'
 import { NAME, handleHelloWorld } from '../../images/default-image/src/agent.js';
 import { runModelRoutes } from '../../images/model-training-director/src/wiring.js';
 import { createHarnessFetch, harnessHttpAgent } from '../../src/agent-sdk/http-fetch.js';
+import { streamChat } from '../../src/agent-sdk/stream-chat.js';
 import {
   FIXTURE_CHAT_DEFAULTS,
   FIXTURE_RECIPE,
@@ -451,7 +452,7 @@ const post = (path: string, body: unknown, token?: string, headers: Record<strin
     body: JSON.stringify(body),
   });
 
-/** The daemon's run id, from its own `daemon.started` line: what every welcome carries (docs/plans/film-crew.md R4a). */
+/** The daemon's run id, from its own `daemon.started` line: what every welcome carries (docs/plans/archive/film-crew.md R4a). */
 const daemonRun = (): string =>
   String(
     present(
@@ -1220,7 +1221,7 @@ describe('the daemon over HTTP', () => {
           const routes = runModelRoutes({
             harnessUrl: h.base,
             agentToken: token,
-            fetch: createHarnessFetch(agent),
+            fetch: createHarnessFetch(agent, agentLog),
             postTimeoutMs: 5_000,
             deleteTimeoutMs: 5_000,
           });
@@ -1305,6 +1306,58 @@ describe('the daemon over HTTP', () => {
               prompt_tokens_details: { cached_tokens: 0 },
             },
           });
+        });
+
+        it("the agent learns each call's id, the very asha.chat span its model_start, model_delta and model_done name, streamed through the SDK and plain (R191)", async () => {
+          const model = await modelOf();
+          const watch = new AbortController();
+          const watched = await control('/v1/channel?name=main', { signal: watch.signal });
+          expect(watched.status).toBe(200);
+          const events: { type: string; [key: string]: unknown }[] = [];
+          const reading = (async () => {
+            try {
+              for await (const event of controlEvents(watched)) events.push(event);
+            } catch (error) {
+              if (!watch.signal.aborted) throw error;
+            }
+          })();
+          await vi.waitFor(() => {
+            expect(events.map((e) => e.type)).toContain('watching');
+          });
+          const parent = inTrace(present(conversations()[0], 'conversations()[0]')).traceparent;
+          const streamed = await streamChat(
+            {
+              fetch,
+              url: new URL(Routes.agentChatCompletions, h.base),
+              authorization: `Bearer ${token}`,
+              traceparent: parent,
+              timeoutMs: 4_000,
+              model: () => Promise.resolve(model),
+              refused: (status, body) => new Error(`refused ${String(status)}: ${body}`),
+            },
+            { messages: [{ role: 'user', content: 'Please say: Hello World.' }], maxTokens: 4 },
+            () => undefined,
+            new AbortController().signal,
+          );
+          const plain = (await (await ask({ model })).json()) as { id: string };
+          await vi.waitFor(() => {
+            expect(events.filter((e) => e.type === 'model_done')).toHaveLength(2);
+          });
+          watch.abort();
+          await reading;
+          const plainCall = plain.id.replace(/^chatcmpl-/u, '');
+          expect(streamed).toMatchObject({ ok: true, call: expect.stringMatching(/^[0-9a-f]{16}$/u) as string });
+          expect(plainCall).toMatch(/^[0-9a-f]{16}$/u);
+          expect(plainCall).not.toBe(streamed.call);
+          // Each event of a call names it by the id its own agent was given; no other call's id went to it.
+          const modelEvents = events.filter((e) => ['model_start', 'model_delta', 'model_done'].includes(e.type));
+          for (const id of [streamed.call, plainCall]) {
+            expect(
+              modelEvents.filter((e) => e['call'] === id).map((e) => e.type),
+              String(id),
+            ).toEqual(['model_start', 'model_delta', 'model_delta', 'model_done']);
+          }
+          expect(new Set(modelEvents.map((e) => e['call']))).toEqual(new Set([streamed.call, plainCall]));
         });
 
         it('POST /agent/v1/chat/completions streams chunks, its usage when asked, then [DONE]', async () => {
@@ -1655,6 +1708,9 @@ describe('the daemon over HTTP', () => {
       path === Routes.channelStop ||
       path === Routes.portalErrors ||
       path === Routes.appsRun ||
+      path === Routes.appsOpen ||
+      path === Routes.appsKey ||
+      path === Routes.appsProof ||
       path === JOB_CANCEL
         ? 'POST'
         : 'GET';
@@ -1706,8 +1762,11 @@ describe('the daemon over HTTP', () => {
       // The portal's three control routes (docs/plans/archive/portal.md R6, R10, R14; its A7) are entries of Routes, so this covers
       // them, portal-scene-chat's two read routes (R13, R16), portal-demo-stop's channel stop (R1), and the workflows
       // listing (docs/plans/archive/workflows.md R2), and `asha --cloud status`'s models in use (the web plan
-      // cloud-connect-wake-telemetry R28), and the applications' listing and run (docs/plans/applications.md R58 to R60:
-      // the run's launch, POST, the one sent), and a team's notes (docs/plans/archive/team-notes.md R17).
+      // cloud-connect-wake-telemetry R28), and the applications' listing and run (docs/plans/archive/applications.md R58 to R60:
+      // the run's launch, POST, the one sent), and a team's notes (docs/plans/archive/team-notes.md R17), and an
+      // application's opening code and its trade for a key (docs/plans/chat.md R3: a wrong code is a wrong credential), and the
+      // website's proof, no route while no website origin is wired (chat part 2, T10), and an application's capabilities,
+      // their settings and test (docs/plans/chat.md, "Capabilities").
       expect(CONTROL).toEqual([
         '/v1/health',
         '/v1/conversations',
@@ -1719,6 +1778,8 @@ describe('the daemon over HTTP', () => {
         '/v1/models-in-use',
         '/v1/approvals',
         '/v1/modules/enable',
+        '/v1/modules/setup',
+        '/v1/modules/test',
         '/v1/licences',
         '/v1/agents',
         '/v1/state',
@@ -1734,6 +1795,9 @@ describe('the daemon over HTTP', () => {
         '/v1/workflows',
         '/v1/apps',
         '/v1/apps/run',
+        '/v1/apps/open',
+        '/v1/apps/key',
+        '/v1/apps/proof',
         '/v1/x',
       ]);
       const wrongSameLength = h.credential.replace(/./, (c) => (c === 'a' ? 'b' : 'a'));
@@ -2027,7 +2091,9 @@ describe('the daemon over HTTP', () => {
           String(path).includes('<credential>'),
         ]),
       ).toEqual([
-        ['credential_missing', true, false],
+        // The filler is hex too, so it and the credential are one run of hex, redacted whole before the cut (the step 3
+        // security review, round 1: every run of 64 or more hex digits): the marker is inside the 200 characters.
+        ['credential_missing', true, true],
         ['token_missing', true, true],
       ]);
       expect(logged).not.toContain(h.credential.slice(0, 10));
@@ -2396,7 +2462,7 @@ describe('agent tools and models (docs/plans/archive/agent-tools.md)', () => {
     };
     try {
       expect((await h.cli(['--launch', 'recipe=tooled'])).code).toBe(EXIT.ok);
-      // The daemon's run id, as its own daemon.started line gives it (docs/plans/film-crew.md R4a): 8 hex characters.
+      // The daemon's run id, as its own daemon.started line gives it (docs/plans/archive/film-crew.md R4a): 8 hex characters.
       const started = h.logger.entries.filter((e) => e.event === 'daemon.started').map((e) => e.fields['runId']);
       expect(started).toEqual([expect.stringMatching(/^[0-9a-f]{8}$/)]);
       // No module granted: the welcome's modules is [] (extension-modules R10, R38).
@@ -2417,6 +2483,7 @@ describe('agent tools and models (docs/plans/archive/agent-tools.md)', () => {
       expect(Object.keys(present(h.runtime.starts[0], 'h.runtime.starts[0]').env).sort(byCodeUnit)).toEqual([
         'ASHA_AGENT_TOKEN',
         'ASHA_URL',
+        'TZ',
       ]);
     } finally {
       controller.abort();

@@ -1,4 +1,4 @@
-// docs/plans/coding-team.md R11 (A11's image.json half): an image may say `"workspace": true` — a coding team's model
+// docs/plans/archive/coding-team.md R11 (A11's image.json half): an image may say `"workspace": true` — a coding team's model
 // member, which works in the team's workspace volume and never on the user's folder. The key is boolean (absent:
 // false; parsed, like `folder`, as present only when true), refused true beside `"folder": true`, and admits a
 // `container-command` loop tool as `"folder": true` does (coding-agent R15, widened by coding-team R12).
@@ -62,13 +62,13 @@ describe('workspace in image.json (coding-team R11)', () => {
 
   it('refuses workspace and folder both true, naming both keys', () => {
     expect(manifestRefusal({ tools: [], folder: true, workspace: true })).toBe(
-      `${FILE}: workspace and folder are both true: an image works on the user's folder ("folder") or in a team's workspace ("workspace"), never both (docs/plans/coding-team.md R11)`,
+      `${FILE}: workspace and folder are both true: an image works on the user's folder ("folder") or in a team's workspace ("workspace"), never both (docs/plans/archive/coding-team.md R11)`,
     );
   });
 
   it('still refuses a container-command loop tool in an image that says neither', () => {
     expect(manifestRefusal({ tools: [], loopTools: [{ name: 'grep', class: 'container-command' }] })).toBe(
-      `${FILE}: loopTools[0].class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/coding-team.md R12)`,
+      `${FILE}: loopTools[0].class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/archive/coding-team.md R12)`,
     );
   });
 });
@@ -97,7 +97,7 @@ describe('a "workspace": true image\'s recipe and its team (coding-team R11)', (
 
   it('refuses it outside a team that declares a workspace, naming the image', () => {
     expect(refusal(false)).toBe(
-      `${RECIPE_FILE}: its image "coding-team-member" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/coding-team.md R11)`,
+      `${RECIPE_FILE}: its image "coding-team-member" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/archive/coding-team.md R11)`,
     );
   });
 

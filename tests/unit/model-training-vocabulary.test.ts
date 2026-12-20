@@ -1,4 +1,4 @@
-// The vocabulary of a change (docs/plans/model-training-team.md R13, R3c; its build notes' table): 26 targets, what a
+// The vocabulary of a change (docs/plans/archive/model-training-team.md R13, R3c; its build notes' table): 26 targets, what a
 // pre-registration may name, what reverses what, and a finding's key.
 
 import { describe, expect, it } from 'vitest';

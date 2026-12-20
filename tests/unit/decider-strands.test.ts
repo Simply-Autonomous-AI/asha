@@ -1,4 +1,4 @@
-// The decision model's process (docs/plans/decider-tool.md R3–R9): one call in the model at a time, every call and
+// The decision model's process (docs/plans/archive/decider-tool.md R3–R9): one call in the model at a time, every call and
 // start bounded, a hung or exited process replaced within the restart budget, a stopped process never restarted, and
 // the model's own log bounded. All over a controllable launcher, a scripted socket and a recording runtime fs.
 

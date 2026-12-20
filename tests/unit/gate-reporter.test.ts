@@ -1,4 +1,4 @@
-// The gate's vitest reporter on a real vitest run (docs/plans/gate-modes.md R11, A7): two fixture files, one passing
+// The gate's vitest reporter on a real vitest run (docs/plans/archive/gate-modes.md R11, A7): two fixture files, one passing
 // test and one failing, and the progress file the reporter leaves.
 
 import { spawnSync } from 'node:child_process';

@@ -1,4 +1,4 @@
-// Run models (docs/plans/model-training-team.md R33): the checks the daemon makes on `POST /agent/v1/run-models` before
+// Run models (docs/plans/archive/model-training-team.md R33): the checks the daemon makes on `POST /agent/v1/run-models` before
 // it starts anything. A request names a `.gguf` one of the channel's own succeeded jobs wrote, the catalogue base it is
 // to be served as, and the chat template it must embed; it is accepted only when (1) the job is a succeeded, undiscarded
 // job of the caller's channel and pack, of a command the manifest's `runModels` lists, (2) the path is one `.gguf` of its

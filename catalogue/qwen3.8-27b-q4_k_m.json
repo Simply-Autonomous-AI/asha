@@ -1,0 +1,41 @@
+{
+  "kind": "chat",
+  "id": "qwen3.8-27b-q4_k_m",
+  "repo": "unsloth/Qwen3.8-27B-GGUF",
+  "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+  "weights": "Qwen3.8-27B-UD-Q4_K_M.gguf",
+  "files": [
+    {
+      "path": "Qwen3.8-27B-UD-Q4_K_M.gguf",
+      "size": 16564259744,
+      "sha256": "1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529"
+    },
+    {
+      "path": "README.md",
+      "size": 6945,
+      "sha256": "68884946cd5043f191733b0acf7714dc6a1aeb055ee911ec4c487515178b69a2"
+    }
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "source": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/blob/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/README.md",
+    "verified": "2026-12-17"
+  },
+  "serve": {
+    "contextSize": 98304,
+    "trainedContext": 262144,
+    "contextReason": "Served at 98,304 tokens a slot, below its trained 262,144: Chat's least window, its recipe's maxTokens 8,192 and the 90,112 its answering loop keeps for the prompt, history and results (WINDOW_RESERVE_TOKENS), the one window Chat's comparison can play it at (R249). On one slot (R261) its peak there with the prompt store filled is 30 GiB (28.97 GiB the largest sample, three making room lines), by the store search's method without Docker (evals/probes/chat-qwen-windows-2026-12-17/records/qwen3.8-27b-q4_k_m/records-98304-slots-1/): it fits the 48 GiB machine's 35.0 GiB budget, where two slots measured 40 GiB (records-98304-slots-2/) and four 50 GiB (records-98304/), both over. One slot answers one chat at a time; the others wait for it.",
+    "residentPeakGiB": 30,
+    "slots": 1,
+    "firstChunkBoundMs": 154000,
+    "idleBoundMs": 91000
+  },
+  "chat": {
+    "temperature": 0,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    }
+  },
+  "toolCallStart": "<tool_call>\n",
+  "toolParameters": "flat"
+}

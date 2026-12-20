@@ -5,7 +5,7 @@
 // one turn of stage.ts, through the real agent SDK's `context.jobs` (resource-scheduler R32), `context.post` and
 // `context.replyWithFiles`, its files written straight into /channel, the harness's volume, in the real container.
 
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -32,23 +32,25 @@ const STREAM_IDLE_TIMEOUT_MS = 45_000;
 const CHANNEL_ROOT = '/channel';
 
 const handler: DeliveryHandler = async (delivery, context) => {
-  const { conversation, attachments } = delivery.message;
+  const { conversation, text, attachments } = delivery.message;
   await stageTurn(
     {
       pack: packOf(context.modules),
       jobs: context.jobs,
       writeFile: (name, bytes) => writeFile(join(CHANNEL_ROOT, name), bytes),
+      readFile: (path) => readFile(path),
       reply: async (text) => {
         await context.post({ conversation, kind: 'output', text });
       },
       replyWithFiles: (text, files) => context.replyWithFiles({ conversation, text, files }),
     },
-    attachments ?? [],
+    { text, attachments: attachments ?? [] },
   );
 };
 
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 const client = new HarnessClient({
   environment,
   chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
@@ -56,7 +58,7 @@ const client = new HarnessClient({
   filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
   streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
   // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long wait (http-fetch.ts).
-  fetch: createHarnessFetch(harnessHttpAgent()),
+  fetch: createHarnessFetch(harnessHttpAgent(), log),
   telemetry,
 });
 await exitOnFailure(
@@ -70,7 +72,7 @@ await exitOnFailure(
       imageTools: { manifest: await readImageManifest(new URL('../image.json', import.meta.url)), handlers: {} },
       workspace: '/workspace',
       channelSpace: CHANNEL_ROOT,
-      log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() }),
+      log,
       drainMs: AGENT_DRAIN_MS,
     });
   },

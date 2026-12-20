@@ -1,4 +1,4 @@
-// The Results view after the low-text round (docs/plans/low-text-round.md, package P2; R3 to R10; A4, A5's page half,
+// The Results view after the low-text round (docs/plans/archive/low-text-round.md, package P2; R3 to R10; A4, A5's page half,
 // A6's tag half, A7): one row of actions under the picture, the model sheet behind Models, the reading as a tag on the
 // picture, who sent it as a button, files as chips, the rung and its time as pills, headings kept for the outline
 // alone, and the past images' ghost tiles and pencil. The page is mounted on the apps' fake DOM
@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ApplicationHost, Capability, Done, FileRef, RunEvent, RunState } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
-import { mount } from '../../modules/app_image_generation/src/app.js';
+import { mountImageGeneration } from '../../modules/app_image_generation/src/app.js';
 import { NO_SAY } from '../../modules/app_image_generation/src/dom.js';
 import { recordingContext } from '../helpers/fake-canvas.js';
 import { FakeEvent, type FakeElement } from '../helpers/fake-dom.js';
@@ -27,6 +27,12 @@ import {
   USER,
   asHistory,
 } from '../fixtures/apps/generation.js';
+
+/**
+ * The page as the hosts mount it but for its start on opening (R285), which these cases of its other behaviours leave out:
+ * each begins from a team that is down and nothing under way. The start on opening has its own cases (app-image-page).
+ */
+const mount = mountImageGeneration({ startOnOpening: false });
 
 // A request's time is said as the reader's wall clock reads it (sender.ts): these cases read it in UTC.
 process.env['TZ'] = 'UTC';

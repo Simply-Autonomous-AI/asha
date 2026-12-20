@@ -1,4 +1,4 @@
-// Probe P4's bounds of the model training pack's five laddered members (docs/plans/model-training-team.md, Answered 75
+// Probe P4's bounds of the model training pack's five laddered members (docs/plans/archive/model-training-team.md, Answered 75
 // (3); its record of 2026-12-01): what tests/unit/model-training-pack.test.ts asserts each recipe names, and its
 // internal twin, model-training-pack-tree.test.ts, derives from the probe's records.
 

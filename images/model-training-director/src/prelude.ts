@@ -1,4 +1,4 @@
-// What a run does before its first iteration (docs/plans/model-training-team.md R2, R10, R14, R28; its build notes "The
+// What a run does before its first iteration (docs/plans/archive/model-training-team.md R2, R10, R14, R28; its build notes "The
 // director", units 1 to 4), read from the ledger: the first step with no event. Pure: `preludeStep` names the step and
 // what it is given, and the turns do it, one a delivery. The readings this file makes where the notes are silent are the
 // plan's Answered 52, the lead's call under the owner's 2026-11-26 instruction: a job of iteration 0 names what it was

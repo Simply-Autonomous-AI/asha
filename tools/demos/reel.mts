@@ -1,9 +1,9 @@
 // npm run demos:reel (docs/plans/archive/demo-videos.md R6, R12): the combined demo video. A local page opens on the owner's
 // opening page, plays every promoted demo video in catalogue order — the patterns, then the product-team demos
-// (docs/plans/nonneural-3d-modeler.md R21) — but those REEL_LEAVES_OUT names (P25, R17) at playback rate 2, each after a title
+// (docs/plans/archive/nonneural-3d-modeler.md R21) — but those REEL_LEAVES_OUT names (P25, R17) at playback rate 2, each after a title
 // card naming
 // the demo and its purpose — 1 s and 150 ms a word, 3 s to 8 s — and holds each one's last frame 3 s; then the end
-// page (docs/plans/demo-scene-refresh.md R12, R13, R15). The pinned headless Chromium shows it at 1280 × 720,
+// page (docs/plans/archive/demo-scene-refresh.md R12, R13, R15). The pinned headless Chromium shows it at 1280 × 720,
 // captured at 2× and encoded once as each demo's video is (R5), into
 // docs/patterns/videos/demos.webm (git-ignored: the website keeps the combined video, decision demo-reel-mp4) with its
 // sidecar demos.json, which is committed. Refuses to start on a change outside the results paths,

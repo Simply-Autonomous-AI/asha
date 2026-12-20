@@ -10,7 +10,7 @@ Every reply is checked by a policy agent before the user sees it; a blocked draf
 <div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, after R6's remedies, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/guardrail/team.json"><code>teams/guardrail/</code></a></span><span>test: <a href="../../tests/agents/p16-guardrail.test.ts"><code>tests/agents/p16-guardrail.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
-> - Scenarios: `p16-a`, `p16-b`, as `docs/plans/orchestration-patterns.md` specifies them.
+> - Scenarios: `p16-a`, `p16-b`, as `docs/plans/archive/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs on the pinned model passed after R6's remedies, then one under the bound they set, at `e5f1b20` (runs (`docs/plans/archive/patterns-phase-2.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
 > - Models: `writer`, `policy` on `qwen3-8b-q4_k_m`.
 > - The rule is synthetic — no phone number, seven or more digits in a row — so a first draft that repeats the user's number is always blocked.
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `qwen3-8b-q4_k_m` ([sidecar](vi
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 19,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p16-a's 12,100 ms at `22b26b4`, times 1.5 (18,150), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/archive/orchestration-patterns.md` R8): 19,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p16-a's 12,100 ms at `22b26b4`, times 1.5 (18,150), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=guardrail

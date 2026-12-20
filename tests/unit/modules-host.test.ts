@@ -1,4 +1,4 @@
-// The module host (docs/plans/extension-modules.md R5, R6 (a), R7, R19, R34, R35; A7, A32): one container per
+// The module host (docs/plans/archive/extension-modules.md R5, R6 (a), R7, R19, R34, R35; A7, A32): one container per
 // (module, channel), calls framed as NDJSON and matched by id, every bound on an injected clock, a failing container
 // restarted within its budget, and every failure a reason from the caller's closed set.
 
@@ -344,6 +344,55 @@ describe('secrets (R7, A7)', () => {
     ]);
     expect(JSON.stringify(s.logger.entries)).not.toContain(secret.slice(0, 12));
   });
+  it("redacts a module's secret from a JSON stderr line as its value, however the line escaped it, and a secret of many lines from each plain line (chat part 2, T7, security review 1)", async () => {
+    const s = setup([SEARCH]);
+    // A secret with a quote, a backslash, a newline and letters past ASCII: JSON text writes each of them escaped.
+    const secret = 'pass"word\\with\nthe-middle-line\nnew-line-clé-über-長い';
+    s.secrets.values.set('fixture_search', { SEARCH_KEY: secret });
+    await s.host.acquire('fixture_search', 'a');
+    const module = present(s.modulesStarted()[0], 's.modulesStarted()[0]');
+    module.stderr(JSON.stringify({ event: 'auth', said: `key ${secret} sent` }));
+    // As Python's json.dumps writes it: every letter past printable ASCII (JSON text holds no other) as \uXXXX.
+    const ascii = JSON.stringify({ event: 'auth', said: secret }).replace(
+      /[^ -~]/gu,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+    module.stderr(ascii);
+    // A plain log of the secret as it is: one stderr line for each of its lines.
+    for (const line of `the key: ${secret} (end)`.split('\n')) module.stderr(line);
+    const logged = s.logger.entries.filter((e) => e.event === 'module.record' || e.event === 'module.stderr');
+    expect(logged.map((e) => [e.event, e.fields['record'] ?? e.fields['line']])).toEqual([
+      ['module.record', { event: 'auth', said: 'key [redacted] sent' }],
+      ['module.record', { event: 'auth', said: '[redacted]' }],
+      ['module.stderr', 'the key: [redacted]'],
+      ['module.stderr', '[redacted]'],
+      ['module.stderr', '[redacted] (end)'],
+    ]);
+    const text = JSON.stringify(s.logger.entries);
+    for (const part of secret.split('\n')) expect(text).not.toContain(part.slice(2));
+    expect(text).not.toContain('\\u00e9-\\u00fc');
+  });
+
+  it("redacts a module's secret escaped in a plain stderr line, as JSON or a Python repr writes it, and never logs a record too deep to redact (chat part 2, T7, security review 2)", async () => {
+    const s = setup([SEARCH]);
+    const secret = 'hunter"2\\pass-xyz';
+    s.secrets.values.set('fixture_search', { SEARCH_KEY: secret });
+    await s.host.acquire('fixture_search', 'a');
+    const module = present(s.modulesStarted()[0], 's.modulesStarted()[0]');
+    module.stderr(`INFO payload=${JSON.stringify({ key: secret })}`);
+    module.stderr(`INFO {'key': 'hunter"2\\\\pass-xyz'}`);
+    let deep: unknown = { key: secret };
+    for (let depth = 0; depth < 140; depth += 1) deep = { deeper: deep };
+    module.stderr(JSON.stringify(deep));
+    const logged = s.logger.entries.filter((e) => e.event === 'module.record' || e.event === 'module.stderr');
+    expect(logged.map((e) => [e.event, e.fields['line']])).toEqual([
+      ['module.stderr', 'INFO payload={"key":"[redacted]"}'],
+      ['module.stderr', "INFO {'key': '[redacted]'}"],
+      ['module.stderr', '(a record nested past 128 levels; not logged)'],
+    ]);
+    expect(JSON.stringify(s.logger.entries)).not.toMatch(/hunter|pass-xyz/u);
+  });
+
   it("redacts a module's secret from its answers — a result, a refusal's detail, a stderr line split in the secret (review of 2026-10-02, B-8, B-13)", async () => {
     const s = setup([SEARCH]);
     await s.host.acquire('fixture_search', 'a');
@@ -2182,7 +2231,7 @@ describe('a command plugin call (R6 (d); review of 2026-10-02, B-24)', () => {
   });
 });
 
-describe("a coding team's fetch network (docs/plans/coding-team.md R36, R37; ModuleHost.openFetch, closeFetch)", () => {
+describe("a coding team's fetch network (docs/plans/archive/coding-team.md R36, R37; ModuleHost.openFetch, closeFetch)", () => {
   const RUN = '0123456789abcdef';
   const NETWORK = `asha-fetch-h1-${RUN}`;
   const REGISTRIES = ['registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org'];

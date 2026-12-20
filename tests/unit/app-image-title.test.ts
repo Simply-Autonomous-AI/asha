@@ -1,4 +1,4 @@
-// A request's title (docs/plans/image-generation.md R46, A66): the prompt's first words cut at a word's end, then `…`,
+// A request's title (docs/plans/archive/image-generation.md R46, A66): the prompt's first words cut at a word's end, then `…`,
 // or the whole prompt when it is short — exact values for a short prompt, one at each bound exactly, one past each, a
 // long single word, Chinese with no spaces and emoji, none cut inside a character.
 

@@ -1,0 +1,1229 @@
+{
+  "about": "The rules for an application's facts (docs/plans/chat.md R25, design 5.14), as cases: one fact (title, summary, teams, or stage, the manifest's stageStandIn), its value, and either null (accepted) or the one problem the first refusal names, as a path under the fact and its detail. The harness holds this file and the website holds the same bytes; each repository's tests run every case through its own reader.",
+  "cases": [
+    {
+      "fact": "title",
+      "name": "title: ordinary words",
+      "value": "Image Generation",
+      "problem": null
+    },
+    {
+      "fact": "title",
+      "name": "title: the longest, 40 characters",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "problem": null
+    },
+    {
+      "fact": "title",
+      "name": "title: accented letters",
+      "value": "Cr\u00e9ation d\u2019images \u00e0 la carte",
+      "problem": null
+    },
+    {
+      "fact": "title",
+      "name": "title: a less-than sign, a greater-than sign and an ampersand are only text",
+      "value": "A <b> & C > D",
+      "problem": null
+    },
+    {
+      "fact": "title",
+      "name": "title: an emoji with no selector",
+      "value": "Draw \ud83c\udfa8 now",
+      "problem": null
+    },
+    {
+      "fact": "title",
+      "name": "title: empty",
+      "value": "",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: 41 characters",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: not text, a number",
+      "value": 5,
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: not text, a list",
+      "value": [
+        "x"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: not text, null",
+      "value": null,
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a control character (bell)",
+      "value": "Demo\u0007 App",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a line break",
+      "value": "One\nline",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a C1 control (CSI)",
+      "value": "Demo\u009b App",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 40 characters with no control character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a right-to-left override",
+      "value": "Demo\u202eApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a left-to-right embedding",
+      "value": "Demo\u202aApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a right-to-left isolate",
+      "value": "Demo\u2067App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a zero-width space",
+      "value": "Demo\u200bApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a zero-width joiner",
+      "value": "Demo\u200dApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a byte-order mark",
+      "value": "Demo\ufeffApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a line separator",
+      "value": "Demo\u2028App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a no-break space",
+      "value": "Demo\u00a0App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a tag character",
+      "value": "Demo\udb40\udc41App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a paragraph separator",
+      "value": "Demo\u2029App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a private-use character",
+      "value": "Demo\ue000App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: an unassigned noncharacter",
+      "value": "Demo\ufdd0App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: an ideographic space",
+      "value": "Demo\u3000App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a combining grapheme joiner",
+      "value": "Demo\u034fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a Hangul choseong filler",
+      "value": "Demo\u115fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a Hangul jungseong filler",
+      "value": "Demo\u1160App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a Hangul filler",
+      "value": "Demo\u3164App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: a halfwidth Hangul filler",
+      "value": "Demo\uffa0App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: the first Mongolian free variation selector",
+      "value": "Demo\u180bApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: the last Mongolian free variation selector",
+      "value": "Demo\u180fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: the first variation selector",
+      "value": "Demo\ufe00App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: the sixteenth variation selector",
+      "value": "Demo\ufe0fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: the first variation selector of the supplement",
+      "value": "Demo\udb40\udd00App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "title",
+      "name": "title: the last variation selector of the supplement",
+      "value": "Demo\udb40\uddefApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: ordinary words",
+      "value": "Generate images on your own server and see the images you have made before.",
+      "problem": null
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the longest, 200 characters",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "problem": null
+    },
+    {
+      "fact": "summary",
+      "name": "summary: accented letters",
+      "value": "Cr\u00e9ation d\u2019images \u00e0 la carte",
+      "problem": null
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a less-than sign, a greater-than sign and an ampersand are only text",
+      "value": "A <b> & C > D",
+      "problem": null
+    },
+    {
+      "fact": "summary",
+      "name": "summary: an emoji with no selector",
+      "value": "Draw \ud83c\udfa8 now",
+      "problem": null
+    },
+    {
+      "fact": "summary",
+      "name": "summary: empty",
+      "value": "",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: 201 characters",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: not text, a number",
+      "value": 5,
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: not text, a list",
+      "value": [
+        "x"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: not text, null",
+      "value": null,
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a control character (bell)",
+      "value": "Demo\u0007 App",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a line break",
+      "value": "One\nline",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a C1 control (CSI)",
+      "value": "Demo\u009b App",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 200 characters with no control character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a right-to-left override",
+      "value": "Demo\u202eApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a left-to-right embedding",
+      "value": "Demo\u202aApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a right-to-left isolate",
+      "value": "Demo\u2067App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a zero-width space",
+      "value": "Demo\u200bApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a zero-width joiner",
+      "value": "Demo\u200dApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a byte-order mark",
+      "value": "Demo\ufeffApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a line separator",
+      "value": "Demo\u2028App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a no-break space",
+      "value": "Demo\u00a0App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a tag character",
+      "value": "Demo\udb40\udc41App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a paragraph separator",
+      "value": "Demo\u2029App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a private-use character",
+      "value": "Demo\ue000App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: an unassigned noncharacter",
+      "value": "Demo\ufdd0App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: an ideographic space",
+      "value": "Demo\u3000App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a combining grapheme joiner",
+      "value": "Demo\u034fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a Hangul choseong filler",
+      "value": "Demo\u115fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a Hangul jungseong filler",
+      "value": "Demo\u1160App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a Hangul filler",
+      "value": "Demo\u3164App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: a halfwidth Hangul filler",
+      "value": "Demo\uffa0App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the first Mongolian free variation selector",
+      "value": "Demo\u180bApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the last Mongolian free variation selector",
+      "value": "Demo\u180fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the first variation selector",
+      "value": "Demo\ufe00App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the sixteenth variation selector",
+      "value": "Demo\ufe0fApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the first variation selector of the supplement",
+      "value": "Demo\udb40\udd00App",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "summary",
+      "name": "summary: the last variation selector of the supplement",
+      "value": "Demo\udb40\uddefApp",
+      "problem": {
+        "path": "",
+        "detail": "holds an invisible or direction-changing character"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: one",
+      "value": [
+        "demo_team"
+      ],
+      "problem": null
+    },
+    {
+      "fact": "teams",
+      "name": "teams: eight",
+      "value": [
+        "team_0",
+        "team_1",
+        "team_2",
+        "team_3",
+        "team_4",
+        "team_5",
+        "team_6",
+        "team_7"
+      ],
+      "problem": null
+    },
+    {
+      "fact": "teams",
+      "name": "teams: ids of the longest, 32 characters",
+      "value": [
+        "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cddddddddddddddddddddddddddddddd"
+      ],
+      "problem": null
+    },
+    {
+      "fact": "teams",
+      "name": "teams: empty",
+      "value": [],
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 8 module ids"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: nine",
+      "value": [
+        "team_0",
+        "team_1",
+        "team_2",
+        "team_3",
+        "team_4",
+        "team_5",
+        "team_6",
+        "team_7",
+        "team_8"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 8 module ids"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: one string",
+      "value": "demo_team",
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 8 module ids"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: null",
+      "value": null,
+      "problem": {
+        "path": "",
+        "detail": "must be 1 to 8 module ids"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a module twice",
+      "value": [
+        "demo_team",
+        "demo_team"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "names a module twice"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a number",
+      "value": [
+        5
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "5 does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: null in the list",
+      "value": [
+        "demo_team",
+        null
+      ],
+      "problem": {
+        "path": "[1]",
+        "detail": "null does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: upper case and a dash",
+      "value": [
+        "demo_team",
+        "Demo-Team"
+      ],
+      "problem": {
+        "path": "[1]",
+        "detail": "\"Demo-Team\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a leading digit",
+      "value": [
+        "1team"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"1team\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: 33 characters",
+      "value": [
+        "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a path up",
+      "value": [
+        "../x"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"../x\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a path down",
+      "value": [
+        "a/b"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"a/b\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a dot",
+      "value": [
+        "a.b"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"a.b\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a trailing line break",
+      "value": [
+        "abc\n"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"abc\\n\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: empty id",
+      "value": [
+        ""
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a direction override in an id",
+      "value": [
+        "x\u202ey"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"x\u202ey\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "teams",
+      "name": "teams: a C1 control in an id",
+      "value": [
+        "a\u009bb"
+      ],
+      "problem": {
+        "path": "[0]",
+        "detail": "\"a\u009bb\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: a stand-in and the team it is placed as",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": null
+    },
+    {
+      "fact": "stage",
+      "name": "stage: placed as the second of two teams",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "other_team"
+      },
+      "teams": [
+        "demo_team",
+        "other_team"
+      ],
+      "problem": null
+    },
+    {
+      "fact": "stage",
+      "name": "stage: ids of the longest, 32 characters",
+      "value": {
+        "module": "mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "as": "ayyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      },
+      "teams": [
+        "ayyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      ],
+      "problem": null
+    },
+    {
+      "fact": "stage",
+      "name": "stage: null",
+      "value": null,
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "must be an object"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: text",
+      "value": "suite_demo_stage",
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "must be an object"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: a list",
+      "value": [
+        "suite_demo_stage",
+        "demo_team"
+      ],
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": "",
+        "detail": "must be an object"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: without as",
+      "value": {
+        "module": "suite_demo_stage"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "missing"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: without module",
+      "value": {
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "missing"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: a third field",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "demo_team",
+        "team": "x"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".team",
+        "detail": "unknown field"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module not an id",
+      "value": {
+        "module": "Suite-Stage",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"Suite-Stage\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module empty",
+      "value": {
+        "module": "",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "must be a non-empty string"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module a number",
+      "value": {
+        "module": 7,
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "must be a non-empty string"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module of 33 characters",
+      "value": {
+        "module": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module a path up",
+      "value": {
+        "module": "../x",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"../x\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module a path down",
+      "value": {
+        "module": "a/b",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"a/b\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module with a dot",
+      "value": {
+        "module": "a.b",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"a.b\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: module with a trailing line break",
+      "value": {
+        "module": "abc\n",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"abc\n\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: as not an id",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "Demo-Team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "\"Demo-Team\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: as a number",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": 7
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "must be a non-empty string"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: as a path up",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "../x"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "\"../x\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: as with a trailing line break",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "demo_team\n"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "\"demo_team\n\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: as of 33 characters",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "\"abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: a direction override in module",
+      "value": {
+        "module": "x\u202ey",
+        "as": "demo_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".module",
+        "detail": "\"x\u202ey\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: a C1 control in as",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "a\u009bb"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "\"a\u009bb\" does not match /^[a-z][a-z0-9_]{0,31}$/"
+      }
+    },
+    {
+      "fact": "stage",
+      "name": "stage: as that is no team of the application",
+      "value": {
+        "module": "suite_demo_stage",
+        "as": "other_team"
+      },
+      "teams": [
+        "demo_team"
+      ],
+      "problem": {
+        "path": ".as",
+        "detail": "\"other_team\" is not one of its teams"
+      }
+    }
+  ]
+}

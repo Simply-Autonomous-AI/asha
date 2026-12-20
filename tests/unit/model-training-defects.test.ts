@@ -1,5 +1,5 @@
 // R15's four numbers, computed with no model from a `score` job's transcripts and the base's for the same set
-// (docs/plans/model-training-team.md R15, R37, A15): malformed, looped, at the cap and lost calls, an item counted in
+// (docs/plans/archive/model-training-team.md R15, R37, A15): malformed, looped, at the cap and lost calls, an item counted in
 // the first that applies; the table by tool, keyed by the job's own tool names and `other`; items named by position
 // alone. The `train` environment's Python (modules/model_training/python/train/scorer/defects.py), run under the
 // host's Python 3.14.

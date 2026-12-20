@@ -1,4 +1,4 @@
-// What a test of the model-training director's turns holds (docs/plans/model-training-team.md R4, R16, R18, R25): a
+// What a test of the model-training director's turns holds (docs/plans/archive/model-training-team.md R4, R16, R18, R25): a
 // scheduler answering each job at once from a script, and the turns' ports over a ledger in memory, recording every
 // call. No container, no daemon, no model. (tests/unit/model-training-director.test.ts holds its own copy of these;
 // folding it onto this one is debt D167 records.)

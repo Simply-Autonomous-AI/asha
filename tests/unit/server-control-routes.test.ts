@@ -378,6 +378,22 @@ describe('GET /v1/health', () => {
     expect(h.logger.entries).toEqual([]);
   });
 
+  it('carries supervisor, what started it, when launchd did (docs/plans/archive/persistent-macos.md R11)', async () => {
+    h = await serverHarness(
+      { spend: () => [], list: () => [] },
+      { ...DAEMON, startedBy: 'launchd:ai.simplyautonomous.asha.0a1b2c3d' },
+    );
+    expect((await answered(await h.request(Routes.health))).body).toEqual({
+      ok: true,
+      pid: 4242,
+      version: '0.9.1',
+      build: 'b-1234',
+      startedAt: '2026-10-21T08:00:00.000Z',
+      agents: [],
+      supervisor: 'launchd:ai.simplyautonomous.asha.0a1b2c3d',
+    });
+  });
+
   it('has no spend key when no metered module is enabled (protocol.ts HealthResponse: "absent when none is enabled")', async () => {
     const supervisor = {
       spend: vi.fn<AgentSupervisor['spend']>(() => []),

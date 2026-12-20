@@ -137,17 +137,18 @@ describe('the sealing (R35, A23)', () => {
     await writeFile(join(out, 'result.json'), '{}');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let digested = 0;
+    const digesting = Promise.withResolvers<undefined>();
     const pending = sealOutput({
       out,
       sealed,
       digest: () => {
         digested += 1;
+        digesting.resolve(undefined);
         return new Promise<string>(() => undefined);
       },
     });
-    // Real turns of the event loop (setImmediate is not faked) until the rename and the walk are done.
-    for (let turn = 0; digested === 0 && turn < 10_000; turn += 1)
-      await new Promise((resolve) => setImmediate(resolve));
+    // The rename and the walk are real file work, of no length a count of turns could bound: wait for the call itself.
+    await Promise.race([digesting.promise, pending]);
     expect(digested).toBe(1);
     let settled = false;
     void pending.then(() => (settled = true));
@@ -163,17 +164,19 @@ describe('the sealing stopped, and its other failures (R26, R35)', () => {
     await writeFile(join(out, 'result.json'), '{}');
     const stop = new AbortController();
     let digested = 0;
+    const digesting = Promise.withResolvers<undefined>();
     const pending = sealOutput({
       out,
       sealed,
       signal: stop.signal,
       digest: () => {
         digested += 1;
+        digesting.resolve(undefined);
         return new Promise<string>(() => undefined);
       },
     });
-    for (let turn = 0; digested === 0 && turn < 10_000; turn += 1)
-      await new Promise((resolve) => setImmediate(resolve));
+    await Promise.race([digesting.promise, pending]);
+    expect(digested).toBe(1);
     stop.abort();
     expect(await pending).toEqual({ ok: false, reason: `the sealing of ${out} was stopped` });
   });
@@ -262,6 +265,8 @@ describe('the result (R22)', () => {
 describe('a sealing that fails ends the job failed, naming the cause (R22, R35, A23)', () => {
   const ID = '9f3c2a7b1d4e5f60';
   const STARTED_AT = 'Wed Nov 25 17:06:02 2026';
+  /** What `wait` is given: the job's end is its event, and an hour is not a bound any run reaches. */
+  const AN_HOUR_MS = 3_600_000;
   /** The fake process of the job `ended` ran last. */
   let launchedPid: number | undefined;
   const T0 = '2026-11-26T10:00:00.000Z';
@@ -278,7 +283,7 @@ describe('a sealing that fails ends the job failed, naming the cause (R22, R35, 
   async function ended(
     prepare: (out: string, sealedOut: string) => Promise<void>,
     digest?: (path: string) => Promise<string>,
-    beforeEnd?: () => Promise<void>,
+    beforeEnd?: (over: Promise<unknown>) => Promise<void>,
   ): Promise<JobRecord> {
     const logger = new RecordingLogger();
     const launcher = new FakeLauncher();
@@ -328,24 +333,25 @@ describe('a sealing that fails ends the job failed, naming the cause (R22, R35, 
       argumentsSha256: 'c'.repeat(64),
       argumentsJson: '{}',
     };
+    // The runner tells each change of the job's record (console-live-fields R4): the job leaves `starting` when it does,
+    // not after a count of turns, and it ends when `wait` says so, not after a number of milliseconds.
+    const left = Promise.withResolvers<JobRecord>();
+    const unobserve = runner.observe((changed) => {
+      if (changed.state !== 'starting') left.resolve(changed);
+    });
     try {
       expect(await runner.start(start)).toEqual({ ok: true, job: ID, state: 'starting' });
       await runner.prepared();
-      const record = async (): Promise<JobRecord> => present(await store.read('training', ID), 'record');
-      for (let turn = 0; (await record()).state !== 'running' && turn < 10_000; turn += 1)
-        await new Promise((resolve) => setImmediate(resolve));
+      expect((await left.promise).state).toBe('running');
       const folders = store.folders('model_training', 'train', ID);
       await prepare(folders.out, join(store.recordDir('training', ID), 'out'));
       launchedPid = present(launcher.launched[0], 'the job').pid;
       present(launcher.launched[0], 'the job').exit(0);
-      await beforeEnd?.();
-      const end = performance.now() + 10_000;
-      while (!['failed', 'succeeded'].includes((await record()).state)) {
-        if (performance.now() > end) throw new Error('the job did not end in 10,000 ms');
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      return await record();
+      const over = runner.wait('training', ID, AN_HOUR_MS);
+      await beforeEnd?.(over);
+      return present(await over, 'record');
     } finally {
+      unobserve();
       const stopped = runner.stopAll();
       launcher.launched.forEach((p) => {
         p.exit(null, 'SIGTERM');
@@ -427,6 +433,7 @@ describe('a sealing that fails ends the job failed, naming the cause (R22, R35, 
 
   it('a sealing still unfinished at 1,800,000 fake ms', async () => {
     let digested = 0;
+    const digesting = Promise.withResolvers<undefined>();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const out = join(home, 'python-work', 'model_training', 'train', 'jobs', ID, 'out');
     expect(
@@ -434,11 +441,11 @@ describe('a sealing that fails ends the job failed, naming the cause (R22, R35, 
         (jobOut) => writeFile(join(jobOut, 'result.json'), '{}'),
         () => {
           digested += 1;
+          digesting.resolve(undefined);
           return new Promise<string>(() => undefined);
         },
-        async () => {
-          for (let turn = 0; digested === 0 && turn < 10_000; turn += 1)
-            await new Promise((resolve) => setImmediate(resolve));
+        async (over) => {
+          await Promise.race([digesting.promise, over]);
           expect(digested).toBe(1);
           await vi.advanceTimersByTimeAsync(1_800_000);
         },

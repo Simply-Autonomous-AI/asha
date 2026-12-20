@@ -1,5 +1,5 @@
 // The base's tokenizer of the `train` environment's blocks, `modules/model_training/python/train/blocks/tokens.py`
-// (docs/plans/model-training-team.md R3b, R31; its build notes "A base's profile"), under the environment's own Python
+// (docs/plans/archive/model-training-team.md R3b, R31; its build notes "A base's profile"), under the environment's own Python
 // and its pinned `tokenizers` 0.22.2, the venv built offline from the test wheel cache (tests/helpers/train-python.ts).
 // The host-3.14 tests of `import-rows` and `validate-evals` stand a fake of the package first on `sys.path`
 // (FAKE_TOKENIZERS: a text's tokens its white-space separated words, two more with the special tokens); this file

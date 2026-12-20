@@ -10,7 +10,7 @@
 //   ---
 //   title: Two to four words      (the <title>)
 //   description: One sentence.    (the meta description)
-//   status: draft                 (plan pages only: draft|ready|in-progress|done)
+//   status: draft                 (plan pages only: draft|ready|in-progress|done|archived)
 //   ---
 //
 // Everything before the first `##` goes in the page header; each `##` starts a
@@ -21,12 +21,12 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { Marked, type MaybePromise, type Token, type Tokens } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 
-export const PLAN_STATUSES: readonly string[] = ['draft', 'ready', 'in-progress', 'done'];
+export const PLAN_STATUSES: readonly string[] = ['draft', 'ready', 'in-progress', 'done', 'archived'];
 const PLAN_PAGES_WITHOUT_STATUS: readonly string[] = ['plans/index.md', 'plans/template.md', 'plans/debt.md'];
 const TOC_MIN_SECTIONS = 4;
 /** "> [!KIND] optional title" at the start of a quote makes it a callout of that kind. */
@@ -43,6 +43,8 @@ const STATUS_BADGE: Readonly<Record<string, readonly [string, string]>> = {
   ready: ['ready', 'ready'],
   'in-progress': ['progress', 'in progress'],
   done: ['done', 'done'],
+  // A plan's record kept in the archive once its open work moved to a live plan (the owner, 2026-12-11).
+  archived: ['done', 'archived'],
 };
 
 export class DocsRenderError extends Error {
@@ -145,17 +147,43 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * Runs `cb` — a `marked.walkTokens` call, whose callback (`walk`, below) is synchronous throughout — and throws if
- * it returned any promise: a renderer that is pure and synchronous everywhere else must never silently drop a
- * walkTokens callback's async work, so a promise here fails loudly (PRINCIPLES §9) rather than being discarded.
+ * Calls `cb` on each token of `tokens` and on every token under it, a token before its own children, in the order
+ * `marked.walkTokens` visits them: a table's header cells, then the cells of its rows; a list's items; the tokens a
+ * registered extension names as a token's children; else the token's own `tokens`. marked's walk joins the results of
+ * every token into a new array at every level, so its cost grows with the square of a level's token count (the longest
+ * page of docs/: 0.8 s of the 1.8 s that rendering every page takes); this one visits each token once, and the pages
+ * come out byte for byte the same. `cb` is synchronous throughout: a promise it returns throws, since a renderer that
+ * is pure and synchronous everywhere else must never silently drop a callback's async work (PRINCIPLES §9).
  */
-function runWalkSync(cb: () => MaybePromise[]): void {
-  for (const result of cb()) {
-    if (result instanceof Promise)
-      throw new Error(
-        'marked.walkTokens returned a promise; the docs renderer expects every walkTokens callback to be synchronous',
-      );
+export function walkTokensSync(instance: Marked, tokens: readonly Token[], cb: (token: Token) => unknown): void {
+  const childTokens = instance.defaults.extensions?.childTokens;
+  const visit = (list: readonly Token[]): void => {
+    for (const token of list) {
+      if (cb(token) instanceof Promise)
+        throw new Error(
+          'the docs renderer expects every walkTokens callback to be synchronous, and a token walk returned a promise',
+        );
+      for (const children of childLists(token, childTokens)) visit(children);
+    }
+  };
+  visit(tokens);
+}
+
+/** The lists of tokens directly under `token`, in the order marked's walk takes them. */
+function childLists(token: Token, childTokens: Record<string, string[]> | undefined): readonly (readonly Token[])[] {
+  if (token.type === 'table') {
+    const table = token as Tokens.Table;
+    return [...table.header.map((cell) => cell.tokens), ...table.rows.flatMap((row) => row.map((cell) => cell.tokens))];
   }
+  if (token.type === 'list') return [(token as Tokens.List).items];
+  const named = childTokens?.[token.type];
+  if (named !== undefined) {
+    const fields = token as unknown as Record<string, Token[][] | Token[] | undefined>;
+    return named.map(
+      (name) => present(fields[name], `the ${name} tokens of a ${token.type} token`).flat(Infinity) as Token[],
+    );
+  }
+  return 'tokens' in token && token.tokens !== undefined ? [token.tokens] : [];
 }
 
 const REMOTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
@@ -179,7 +207,8 @@ export function renderPage(props: RenderPageProps): string {
   const { file } = props;
   const { meta, body } = parseFrontMatter(file, props.source);
   const dir = posix.dirname(file);
-  // One folder is a level deeper: the done plans' archive, docs/plans/archive/<page>.md (the owner, 2026-11-27).
+  // One folder is a level deeper: the plans' archive of done plans and archived records, docs/plans/archive/<page>.md
+  // (the owner, 2026-11-27 and 2026-12-11).
   if (file.split('/').length > 2 && !/^plans\/archive\/[^/]+\.md$/.test(file))
     throw new DocsRenderError(file, 'is nested deeper than docs/<section>/<page>.md');
   const ids = new Set<string>();
@@ -233,7 +262,7 @@ export function renderPage(props: RenderPageProps): string {
   // Registered so every parse runs it, captions included; the page tokens are walked here too, because lexing
   // alone does not run walkTokens.
   marked.use({ walkTokens: walk });
-  runWalkSync(() => marked.walkTokens(tokens, walk));
+  walkTokensSync(marked, tokens, walk);
 
   marked.use({
     renderer: {
@@ -271,7 +300,7 @@ export function renderPage(props: RenderPageProps): string {
         // Drop the marker line from the first paragraph; whatever follows it is the callout's body.
         const rest = (first as Tokens.Paragraph).text.slice(marker[0].length);
         const inline = marked.Lexer.lexInline(rest);
-        runWalkSync(() => marked.walkTokens(inline, walk)); // the rewrite pass ran before this text was re-lexed
+        walkTokensSync(marked, inline, walk); // the rewrite pass ran before this text was re-lexed
         const body = [
           ...(rest.trim() === '' ? [] : [{ ...first, text: rest, raw: rest, tokens: inline } as Token]),
           ...token.tokens.slice(1),

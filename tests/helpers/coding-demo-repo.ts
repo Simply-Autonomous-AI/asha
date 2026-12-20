@@ -1,4 +1,4 @@
-// The coding team's fake project (docs/plans/coding-team.md R28): its files are the pack's checks/demo-repo/, kept
+// The coding team's fake project (docs/plans/archive/coding-team.md R28): its files are the pack's checks/demo-repo/, kept
 // with no `.git`, and this helper turns them into a fresh repository with one commit on `main` in a folder
 // `asha-coding-test-*` directly inside the real os.tmpdir(), the one test folder coding-agent R10 admits outside the
 // home folder. Its unit test, the twin's agent suite and the studio's demo all start from it; no test or demo names any
@@ -30,7 +30,7 @@ export const DEMO_COMMIT_MESSAGE = 'tally 1.0.0';
 
 /**
  * The fixture's ignore file as the pack keeps it, with no dot, since a module's file list refuses a dot name
- * (docs/plans/coding-team.md Answered 43), and the name the repository gives it.
+ * (docs/plans/archive/coding-team.md Answered 43), and the name the repository gives it.
  */
 const PACK_IGNORE = 'gitignore';
 const REPO_IGNORE = '.gitignore';

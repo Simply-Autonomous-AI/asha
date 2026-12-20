@@ -1,4 +1,4 @@
-// The Running view's timeline (docs/plans/low-text-round.md R1; the heading it keeps for a screen reader is "Who
+// The Running view's timeline (docs/plans/archive/low-text-round.md R1; the heading it keeps for a screen reader is "Who
 // worked when", applications R71): a lane a roster member in the order of the stages, and in it a bar for each step
 // that began — a consult the entry made of that member, and the entry's own reply once it is in. All of it is the
 // reducer's model alone. Time is the order of events (`seq`, this page's own count of what it has folded), so the

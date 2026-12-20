@@ -1,4 +1,4 @@
-// The run's ledger (docs/plans/model-training-team.md R17, R3c, R35; its build notes "The director", ledger.jsonl):
+// The run's ledger (docs/plans/archive/model-training-team.md R17, R3c, R35; its build notes "The director", ledger.jsonl):
 // one JSON line for each event, append-only. This module types the lines `stall.ts` and `report.ts` read and parses a ledger's text:
 // every line is checked against its event's closed form, the build notes' example line with the fields this module
 // adds (each recorded in the plan's Status), and a line that is not JSON, not an object or not of its form is a defect

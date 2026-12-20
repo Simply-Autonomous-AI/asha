@@ -1,4 +1,4 @@
-// The egress proxy's entry point (src/egress-proxy/main.ts; docs/plans/extension-modules.md R6 (e); the round-1 code
+// The egress proxy's entry point (src/egress-proxy/main.ts; docs/plans/archive/extension-modules.md R6 (e); the round-1 code
 // review of 2026-11-05, R1-COVERAGE-005): it makes the proxy with the system resolver, net.connect, the fixed refused
 // ranges, stderr for its records and the real clock, and serves it on this process. The proxy, the control channel, the
 // resolver and connect are faked, so the import listens on nothing.

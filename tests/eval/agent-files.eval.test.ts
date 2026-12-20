@@ -133,6 +133,15 @@ describe('files through an interactive session, on the real model (agent-files A
     );
     let out = '';
     let code: number | null;
+    /** Every notes.txt in the channel's space, as the channel's newest agent finds them. */
+    const inSpace = async (): Promise<string[]> => {
+      const connected = (await logRecords())
+        .filter((r) => r['event'] === 'agent.connected' && r['channel'] === CHANNEL)
+        .at(-1);
+      const container = String(present(connected, 'connected')['container']);
+      const found = await docker(['exec', container, 'find', '/channel', '-name', 'notes.txt']);
+      return found.split('\n').filter((l) => l !== '');
+    };
     child.stdout.on('data', (c: Buffer) => (out += c.toString()));
     const exited = new Promise<number | null>((resolveExit) => child.once('close', resolveExit));
     const killer = setTimeout(() => child.kill('SIGKILL'), 3 * LINE_MS + 120_000);
@@ -141,25 +150,20 @@ describe('files through an interactive session, on the real model (agent-files A
       child.stdin.write('What is the locker code in notes.txt?\n');
       await untilClosed(1, 1);
       // The control: the bare name attached nothing, so the file is not in the space.
-      const connected = (await logRecords())
-        .filter((r) => r['event'] === 'agent.connected' && r['channel'] === CHANNEL)
-        .at(-1);
-      expect(connected).toBeDefined();
-      expect(
-        await docker([
-          'exec',
-          String(present(connected, 'connected')['container']),
-          'find',
-          '/channel',
-          '-name',
-          'notes.txt',
-        ]),
-      ).toBe('');
+      expect(await inSpace()).toEqual([]);
 
       child.stdin.write('What is the locker code in ./notes.txt?\n');
       await untilClosed(2, 2);
       child.stdin.write('Put the locker code from ./notes.txt in a new file and send me that file.\n');
       await untilClosed(3, 3);
+      // The two attachments, each copied with its message into a folder of its own (applications R81a).
+      // Only these: the agent may name its own new file notes.txt too.
+      const copied = (await inSpace()).filter((path) => path.startsWith('/channel/upload-'));
+      expect(copied.map((path) => path.replace(/[0-9a-f]{16}/, '<id>'))).toEqual([
+        '/channel/upload-<id>/notes.txt',
+        '/channel/upload-<id>/notes.txt',
+      ]);
+      expect(new Set(copied).size).toBe(2);
       child.stdin.end();
       code = await exited;
     } finally {
@@ -168,16 +172,11 @@ describe('files through an interactive session, on the real model (agent-files A
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     }
 
-    // The two attachments, each into a folder of its own; the bare name made none.
-    const attached = [
-      ...out.matchAll(
-        /^(?:› )?attached \.\/notes\.txt as (\/channel\/upload-[0-9a-f]{16}\/notes\.txt) \(\d+ bytes\)$/gm,
-      ),
-    ];
-    expect(attached.map((m) => m[1])).toHaveLength(2);
+    // The two attachments, each said; the bare name made none.
+    const attached = [...out.matchAll(/^(?:› )?attached \.\/notes\.txt \(\d+ bytes\)$/gm)];
+    expect(attached).toHaveLength(2);
     const firstAttached = present(attached[0], 'attached[0]');
     const secondAttached = present(attached[1], 'attached[1]');
-    expect(firstAttached[1]).not.toBe(secondAttached[1]);
 
     // Line 1: nothing printed before line 2 was sent holds the code.
     const line1 = out.slice(0, firstAttached.index);

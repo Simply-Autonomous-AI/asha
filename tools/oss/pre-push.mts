@@ -1,4 +1,4 @@
-// The export repository's pre-push hook (docs/plans/oss-release.md R35, A26): every push is refused unless the release
+// The export repository's pre-push hook (docs/plans/archive/oss-release.md R35, A26): every push is refused unless the release
 // plan's Status table — read from the internal repository, at the path the hook records — holds the three owner-side
 // gate rows `gate G1`, `gate G2` and `gate G3`, each with a date, and a row `publish consent` dated the day of the push
 // and naming the version being pushed. The hook is a guard against a mistake, not against a person: `--no-verify` skips

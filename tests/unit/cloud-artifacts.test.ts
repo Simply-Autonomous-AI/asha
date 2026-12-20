@@ -12,6 +12,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { AGREEMENT_NUMBER, storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import {
   addressProblem,
   type ArtifactCloud,
@@ -39,7 +40,7 @@ import {
   type RemoveAnswer,
 } from '../../src/daemon/cloud/artifacts.js';
 import type { RelayedMessage } from '../../src/daemon/cloud/channel-content.js';
-import { AGREEMENT_NUMBER, type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
+import { type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
 import type { Grant } from '../../src/daemon/cloud/relay-api.js';
 import { FRAME_KINDS, kindOf, registryProblems } from '../../src/daemon/cloud/relay-frames.js';
 import type { ThumbnailInput, ThumbnailResult } from '../../src/daemon/cloud/thumbnail.js';
@@ -104,7 +105,7 @@ const GRANT_USER = `c${'b'.repeat(31)}`;
 const AGREED_CHANNELS: ChannelSettings = {
   hostId: 'h',
   mode: 'on',
-  agreement: { number: AGREEMENT_NUMBER, at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
+  agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
   user: 'alice',
 };
 const ON: StorageInputs = {
@@ -711,6 +712,10 @@ describe('bounds, tries and 429s (R5, R6, R8, R35, A4)', () => {
     expect(w.s3.aborted).toBe(0);
     await w.clock.advance(1_000);
     expect(w.s3.aborted).toBe(1);
+    expect(w.logger.entries.find((each) => each.event === 'cloud.artifact_try_failed')?.fields).toMatchObject({
+      code: 'put_failed',
+      why: 'the PUT made no progress for 60 s',
+    });
     w.uploader.stop();
   });
 
@@ -737,6 +742,16 @@ describe('bounds, tries and 429s (R5, R6, R8, R35, A4)', () => {
       size: 3,
       outcome: 'failed',
     });
+    // Each failed try says why, and the file given up is an error of its own (§11): nothing else records the loss.
+    const tried = { code: 'put_failed', why: 'S3 answered 500' };
+    expect(
+      w.logger.entries
+        .filter((each) => each.level !== 'info')
+        .map(({ level, event, fields }) => [level, event, fields['code'], fields['why'], fields['error']]),
+    ).toEqual([
+      ...Array.from({ length: 4 }, () => ['warn', 'cloud.artifact_try_failed', tried.code, tried.why, undefined]),
+      ['error', 'cloud.artifact_upload_failed', undefined, undefined, new Error('put_failed: S3 answered 500')],
+    ]);
     w.uploader.stop();
   });
 
@@ -1196,7 +1211,7 @@ describe("a session's list and reupload (R7, R29, R31, R39, A5)", () => {
   });
 });
 
-describe('the owner deletes and renames a record (docs/plans/files-delete-rename.md R11 to R13; A3 to A5)', () => {
+describe('the owner deletes and renames a record (docs/plans/archive/files-delete-rename.md R11 to R13; A3 to A5)', () => {
   const owner = { sid: 'so', role: 'owner' as const, cal: 'a'.repeat(40) };
   const OFF: StorageInputs = { ...ON, stageArtifacts: false };
   const A = idOf(1);

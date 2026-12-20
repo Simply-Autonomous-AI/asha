@@ -1,5 +1,5 @@
 // npm run demos:record [pNN | dNN …] (docs/plans/archive/demo-videos.md R1, R5, R12): records each named demo, or every demo of
-// the manifest in catalogue order — the patterns, then the product-team demos (docs/plans/nonneural-3d-modeler.md R21) — one at
+// the manifest in catalogue order — the patterns, then the product-team demos (docs/plans/archive/nonneural-3d-modeler.md R21) — one at
 // a time: its agent-suite file (a product-team demo's first, `suite`) run alone with ASHA_RECORD_DIR set, so its recorder
 // (tests/agents/patterns/recorder.ts) takes the frames beside the real run — then encodes each recording once, under
 // its own hold of the agent-suite lock, and promotes the video to docs/patterns/videos/ only when nothing refuses it.

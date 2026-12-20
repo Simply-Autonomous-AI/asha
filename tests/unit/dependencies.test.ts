@@ -457,14 +457,15 @@ describe('the dependency guard (R8)', () => {
   });
 
   it("reads every committed Dockerfile outside tests/ the public export ships: the agents' images, the module plugins' and the harness images'", () => {
-    // The ones the export leaves out, the film crew's image and a dated probe's pack image, are
-    // tests/unit/dependencies-tree.test.ts's (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
+    // Chat's and its scripted twin's ship since Chat's hold was emptied (docs/plans/chat.md T28). The ones the export leaves
+    // out, the film crew's image and a dated probe's pack image, are tests/unit/dependencies-tree.test.ts's (docs/plans/archive/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
     expect(Object.keys(readInputs().dockerfiles).filter(shipsPublicly).sort(byCodeUnit)).toEqual([
       'harness-images/egress-proxy/Dockerfile',
       'harness-images/module-base/Dockerfile',
       'harness-images/plugin-base/Dockerfile',
       'harness-images/python-base-3.13/Dockerfile',
       'harness-images/python-base-3.14/Dockerfile',
+      'images/chat/Dockerfile',
       'images/coding-team-director/Dockerfile',
       'images/coding-team-member/Dockerfile',
       'images/coding/Dockerfile',
@@ -472,6 +473,9 @@ describe('the dependency guard (R8)', () => {
       'images/image-generation-director/Dockerfile',
       'images/memory/Dockerfile',
       'images/model-training-director/Dockerfile',
+      'images/suite-app-chat/Dockerfile',
+      'images/suite-app-counter/Dockerfile',
+      'images/suite-app-notes/Dockerfile',
       'images/suite-app-stage/Dockerfile',
       'images/suite-coding-team-member/Dockerfile',
       'images/suite-coding/Dockerfile',

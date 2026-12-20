@@ -16,10 +16,14 @@ export default defineConfig(
     // Not linted: what .gitignore keeps out of git (dependencies, build output, scratch); .claude/, where agents keep
     // their own whole checkouts, and .qa/, the sdlc reviews' runs, both kept out by .git/info/exclude; and
     // evals/probes/, the dated probes kept byte for byte as they ran, the record their plans cite, with the copies of
-    // them that shipped tests read (tests/fixtures/probes/, tests/fixtures/README.md).
+    // them that shipped tests read (tests/fixtures/probes/, tests/fixtures/README.md); and src/app-shell/vendor/, the
+    // A2UI renderer the website built, a minified bundle kept byte for byte with its licences, record and hand-written
+    // declarations (the widget design's section 8, R154), which tests/unit/a2ui-vendor.test.ts holds to its record and
+    // to the compiler, and beside which every file is linted.
     ignores: [
       'node_modules/**',
       'dist/**',
+      'dist-fixtures/**',
       'build/**',
       'coverage/**',
       '.tmp/**',
@@ -29,6 +33,7 @@ export default defineConfig(
       '.qa/**',
       'evals/probes/**',
       'tests/fixtures/probes/**',
+      'src/app-shell/vendor/**',
     ],
   },
 
@@ -45,7 +50,7 @@ export default defineConfig(
     languageOptions: {
       parserOptions: {
         // The four programs `npm run typecheck` checks: the Node one, the portal's page, the applications' pages
-        // (docs/plans/applications.md, Version 1) and the pages' DOM tests.
+        // (docs/plans/archive/applications.md, Version 1) and the pages' DOM tests.
         project: ['./tsconfig.json', './tsconfig.portal.json', './tsconfig.apps.json', './tsconfig.dom-tests.json'],
         tsconfigRootDir: import.meta.dirname,
       },
@@ -104,7 +109,7 @@ export default defineConfig(
   {
     // A project rule, beyond the presets: AbortSignal.timeout throws ERR_OUT_OF_RANGE on a fractional delay, and a
     // bound computed from a high-resolution clock is fractional, so the website's open of an application failed on Prod
-    // on 2026-12-04 (docs/plans/applications.md, Version 1). boundedSignal (src/shared/abort.ts) rounds a bound up and
+    // on 2026-12-04 (docs/plans/archive/applications.md, Version 1). boundedSignal (src/shared/abort.ts) rounds a bound up and
     // refuses a bad one; it is the one caller. Not the tests, which spy on and bound by it directly, nor modules/, whose
     // drop-in modules import nothing of the harness and bound by an integer constant.
     files: ['**/*.{ts,mts,cts,js,mjs,cjs}'],
@@ -122,7 +127,7 @@ export default defineConfig(
   },
   {
     // These two implement and test the docs' gap marker, so they name it (its test moved with the plans' checks into
-    // docs-plans.test.ts, docs/plans/oss-release.md R2).
+    // docs-plans.test.ts, docs/plans/archive/oss-release.md R2).
     files: ['tools/docs/render.mts', 'tests/unit/docs-plans.test.ts'],
     rules: { 'sonarjs/todo-tag': 'off' },
   },

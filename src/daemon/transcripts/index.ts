@@ -38,6 +38,7 @@ import type {
 } from '../../shared/protocol.js';
 import { jsonVisible } from '../../shared/visible.js';
 import type { Logger } from '../log.js';
+import { formsWhenChanged } from '../modules/redact.js';
 import { writePrivateFileSync } from '../private-file/index.js';
 
 /** Files dated more than this many days before today are deleted (R5 (b)), so at most 15 a channel exist. */
@@ -54,6 +55,9 @@ const DEEP_MARKER = `[transcript cut: nested deeper than ${String(MAX_DEPTH)}]`;
 const REDACTED = '[redacted]';
 
 const FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+
+/** How many erased conversations a writer remembers, newest first (R53): ids are never reused, so an old one is no loss. */
+const ERASED_CONVERSATIONS_KEPT = 1_000;
 
 /** `logs/transcripts/` in a home's logs folder. */
 export function transcriptsDir(logsDir: string): string {
@@ -87,6 +91,8 @@ export interface ModelExchange {
   readonly channel: string;
   readonly conversation: string;
   readonly user: string;
+  /** The thread of the conversation's messages, when they have one (chat step 11, R53): what an erase of that thread matches. */
+  readonly thread?: string;
   readonly handle: string;
   readonly recipe: string;
   readonly model: string;
@@ -107,6 +113,8 @@ export interface ModuleCallRecord {
   readonly channel: string;
   readonly conversation: string;
   readonly user: string;
+  /** The thread of the conversation's messages, when they have one (chat step 11, R53). */
+  readonly thread?: string;
   readonly handle: string;
   /** The call's `tool_start` id. */
   readonly call: string;
@@ -138,6 +146,8 @@ export interface ConversationEnded {
   readonly channel: string;
   readonly conversation: string;
   readonly user: string;
+  /** The thread of the conversation's messages, when they have one (chat step 11, R53). */
+  readonly thread?: string;
   readonly reason: ConversationErrorReason;
   readonly detail: string;
 }
@@ -280,6 +290,142 @@ export interface TranscriptArchive {
   remove(selector: { readonly all: true } | { readonly channel: string }): readonly TranscriptChannel[];
   /** Removes `user`'s lines from every file of the channel (R6 (c)). */
   eraseUser(channel: string, user: string): { readonly lines: number; readonly bytes: number };
+  /**
+   * Removes the lines of `user`'s `thread` from every day file of the channel (chat step 11, R14, R53, R54): a line that
+   * parses, whose `user` and `thread` are these, and no other (a line with no `thread`, one that does not parse, a torn
+   * last line, and one that holds the thread's id only in a text all stay), and each system prompt of the user that no
+   * line left in its file refers to. Answers a promise and gives the event loop its turn between day files; each file is
+   * read, filtered and replaced in one turn, so no line written meanwhile is lost. A file that cannot be erased is told
+   * after the others are done, as {@link ThreadEraseFailed}. `open` are the conversations of that user and thread the
+   * caller holds now, which a writer stops writing lines of (R53).
+   */
+  eraseThread(
+    channel: string,
+    user: string,
+    thread: string,
+    open?: readonly string[],
+  ): Promise<{ readonly lines: number; readonly bytes: number }>;
+}
+
+/** What an erase of a thread did to one channel's files before it failed in some: the counts, never the thread or the user. */
+export class ThreadEraseFailed extends Error {
+  constructor(
+    /** The files that could not be erased, by name, each with its cause. */
+    readonly failures: readonly { readonly file: string; readonly error: unknown }[],
+    /** How many day files the channel had. */
+    readonly files: number,
+    /** What the others lost: the lines and bytes erased from the files that could be. */
+    readonly erased: { readonly lines: number; readonly bytes: number },
+  ) {
+    super(
+      `the erase failed in ${String(failures.length)} of ${String(files)} files; ${String(erased.lines)} lines were erased from the others`,
+    );
+    this.name = 'ThreadEraseFailed';
+  }
+
+  get failed(): number {
+    return this.failures.length;
+  }
+}
+
+/** What an erase of a thread lets its caller see and say while it runs; every part is optional. */
+interface EraseHooks {
+  /** Told, in the turn that reads a file and before it is replaced, the conversations of the lines it removes. */
+  readonly found?: (conversations: ReadonlySet<string>) => void;
+  /** Whether a conversation began after the erase did, so its lines stay. */
+  readonly spared?: (conversation: string) => boolean;
+  /** Told once a file is replaced, or its replace has ended in an error — the file may be changed either way — in the same turn. */
+  readonly replaced?: () => void;
+}
+
+/** A line's JSON object, or undefined for a line that is no JSON or not an object (a torn line). */
+function parsedLine(line: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The shas of the system prompts a model exchange's request refers to. */
+function promptsReferred(line: Record<string, unknown>): string[] {
+  const messages = (line['request'] as { readonly messages?: unknown } | undefined)?.messages;
+  if (!Array.isArray(messages)) return [];
+  return (messages as readonly { readonly role?: unknown; readonly prompt?: unknown }[])
+    .filter((m) => m.role === 'system' && typeof m.prompt === 'string')
+    .map((m) => m.prompt as string);
+}
+
+/** What a day file is once a thread is erased from it: its text, the lines removed and the conversations they were of. */
+interface ThreadErasure {
+  readonly text: string;
+  readonly lines: number;
+  readonly conversations: ReadonlySet<string>;
+}
+
+/**
+ * `text` without the lines of `user`'s `thread`, and without each system prompt of `user` that no kept line refers to.
+ * Every other line is as it was, byte for byte, the last one without a line feed if it had none. A line is parsed to decide
+ * it and what it decided is all that is kept of it — a flag, and the prompt a kept line refers to — never the parsed line,
+ * so a file of the largest size holds its lines and their flags and no more (fix round 1).
+ */
+function withoutThread(
+  text: string,
+  user: string,
+  thread: string,
+  spared: (conversation: string) => boolean,
+): ThreadErasure {
+  const all = text.split('\n');
+  const terminated = all.at(-1) === '';
+  if (terminated) all.pop();
+  // A line that holds the thread's id, as JSON writes it, is the only one that can be of that thread: the rest are not parsed.
+  const needle = JSON.stringify(thread).slice(1, -1);
+  const conversations = new Set<string>();
+  const removed = all.map((line) => {
+    if (!line.includes(needle)) return false;
+    const json = parsedLine(line);
+    if (json?.['user'] !== user || json['thread'] !== thread) return false;
+    const conversation = json['conversation'];
+    if (typeof conversation !== 'string') return true;
+    if (spared(conversation)) return false;
+    conversations.add(conversation);
+    return true;
+  });
+  if (!removed.includes(true)) return { text, lines: 0, conversations };
+  const orphaned = orphanedPrompts(all, removed, user);
+  // Every kept line ends with its line feed, but the last line of the file when the file ended without one.
+  const kept = (line: string, at: number): string => (!terminated && at === all.length - 1 ? line : `${line}\n`);
+  const data = all.map((line, at) => (removed[at] === true || orphaned.has(at) ? '' : kept(line, at))).join('');
+  const lines = removed.filter(Boolean).length + orphaned.size;
+  return { text: data, lines, conversations };
+}
+
+/**
+ * The positions of `user`'s system prompts that no kept line refers to: only a line that can be a system prompt or can refer
+ * to one is parsed, and of it only the prompt's sha, the position and the shas it refers to are kept.
+ */
+function orphanedPrompts(all: readonly string[], removed: readonly boolean[], user: string): Set<number> {
+  const mayBePrompt = (line: string): boolean => line.includes('"type":"system_prompt"') || line.includes('"prompt":"');
+  const referred = new Set<string>();
+  const prompts = new Map<number, string>();
+  all.forEach((line, at) => {
+    if (removed[at] === true || !mayBePrompt(line)) return;
+    const json = parsedLine(line);
+    if (json?.['user'] !== user) return;
+    promptsReferred(json).forEach((sha) => referred.add(sha));
+    if (json['type'] === 'system_prompt') prompts.set(at, String(json['sha256']));
+  });
+  return new Set([...prompts.entries()].filter(([, sha]) => !referred.has(sha)).map(([at]) => at));
+}
+
+/** The event loop's turn: what runs from its queue runs before this resolves. */
+function eventLoopTurn(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 /** A user's lines: those whose `user` is theirs, and any line that does not parse, which cannot be shown not to be (R6 (c)). */
@@ -350,6 +496,63 @@ export class TranscriptFolder implements TranscriptArchive {
       bytes += Buffer.byteLength(text, 'utf8') - Buffer.byteLength(data, 'utf8');
       this.props.files.replace(file, data);
     }
+    return { lines, bytes };
+  }
+
+  /** {@link TranscriptArchive.eraseThread}, offline: no writer is writing, so nothing is told of it. */
+  eraseThread(
+    channel: string,
+    user: string,
+    thread: string,
+  ): Promise<{ readonly lines: number; readonly bytes: number }> {
+    return this.eraseThreadWith(channel, user, thread, {});
+  }
+
+  /** A day file's text, or undefined when the file is gone; any other failure to read it throws. */
+  private readOrGone(file: string): string | undefined {
+    try {
+      return this.props.files.read(file);
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /** The erase of a thread, one day file a turn of the event loop, its hooks told as each file is read and replaced. */
+  async eraseThreadWith(
+    channel: string,
+    user: string,
+    thread: string,
+    hooks: EraseHooks,
+  ): Promise<{ readonly lines: number; readonly bytes: number }> {
+    const days = this.dayFiles(channel);
+    const failures: { file: string; error: unknown }[] = [];
+    let lines = 0;
+    let bytes = 0;
+    for (const [i, day] of days.entries()) {
+      if (i > 0) await eventLoopTurn();
+      const file = join(this.channelDir(channel), day);
+      try {
+        // Read, filtered and replaced with nothing between them but this function's own code: no line is written meanwhile.
+        const text = this.readOrGone(file);
+        // A file that went between the listing and the read has nothing left to erase (a reset, a rotation).
+        if (text === undefined) continue;
+        const erased = withoutThread(text, user, thread, hooks.spared ?? (() => false));
+        if (erased.lines === 0) continue;
+        hooks.found?.(erased.conversations);
+        try {
+          this.props.files.replace(file, erased.text);
+        } finally {
+          // However the replace ended: one that threw after the swap has changed the file as much as one that did not.
+          hooks.replaced?.();
+        }
+        lines += erased.lines;
+        bytes += Buffer.byteLength(text, 'utf8') - Buffer.byteLength(erased.text, 'utf8');
+      } catch (error) {
+        failures.push({ file, error });
+      }
+    }
+    if (failures.length > 0) throw new ThreadEraseFailed(failures, days.length, { lines, bytes });
     return { lines, bytes };
   }
 }
@@ -464,10 +667,25 @@ export class TranscriptWriter implements TranscriptSink, TranscriptArchive {
   private readonly days = new Map<string, ChannelDay>();
   /** Every transcript file's bytes together, once measured. */
   private total: number | undefined;
-  private pattern: { readonly key: string; readonly regexp: RegExp | undefined } = { key: '', regexp: undefined };
+  private pattern: { readonly forms: readonly string[] | undefined; readonly regexp: RegExp | undefined } = {
+    forms: undefined,
+    regexp: undefined,
+  };
+  /** The forms of the secrets held now, made again only when they change. */
+  private readonly forms: () => readonly string[];
+  /** The conversations whose thread was erased, by channel and id, oldest first: no later line of theirs is written (R53). */
+  private readonly erased = new Set<string>();
+  /** The erases of a thread under way: a conversation that begins meanwhile is not of what they erase (R54). */
+  private readonly erasing = new Set<{
+    readonly channel: string;
+    readonly user: string;
+    readonly thread: string;
+    readonly spared: Set<string>;
+  }>();
 
   constructor(private readonly props: TranscriptWriterProps) {
     this.folder = new TranscriptFolder({ dir: props.dir, files: props.files });
+    this.forms = formsWhenChanged(() => props.secrets());
   }
 
   /** At daemon startup: the folder 0700, retention for today, and the total measured. */
@@ -486,24 +704,33 @@ export class TranscriptWriter implements TranscriptSink, TranscriptArchive {
   }
 
   channelEvent(channel: string, event: WatchEvent): void {
-    if (event.type === 'message') this.write(channel, () => [messageLine(event.message)]);
-    else if (event.type === 'agent_joined')
+    if (event.type === 'message') {
+      // A presence status belongs to no conversation, so no erase of a thread reaches it.
+      const { message } = event;
+      this.write(channel, () => [messageLine(message)], undefined, message.conversation === null ? undefined : message);
+    } else if (event.type === 'agent_joined')
       this.write(channel, () => [{ type: 'agent_joined', channel, agent: event.agent }]);
     else if (event.type === 'agent_left')
       this.write(channel, () => [{ type: 'agent_left', channel, agent: event.agent, detail: event.detail }]);
   }
 
   conversationEnded(ended: ConversationEnded): void {
-    this.write(ended.channel, () => [
-      {
-        type: 'conversation_ended',
-        channel: ended.channel,
-        conversation: ended.conversation,
-        user: ended.user,
-        reason: ended.reason,
-        detail: ended.detail,
-      },
-    ]);
+    this.write(
+      ended.channel,
+      () => [
+        {
+          type: 'conversation_ended',
+          channel: ended.channel,
+          conversation: ended.conversation,
+          user: ended.user,
+          ...(ended.thread === undefined ? {} : { thread: ended.thread }),
+          reason: ended.reason,
+          detail: ended.detail,
+        },
+      ],
+      undefined,
+      ended,
+    );
   }
 
   modelExchange(exchange: ModelExchange): void {
@@ -535,29 +762,36 @@ export class TranscriptWriter implements TranscriptSink, TranscriptArchive {
       (day) => {
         for (const key of fresh) day.prompts.add(key);
       },
+      exchange,
     );
   }
 
   moduleCall(call: ModuleCallRecord): void {
-    this.write(call.channel, () => [
-      {
-        type: 'module_call',
-        channel: call.channel,
-        conversation: call.conversation,
-        user: call.user,
-        handle: call.handle,
-        call: call.call,
-        module: call.module,
-        tool: call.tool,
-        kind: call.kind,
-        consequential: call.consequential,
-        arguments: call.arguments,
-        outcome: call.outcome,
-        ...(call.result === undefined ? {} : { result: call.result }),
-        ...(call.detail === undefined ? {} : { detail: call.detail }),
-        durationMs: call.durationMs,
-      },
-    ]);
+    this.write(
+      call.channel,
+      () => [
+        {
+          type: 'module_call',
+          channel: call.channel,
+          conversation: call.conversation,
+          user: call.user,
+          ...(call.thread === undefined ? {} : { thread: call.thread }),
+          handle: call.handle,
+          call: call.call,
+          module: call.module,
+          tool: call.tool,
+          kind: call.kind,
+          consequential: call.consequential,
+          arguments: call.arguments,
+          outcome: call.outcome,
+          ...(call.result === undefined ? {} : { result: call.result }),
+          ...(call.detail === undefined ? {} : { detail: call.detail }),
+          durationMs: call.durationMs,
+        },
+      ],
+      undefined,
+      call,
+    );
   }
 
   channels(): readonly TranscriptChannel[] {
@@ -581,6 +815,56 @@ export class TranscriptWriter implements TranscriptSink, TranscriptArchive {
     return erased;
   }
 
+  /**
+   * {@link TranscriptArchive.eraseThread} with the writer's part (R53, R54): the conversations in `open` and every one the
+   * files show of that thread are erased and written no more, a conversation that begins while it runs is not, and what the
+   * writer knew of the channel's files is forgotten after each one is replaced (R6 (d)), so a system prompt it removed is
+   * written again. A failure is logged once for each file, by channel and name only, and told.
+   */
+  async eraseThread(
+    channel: string,
+    user: string,
+    thread: string,
+    open: readonly string[] = [],
+  ): Promise<{ readonly lines: number; readonly bytes: number }> {
+    const under = { channel, user, thread, spared: new Set<string>() };
+    this.erasing.add(under);
+    // Before the first file is read, so a late line of a conversation the caller holds is not written meanwhile.
+    this.erase(channel, open);
+    try {
+      return await this.folder.eraseThreadWith(channel, user, thread, {
+        found: (conversations) => {
+          this.erase(channel, conversations);
+        },
+        spared: (conversation) => under.spared.has(conversation),
+        replaced: () => {
+          this.forget(channel);
+          this.total = undefined;
+        },
+      });
+    } catch (error) {
+      if (error instanceof ThreadEraseFailed)
+        for (const failure of error.failures)
+          this.props.logger.error('log.transcript_erase_failed', { channel, file: failure.file, error: failure.error });
+      throw error;
+    } finally {
+      this.erasing.delete(under);
+    }
+  }
+
+  /** The conversations of `channel` whose lines are erased, remembered so no later line of theirs is written (R53). */
+  private erase(channel: string, conversations: Iterable<string>): void {
+    for (const conversation of conversations) {
+      const key = `${channel}\u0000${conversation}`;
+      this.erased.delete(key);
+      this.erased.add(key);
+    }
+    for (const oldest of this.erased) {
+      if (this.erased.size <= ERASED_CONVERSATIONS_KEPT) break;
+      this.erased.delete(oldest);
+    }
+  }
+
   /** What the writer knew of a channel's day file, forgotten once a reset or an erase changed it (R6 (d)); its drop counts kept. */
   private forget(channel: string): void {
     const day = this.days.get(channel);
@@ -598,7 +882,14 @@ export class TranscriptWriter implements TranscriptSink, TranscriptArchive {
     channel: string,
     make: (day: ChannelDay) => readonly Record<string, unknown>[],
     written?: (day: ChannelDay) => void,
+    of?: { readonly conversation: string; readonly user: string; readonly thread?: string },
   ): void {
+    // A conversation whose thread was erased writes no more (R53); one that begins during an erase of its thread stays (R54).
+    if (of !== undefined && this.erased.has(`${channel}\u0000${of.conversation}`)) return;
+    if (of !== undefined)
+      for (const under of this.erasing)
+        if (under.channel === channel && under.user === of.user && under.thread === of.thread)
+          under.spared.add(of.conversation);
     const now = this.props.clock();
     this.rollTo(utcDate(now));
     const date = present(this.date, 'transcript writer date');
@@ -658,18 +949,19 @@ export class TranscriptWriter implements TranscriptSink, TranscriptArchive {
 
   /**
    * The redaction of the secrets held now (R4): one alternation, longest first, rebuilt only when they change. Each
-   * value also as JSON escapes it, for a string field that holds JSON text (an approved call's arguments).
+   * value also in every form it takes escaped (`secretForms`: JSON's, with and without `\uXXXX`, a Python
+   * repr's, each line of a secret of many lines), for a string field that holds such text (an approved call's arguments;
+   * chat part 2, T7, security review 3).
    */
   private scrub(): Scrub {
-    const held = this.props.secrets().filter((s) => s.length > 0);
-    const escaped = held.map((s) => JSON.stringify(s).slice(1, -1));
-    const values = [...new Set([...held, ...escaped])].sort((a, b) => b.length - a.length);
-    const key = values.join('\u0000');
-    if (key !== this.pattern.key)
+    const forms = this.forms();
+    if (forms !== this.pattern.forms) {
+      const values = [...forms].sort((a, b) => b.length - a.length);
       this.pattern = {
-        key,
+        forms,
         regexp: values.length === 0 ? undefined : new RegExp(values.map(escapeRegExp).join('|'), 'g'),
       };
+    }
     return { secrets: this.pattern.regexp, binary: false, cap: this.props.fieldCapBytes };
   }
 
@@ -782,6 +1074,7 @@ function exchangeLine(exchange: ModelExchange, messages: readonly unknown[]): Re
     channel: exchange.channel,
     conversation: exchange.conversation,
     user: exchange.user,
+    ...(exchange.thread === undefined ? {} : { thread: exchange.thread }),
     handle: exchange.handle,
     recipe: exchange.recipe,
     model: exchange.model,

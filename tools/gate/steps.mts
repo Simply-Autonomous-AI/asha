@@ -1,4 +1,4 @@
-// The gate's steps (docs/plans/gate-modes.md R1, R7, R8): listed once, here; `npm run check` runs them through the runner
+// The gate's steps (docs/plans/archive/gate-modes.md R1, R7, R8): listed once, here; `npm run check` runs them through the runner
 // (gate.mts), and tests/unit/gate.test.ts asserts this list exactly.
 
 export interface GateStep {
@@ -29,6 +29,9 @@ export const STEPS: readonly GateStep[] = [
   plain('format:check', 10, true),
   plain('typecheck', 10, true),
   plain('scan:secrets', 10, true),
+  // Each image's API against its committed document and its last released one (docs/plans/chat.md R6); it loads the
+  // images' own source, so it does not wait for the build.
+  plain('api:check', 10, false),
   vitestStep('test', 'npm test --', 15),
   vitestStep('test:integration', 'npm run test:integration --', 15),
   plain('build', 10, false),
@@ -43,7 +46,7 @@ export const STEPS: readonly GateStep[] = [
 ];
 
 /**
- * The film crew's default check (docs/plans/film-crew-v2.md R3, A3): lanes 1 and 2 — the unit and contract lane and
+ * The film crew's default check (docs/plans/archive/film-crew-v2.md R3, A3): lanes 1 and 2 — the unit and contract lane and
  * the mock integration lane — and the five static checks they need to mean anything. The five static ones run at
  * once, then the unit suite, then the integration suite. `npm run check` stays the repository's gate and still runs
  * every step of STEPS.

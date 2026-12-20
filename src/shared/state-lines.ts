@@ -12,10 +12,15 @@ import type {
   StateSelector,
 } from './protocol.js';
 
+/** `, kept running by launchd (<label>)` for a server launchd started (docs/plans/archive/persistent-macos.md R11), else nothing. */
+function keptRunning(supervisor: string | undefined): string {
+  return supervisor === undefined ? '' : `, kept running by launchd (${supervisor.replace(/^launchd:/, '')})`;
+}
+
 /** `--status`'s lines for a running daemon: the daemon, each agent, each enabled metered module's spend. */
 export function statusLines(health: HealthResponse, port: number): string[] {
   return [
-    `running: pid ${String(health.pid)}, port ${String(port)}, version ${health.version}, build ${health.build}, started ${health.startedAt}`,
+    `running: pid ${String(health.pid)}, port ${String(port)}, version ${health.version}, build ${health.build}, started ${health.startedAt}${keptRunning(health.supervisor)}`,
     // The cloud modules and hosted models an agent may send data to (extension-modules R21): said only when there are any.
     ...health.agents.map((agent) => {
       const cloud = agent.cloud === undefined || agent.cloud.length === 0 ? '' : ` cloud=${agent.cloud.join(',')}`;
@@ -41,7 +46,7 @@ export function listLines(listed: StateListResponse): string[] {
   ];
 }
 
-/** The listing narrowed to what a selector names, and, for an erase, to saved memory and transcripts alone. */
+/** The listing narrowed to what a selector names, and, for an erase, to what the erase reaches. */
 export function narrowed(listed: StateListResponse, selector: StateSelector, memoryOnly: boolean): StateListResponse {
   const named = (kind: StateListResponse['assets'][number]['kind'], identity: string): boolean => {
     if ('all' in selector) return true;
@@ -67,10 +72,12 @@ export function narrowed(listed: StateListResponse, selector: StateSelector, mem
     }
   };
   // An erase removes saved memory, the user's lines of a channel's transcript (docs/plans/archive/inspectable-logs.md
-  // R6 (c)) and the user's notes file of each team on the channel (docs/plans/archive/team-notes.md R16).
+  // R6 (c)), the files they sent it that wait (docs/plans/archive/applications.md R81a) and the user's notes file of each team on the channel (docs/plans/archive/team-notes.md R16).
   const erased = (a: StateListResponse['assets'][number]): boolean =>
     (a.kind === 'agent' && a.asset === 'memory') ||
-    (a.kind === 'channel' && a.asset === 'transcript') ||
+    // A workspace the daemon's listing marks erasable (docs/plans/chat.md 5.13, ruling R197).
+    (a.kind === 'agent' && a.asset === 'workspace' && a.erasable === true) ||
+    (a.kind === 'channel' && (a.asset === 'transcript' || a.asset === 'uploads')) ||
     // A user's notes file, a corrupt one too (listed `unreadable`, its name a user's key): the erase removes it whole.
     (a.kind === 'team' && (a.asset === 'notes' || (a.asset === 'unreadable' && /\/[0-9a-f]{16}$/.test(a.identity))));
   const assets = listed.assets.filter((a) => named(a.kind, a.identity) && (!memoryOnly || erased(a)));
@@ -80,6 +87,15 @@ export function narrowed(listed: StateListResponse, selector: StateSelector, mem
     pending,
     totalBytes: assets.reduce((n, a) => n + a.bytes, 0) + pending.reduce((n, p) => n + p.bytes, 0),
   };
+}
+
+/**
+ * Whether an erase whose confirmation would list nothing still matches a saved agent workspace it keeps: the daemon
+ * then answers with its `kept` lines, and nothing is confirmed, since nothing is erased (docs/plans/chat.md 5.13,
+ * ruling R197). False means nothing saved matches at all.
+ */
+export function onlyKeptWorkspaces(listed: StateListResponse, selector: StateSelector): boolean {
+  return narrowed(listed, selector, false).assets.some((a) => a.kind === 'agent' && a.asset === 'workspace');
 }
 
 /** The selector as typed. */
@@ -111,8 +127,9 @@ export function refusalLine(reason: StateRefusalReason, detail: string, selector
 export const ERASE_CLOSED = '✗ the daemon closed the erase before it finished; see its log\n';
 
 /**
- * R16's erase, printed as it streams: each identity's outcome and the shared assets kept; `handle` returns the exit
- * code at `erase_done` (0 when every identity was erased or held nothing of the user) or at an `error`.
+ * R16's erase, printed as it streams: each identity's outcome, naming the asset erased (memory, or a workspace:
+ * docs/plans/chat.md 5.13, ruling R74), and the shared assets kept; `handle` returns the exit code at `erase_done`
+ * (0 when every identity was erased or held nothing of the user) or at an `error`.
  */
 export class ErasePrinter {
   private failed = false;
@@ -127,7 +144,7 @@ export class ErasePrinter {
     switch (event.type) {
       case 'erased':
         out.stdout(
-          `erased user ${user} from agent ${event.identity} memory (${String(event.files)} files, ${String(event.bytes)} bytes)\n`,
+          `erased user ${user} from agent ${event.identity} ${event.asset ?? 'memory'} (${String(event.files)} files, ${String(event.bytes)} bytes)\n`,
         );
         if (event.pendingMessages > 0)
           out.stdout(
@@ -135,7 +152,7 @@ export class ErasePrinter {
           );
         return undefined;
       case 'no_memory':
-        out.stdout(`no memory of user ${user} in agent ${event.identity}\n`);
+        out.stdout(`no ${event.asset ?? 'memory'} of user ${user} in agent ${event.identity}\n`);
         if (event.pendingMessages > 0)
           out.stdout(
             `erased user ${user} from agent ${event.identity} pending (${String(event.pendingMessages)} messages)\n`,
@@ -157,6 +174,11 @@ export class ErasePrinter {
       case 'transcript_erased':
         out.stdout(
           `erased user ${user} from channel ${event.channel} transcript (${String(event.lines)} lines, ${String(event.bytes)} bytes)\n`,
+        );
+        return undefined;
+      case 'uploads_erased':
+        out.stdout(
+          `erased user ${user} from channel ${event.channel} uploads (${String(event.files)} files, ${String(event.bytes)} bytes)\n`,
         );
         return undefined;
       case 'notes_erased':

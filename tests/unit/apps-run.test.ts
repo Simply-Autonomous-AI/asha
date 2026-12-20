@@ -1,15 +1,32 @@
-// The applications' control routes (docs/plans/applications.md, Version 1, R58 to R60; A43): `GET /v1/apps`,
+// The applications' control routes (docs/plans/archive/applications.md, Version 1, R58 to R60; A43): `GET /v1/apps`,
 // `GET /v1/apps/run` and `POST /v1/apps/run` through the daemon's server, with an injected launcher, agents online and
-// history; and `rosterOf`, whose reading of the image team's own roster from the tree is in its internal twin,
-// tests/unit/apps-run-tree.test.ts.
+// history; `rosterOf`, whose reading of the image team's own roster from the tree is in its internal twin,
+// tests/unit/apps-run-tree.test.ts; and `apiMemberProblem`, the check that the member an application with an API names
+// is one of its team's (docs/plans/chat.md, step 5), whose refusal is a 409 `api_member_missing` as a team not
+// installed is (step 7, R23), as is a team that lists the member more than once (R33); `teamRuns`, whether an
+// application's team has members on its channel, online or suspended for a restart; and `memberHandles`, which handles
+// of an application's API member are members of that channel, online or suspended, and none once they have left (R35);
+// and the server test harness's own API registry, which reads the harness's own channels with those two (chat step 8). The
+// local host's contract is 1.6 with eight capabilities (step 9; "Capabilities"), and the relay's answer about Image Generation is byte for
+// byte what it was at 1.4 but for the contract's minor, with no `api.call`.
 
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import type { LoadedApp } from '../../src/daemon/apps/index.js';
-import { AppRuns, historyMessage, rosterOf, type AppRunsDeps } from '../../src/daemon/apps/run.js';
+import {
+  apiMemberProblem,
+  AppRuns,
+  historyMessage,
+  memberHandles,
+  rosterOf,
+  teamRuns,
+  type AppRunsDeps,
+} from '../../src/daemon/apps/run.js';
+import { AppRequests, type AppsControl } from '../../src/daemon/cloud/app-requests.js';
 import type { AgreementOffer, LaunchEvent } from '../../src/shared/protocol.js';
 import { SseDecoder } from '../../src/shared/sse.js';
 import { ROSTER } from '../helpers/apps-roster.js';
+import { RecordingLogger } from '../helpers/fakes.js';
 import { serverHarness } from '../helpers/server-harness.js';
 
 const CHANNEL = 'app-image-generation';
@@ -72,6 +89,7 @@ function deps(f: Fixture): AppRunsDeps {
       f.launches.push({ team, channel });
       await f.launch(write);
     },
+    stopping: () => undefined,
     version: '9.9.9',
     build: 'build-1',
   };
@@ -121,13 +139,22 @@ const UP_RUN = {
 };
 
 describe('GET /v1/apps (R58, A43)', () => {
-  it('answers the contract, the six capabilities sorted, the version, the build and each application', async () => {
+  it('answers the contract, the eight capabilities sorted, the version, the build and each application', async () => {
     const h = await harness(fixture());
     const response = await h.request('/v1/apps');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      contract: { major: 1, minor: 3 },
-      capabilities: ['channels.say', 'channels.watch', 'files.attach', 'files.view', 'licences.agree', 'run.launch'],
+      contract: { major: 1, minor: 6 },
+      capabilities: [
+        'api.call',
+        'channels.say',
+        'channels.watch',
+        'files.attach',
+        'files.view',
+        'licences.agree',
+        'modules.setup',
+        'run.launch',
+      ],
       version: '9.9.9',
       build: 'build-1',
       apps: [
@@ -143,6 +170,60 @@ describe('GET /v1/apps (R58, A43)', () => {
         },
       ],
     });
+  });
+});
+
+/**
+ * What the relay answers a page that asks for the state of Image Generation (R62), as the daemon's own routes give it
+ * the relay: recorded at contract 1.4, before chat step 9 raised the minor to 5. The relay states a capability only
+ * from what the website was granted, so `api.call`, which the local host states for an application with an API, is in
+ * no answer of the relay's until step 14.
+ */
+const RELAY_ANSWER_AT_1_4 =
+  '{"rid":"r1","ok":true,"contract":{"major":1,"minor":4},"capabilities":["channels.say","channels.watch","files.attach","files.view","run.launch"],"version":"9.9.9","bundle":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","run":{"app":"image-generation","team":"image_generation","channel":"app-image-generation","up":true,"roster":[{"member":"director","entry":true,"model":"qwen3-vl-8b-instruct-q4_k_m"},{"member":"analyst","entry":false,"model":"qwen3-vl-8b-instruct-q4_k_m"},{"member":"writer","entry":false,"model":"qwen3-vl-8b-instruct-q4_k_m"},{"member":"critic","entry":false,"model":"qwen3.8-27b-q8_0"}],"tools":[{"module":"image_generation","tool":"generate","model":"hidream-i1-fast","rungs":["flux-2-klein-4b","z-image-turbo","hidream-i1-fast","z-image","chroma1-hd","qwen-image-2512","hidream-o1","hidream-i1-full"]},{"module":"image_generation","tool":"edit","model":"qwen-image-edit-2511-lightning","rungs":["omnigen-v1","longcat-image-edit","hidream-o1","joyai-image-edit","firered-image-edit-1-1","qwen-image-edit-2511-lightning","qwen-image-edit-2511"]}],"agents":[{"handle":"director-1","member":"director"},{"handle":"analyst-1","member":"analyst"},{"handle":"writer-1","member":"writer"},{"handle":"critic-1","member":"critic"}]}}';
+
+describe('what the relay says of an application (chat step 9)', () => {
+  /** The relay's answer to a `state` request for Image Generation, over the real runs, with the website's grants. */
+  async function stated(): Promise<string> {
+    const f = fixture();
+    f.online = ALL_UP;
+    const runs = new AppRuns(deps(f));
+    const control: AppsControl = {
+      apps: () => runs.list(),
+      appRun: async (slug) => {
+        const answer = await runs.run(slug);
+        return 'run' in answer
+          ? { ok: true, run: answer.run }
+          : { ok: false, status: answer.refused.status, reason: answer.refused.body.reason };
+      },
+      launchApp: () => {
+        throw new Error('a state request launches nothing');
+      },
+    };
+    const requests = new AppRequests({
+      logger: new RecordingLogger(),
+      now: () => 0,
+      control,
+      launchOn: () => Promise.resolve(true),
+      granted: () => Promise.resolve(['channels.say', 'channels.watch', 'files.attach', 'files.view']),
+      apiOn: () => false,
+    });
+    const answers: unknown[] = [];
+    await requests.handle(
+      { cal: 'owner', role: 'owner' },
+      { rid: 'r1', op: 'state', app: 'image-generation' },
+      (answer) => answers.push(answer),
+    );
+    expect(answers).toHaveLength(1);
+    return JSON.stringify(answers[0]);
+  }
+
+  it('is, for Image Generation, byte for byte what it was at 1.4 but for the contract’s minor, and states no api.call', async () => {
+    const now = await stated();
+    expect(now).toBe(RELAY_ANSWER_AT_1_4.replace('"minor":4', '"minor":6'));
+    expect(now).not.toContain('api.call');
+    expect(now).not.toContain('thread');
+    expect(now).not.toContain('"text"');
   });
 });
 
@@ -174,6 +255,152 @@ describe('rosterOf (R59, A43)', () => {
       ],
       tools: [],
     });
+  });
+});
+
+describe('the member an application names to serve its API (chat step 5)', () => {
+  const withApi = (member: string): LoadedApp => ({
+    ...APP,
+    application: { ...APP.application, api: { member, major: 1 } },
+  });
+
+  it('is fine for an application with no API, and for one that names a member of the roster', () => {
+    expect(apiMemberProblem(APP.application, ROSTER)).toBeUndefined();
+    expect(apiMemberProblem(withApi('analyst').application, ROSTER)).toBeUndefined();
+  });
+
+  it('is a problem naming the application and the member when the roster has no such member', () => {
+    expect(apiMemberProblem(withApi('artist').application, ROSTER)).toBe(
+      'the application image-generation names api member artist, which is not a member of its team',
+    );
+    // A name every object inherits is no member.
+    expect(apiMemberProblem(withApi('constructor').application, ROSTER)).toContain('constructor');
+  });
+
+  it("refuses the run and the check of an application whose member the team lacks in ready()'s manner, 409 with its reason, launching nothing (R23)", async () => {
+    const f = fixture();
+    const runs = new AppRuns({ ...deps(f), apps: () => [withApi('artist')] });
+    const refusal = {
+      status: 409,
+      body: {
+        error: 'the application image-generation names api member artist, which is not a member of its team',
+        reason: 'api_member_missing',
+      },
+    };
+    expect(await runs.run('image-generation')).toEqual({ refused: refusal });
+    expect(await runs.check('image-generation')).toEqual(refusal);
+    // A start of an application that was not checked first is a defect, and says so: it throws.
+    await expect(runs.start(withApi('artist'), () => undefined)).rejects.toThrow('names api member artist');
+    expect(f.launches).toEqual([]);
+  });
+
+  it("refuses, in the same manner, an application whose API member the roster lists more than once: two copies would each hold part of a user's data (R33)", async () => {
+    const f = fixture();
+    const critic = ROSTER.members.filter((each) => each.member === 'critic');
+    expect(critic).toHaveLength(1);
+    const twice = { ...ROSTER, members: [...ROSTER.members, ...critic] };
+    expect(apiMemberProblem(withApi('critic').application, twice)).toBe(
+      'the application image-generation names api member critic, which its team lists 2 times; exactly one agent must serve it',
+    );
+    const runs = new AppRuns({ ...deps(f), apps: () => [withApi('critic')], roster: () => Promise.resolve(twice) });
+    const refusal = {
+      status: 409,
+      body: {
+        error:
+          'the application image-generation names api member critic, which its team lists 2 times; exactly one agent must serve it',
+        reason: 'api_member_missing',
+      },
+    };
+    expect(await runs.run('image-generation')).toEqual({ refused: refusal });
+    expect(await runs.check('image-generation')).toEqual(refusal);
+    expect(f.launches).toEqual([]);
+    // Exactly once is the one that runs, and a member named by another application is not counted.
+    expect(apiMemberProblem(withApi('critic').application, ROSTER)).toBeUndefined();
+    expect(apiMemberProblem(withApi('analyst').application, twice)).toBeUndefined();
+  });
+
+  it('checks an application with no API as it always did: ready, whatever its roster', async () => {
+    const f = fixture();
+    const runs = new AppRuns({ ...deps(f), apps: () => [APP] });
+    expect(await runs.check('image-generation')).toEqual(APP);
+  });
+
+  it('serves the run of an application whose member the team has', async () => {
+    const f = fixture();
+    const runs = new AppRuns({ ...deps(f), apps: () => [withApi('critic')] });
+    const answered = await runs.run('image-generation');
+    expect('run' in answered && answered.run.team).toBe('image_generation');
+  });
+});
+
+describe('teamRuns: whether the team of an application has members on its channel (chat step 7, finding 6)', () => {
+  it('is false for a channel nothing opened and for one with no member, and true while one is there, online or suspended for its restart', async () => {
+    const h = await serverHarness({});
+    onTestFinished(() => h.close());
+    expect(teamRuns(h.channels, 'chat')).toBe(false);
+    const channel = h.channels.get('app-chat');
+    expect(teamRuns(h.channels, 'chat')).toBe(false);
+    const handle = channel.join('chat', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+    expect(teamRuns(h.channels, 'chat')).toBe(true);
+    // Another application's channel is not this one's.
+    expect(teamRuns(h.channels, 'other')).toBe(false);
+    channel.suspend(handle);
+    expect(teamRuns(h.channels, 'chat')).toBe(true);
+    channel.leave(handle, 'the team stopped');
+    expect(teamRuns(h.channels, 'chat')).toBe(false);
+  });
+});
+
+describe("memberHandles: the handles of an application's API member that are members of its channel (chat step 7, R35)", () => {
+  it('lists the member by the base of its handle, online or suspended for its restart, and no longer once it has left; another member and another application are not it', async () => {
+    const h = await serverHarness({});
+    onTestFinished(() => h.close());
+    const member = { deliver: () => undefined, deliveryTimeoutMs: 60_000 };
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([]);
+    const channel = h.channels.get('app-chat');
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([]);
+    const first = channel.join('chat', member);
+    const helper = channel.join('chat-helper', member);
+    channel.join('critic', member);
+    h.channels.get('app-other').join('chat', member);
+    // `chat-helper-1` is the member `chat-helper`, not `chat`'s: a name that begins with another's is not another's handle.
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([first]);
+    expect(memberHandles(h.channels, 'chat', 'chat-helper')).toEqual([helper]);
+    // Suspended for its restart, it is on the channel still; a restart rejoins the handle it had.
+    channel.suspend(first);
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([first]);
+    channel.rejoin(first, member);
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([first]);
+    // Left, it is none; the next to join is numbered anew, and is the one.
+    channel.leave(first, 'the team stopped');
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([]);
+    const second = channel.join('chat', member);
+    expect(second).not.toBe(first);
+    expect(memberHandles(h.channels, 'chat', 'chat')).toEqual([second]);
+  });
+});
+
+describe("the server test harness's own registry of an application's API calls (chat step 8)", () => {
+  it("reads the harness's own channels with the real teamRuns and memberHandles: a member that joined `app-chat` is a handle that serves, and a lower one is refused for", async () => {
+    const h = await serverHarness({});
+    onTestFinished(() => h.close());
+    const member = { deliver: () => undefined, deliveryTimeoutMs: 60_000 };
+    const first = h.channels.get('app-chat').join('chat', member);
+    const second = h.channels.get('app-chat').join('chat', member);
+    const agent = (handle: string): Parameters<typeof h.apiCalls.attach>[1] => ({
+      slug: 'chat',
+      channel: 'app-chat',
+      handle,
+      member: 'chat',
+      major: 1,
+      write: () => undefined,
+    });
+    // `chat-1` is a member and the lower: `chat-2` is refused for it, and `chat-1` is refused for none.
+    expect(h.apiCalls.attach('a'.repeat(64), agent(second))).toBe(`the application chat is served by ${first} already`);
+    expect(h.apiCalls.attach('b'.repeat(64), agent(first))).toBeUndefined();
+    // A call finds the team running, and an application that has no channel not.
+    expect(h.apiCalls.serving('chat')).toMatchObject({ code: 'not_running', retryable: true });
+    expect(h.apiCalls.serving('other')).toMatchObject({ code: 'not_running', retryable: false });
   });
 });
 
@@ -331,6 +558,61 @@ describe('POST /v1/apps/run (R60, A43)', () => {
     expect(f.launches).toEqual([{ team: 'image_generation', channel: CHANNEL }]);
   });
 
+  it('a launch a page asks again on its next session starts one team: while the first is at it, while another start is, and once the team is up (the web plan live-resilience R27)', async () => {
+    const f = fixture();
+    let release = (): void => undefined;
+    f.launch = async (write) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      LAUNCH_EVENTS.forEach(write);
+      f.online = ALL_UP;
+    };
+    const runs = new AppRuns(deps(f));
+    const control: AppsControl = {
+      apps: () => runs.list(),
+      appRun: () => Promise.reject(new Error('no state is read here')),
+      launchApp: (_slug, _bound, onEvent, onEnd) => {
+        void runs.start(APP, onEvent).then(() => {
+          onEnd({ ok: true });
+        });
+        return () => undefined;
+      },
+    };
+    /** A daemon's answers to its pages' requests: another one after a restart, which remembers no launch. */
+    const daemon = (): AppRequests =>
+      new AppRequests({
+        logger: new RecordingLogger(),
+        now: () => 0,
+        control,
+        launchOn: () => Promise.resolve(true),
+        granted: () => Promise.resolve([]),
+        apiOn: () => false,
+      });
+    const asker = { cal: 'owner', role: 'owner' } as const;
+    const launch = { rid: 'r1', op: 'launch', app: 'image-generation' } as const;
+    const answers: string[] = [];
+    const ask = (from: AppRequests, page: string): Promise<void> =>
+      from.handle(asker, launch, (answer) => {
+        answers.push(`${page} ${answer.ok ? 'run' : answer.reason}`);
+      });
+    const first = daemon();
+    void ask(first, 'lost session');
+    await expect.poll(() => f.launches.length).toBe(1);
+    void ask(first, 'next session');
+    // The same launch asked of a daemon that does not know it, the team's start under way by someone else's hand.
+    const second = daemon();
+    void ask(second, 'after a restart');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([f.launches.length, answers]).toEqual([1, []]);
+    release();
+    await expect.poll(() => new Set(answers)).toEqual(new Set(['next session run', 'after a restart run']));
+    expect(answers).toHaveLength(2);
+    await ask(daemon(), 'once it is up');
+    expect(answers.at(-1)).toBe('once it is up run');
+    expect(f.launches).toEqual([{ team: 'image_generation', channel: CHANNEL }]);
+  });
+
   it('a licence refusal ends the stream with licences_not_agreed and its agreement, and no run', async () => {
     const f = fixture();
     const refusal = {
@@ -419,5 +701,19 @@ describe('historyMessage (R59)', () => {
     expect(historyMessage({ ...base, conversation: 'c1' })).toBeUndefined();
     expect(historyMessage({ ...base, conversation: null, user: 'u1' })).toBeUndefined();
     expect(historyMessage({ ...base, conversation: 'c1', user: 'u1', asks: true })?.asks).toBe(true);
+  });
+
+  // chat step 9 (R17): a message of a conversation that has a thread gives it back; one that has none gives none, and a
+  // transcript line whose thread is no label is read without it, as the daemon trusts a line no more than it did.
+  it('gives the thread of a message of a conversation, and none where there is none or where it is no label', () => {
+    const line = { type: 'message', id: 'x', from: 'a', to: null, kind: 'input', text: 't', at: 'now' };
+    const inConversation = { ...line, conversation: 'c1', user: 'u1' };
+    expect(historyMessage({ ...inConversation, thread: 'week-42' })?.thread).toBe('week-42');
+    expect(historyMessage(inConversation)).not.toHaveProperty('thread');
+    for (const thread of ['', 'a b', 'a'.repeat(65), 7, null]) {
+      expect(historyMessage({ ...inConversation, thread })).not.toHaveProperty('thread');
+    }
+    // Never the key, which no transcript line holds; were one there it is not carried.
+    expect(historyMessage({ ...inConversation, key: 'send-7' })).not.toHaveProperty('key');
   });
 });

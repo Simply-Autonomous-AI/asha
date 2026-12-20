@@ -1,4 +1,4 @@
-// The Image Generation page mounted on a scripted fixture host (docs/plans/applications.md, Version 1, "The page", R70
+// The Image Generation page mounted on a scripted fixture host (docs/plans/archive/applications.md, Version 1, "The page", R70
 // to R72; A50's page half). The host records every call; its watch replays the fixture generation
 // (tests/fixtures/apps/generation.ts) when the test says. No jsdom: the apps' fake DOM (tests/fixtures/apps/app-dom.ts).
 
@@ -10,13 +10,22 @@ import type {
   Capability,
   Done,
   FileRef,
+  Mount,
   RunEvent,
   RunState,
   Shown,
 } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
 import { AGREEMENT_CLOSING } from '../../src/shared/lines.js';
-import { WAIT_ATTRIBUTE, WAIT_EVENT, WHY, mount } from '../../modules/app_image_generation/src/app.js';
+import {
+  MOVED_ATTRIBUTE,
+  WAIT_ATTRIBUTE,
+  WAIT_EVENT,
+  OPEN_HERE_COMMAND,
+  WHY,
+  mount as realMount,
+  mountImageGeneration,
+} from '../../modules/app_image_generation/src/app.js';
 import { NO_SAY } from '../../modules/app_image_generation/src/dom.js';
 import { SENTENCES } from '../../modules/app_image_generation/src/home.js';
 import { recordingContext } from '../helpers/fake-canvas.js';
@@ -44,6 +53,12 @@ import {
   ARTIST_UNTIL_MID_GENERATE,
 } from '../fixtures/apps/generation-artist.js';
 
+/**
+ * The page as the hosts mount it but for its start on opening (R285), which these cases of its other behaviours leave out:
+ * each begins from a team that is down and nothing under way. The start on opening has its own cases (app-image-page).
+ */
+const mount = mountImageGeneration({ startOnOpening: false });
+
 /** The contract's methods: no call outside these may reach the host. */
 const METHODS = ['run', 'launch', 'agree', 'watch', 'say', 'stop', 'attach', 'show', 'save'] as const;
 type Call = readonly [(typeof METHODS)[number] | 'unwatch', ...unknown[]];
@@ -63,6 +78,8 @@ interface Script {
   readonly shown?: Shown;
   /** What `save` answers; `null` for a host of contract 1.0, which has no `save`. Ok unless given. */
   readonly save?: Done<object> | null;
+  /** Who the host says the person is: the owner's user unless given (a shared person's is `c` and 31 hex characters). */
+  readonly user?: string;
 }
 
 /** A host that answers from a script and records every call, in order. */
@@ -84,7 +101,7 @@ class FixtureHost {
       capabilities: script.capabilities ?? CAPABILITIES,
       place: script.place ?? 'local',
       attachMaxBytes: 25_000_000,
-      user: USER,
+      user: script.user ?? USER,
       run: () => {
         log.push(['run']);
         if (script.refuse !== undefined)
@@ -184,12 +201,12 @@ interface Page {
   readonly unmount: () => void;
 }
 
-async function open(script: Script): Promise<Page> {
+async function open(script: Script, mounted: Mount = mount): Promise<Page> {
   const win = new AppWindow();
   const root = win.document.createElement('div');
   win.document.body.append(root);
   const fixture = new FixtureHost(script);
-  const unmount = mount(asHtml(root), fixture.host);
+  const unmount = mounted(asHtml(root), fixture.host);
   await settle();
   return { win, root, fixture, unmount };
 }
@@ -281,12 +298,14 @@ describe('the page (A50)', () => {
     };
     // Why Start is off and what turns it on; that the team is down is the pill's to say (R43 (a)).
     expect(team()).toEqual([
-      'This page may not start the team. Start it on the server.',
+      'This page may not start the team. Open it on the server, whose page may: asha --app image-generation.',
       false,
       'cmp-team off',
       'status',
     ]);
-    expect(WHY.noLaunch).toBe('This page may not start the team. Start it on the server.');
+    expect(WHY.noLaunch).toBe(
+      'This page may not start the team. Open it on the server, whose page may: asha --app image-generation.',
+    );
     expect(buttonNamed(root, 'Generate').disabled).toBe(true);
     expect(fixture.names()).toEqual(['run', 'watch']);
     // A press does nothing: the button is disabled, and the sentence above it has already said why.
@@ -305,8 +324,27 @@ describe('the page (A50)', () => {
       'Starting the team from the website is off. On the server run: asha --cloud apps on, or asha --cloud all on for every Cloud Connect feature (or start it there: asha --app image-generation).',
     );
     expect(buttonNamed(root, 'Generate').disabled).toBe(true);
+    // The switch's command, with Copy (R282).
+    const command = root.byClass('command').find((each) => !each.hidden);
+    expect([command?.byTag('pre')[0]?.textContent, command?.byTag('button').map((b) => b.textContent)]).toEqual([
+      'asha --cloud apps on',
+      ['Copy'],
+    ]);
     await start(root, 'a blue mug');
     expect(fixture.names()).toEqual(['run', 'watch']);
+  });
+
+  it('a start that fails for another reason says it, with Start the team, which starts it again (R282)', async () => {
+    const { root, fixture } = await open(
+      { run: RUN_DOWN, launch: { ok: false, reason: 'failed', detail: 'the image could not be built' } },
+      realMount,
+    );
+    expect(root.byClass('cmp-notice')[0]?.textContent).toContain(
+      'The team did not start: the image could not be built',
+    );
+    buttonNamed(root, 'Start the team').click();
+    await settle();
+    expect(fixture.names()).toEqual(['run', 'watch', 'launch', 'launch']);
   });
 
   it('with the team down and run.launch stated, Start is on and no sentence says the team is down: the pill does (R43 (a))', async () => {
@@ -364,8 +402,35 @@ describe('the page (A50)', () => {
     await start(root, 'a blue mug');
     expect(root.byTag('button').some((b) => b.textContent === 'Agree')).toBe(false);
     expect(root.byClass('cmp-notice')[0]?.textContent).toContain(WHY.agreeThere);
-    // The remedy names the server's terminal too, which needs no browser there (the completion review's M3).
-    expect(WHY.agreeThere).toContain('asha --launch team=image_generation');
+    // The remedy is the application's own command, under the words with Copy: `asha --launch team=image_generation` would
+    // bring a team up on `main`, not on the channel this page reads (the first-run review's I2).
+    expect(WHY.agreeThere).toBe(
+      'Open this application on the server once, with the command below, and agree there: its page shows the same licences and starts the team on the channel this page reads.',
+    );
+  });
+
+  it("names no launch command in any of its sentences: the application's own command alone, whose page starts the team on its channel (the first-run review's I2)", () => {
+    const sentences = [...Object.values(WHY), ...Object.values(SENTENCES)].join('\n');
+    expect(sentences).not.toContain('--launch');
+    // WHY.noLaunch is SENTENCES.offLocal; offWebsite names it too: one command, the application's own, wherever it is named.
+    expect(new Set([...sentences.matchAll(/asha --app [a-z-]+/gu)].map((m) => m[0]))).toEqual(
+      new Set(['asha --app image-generation']),
+    );
+    expect(OPEN_HERE_COMMAND).toBe('asha --app image-generation');
+  });
+
+  it('without licences.agree, gives the command that opens this application on the server, with Copy (R282)', async () => {
+    const offer: AgreementOffer = { licences: [{ title: 'Model licence', text: 'x' }], notices: [], token: 't' };
+    const { root } = await open({
+      run: RUN_DOWN,
+      capabilities: CAPABILITIES.filter((c) => c !== 'licences.agree'),
+      launch: { ok: false, reason: 'licences', detail: 'agree first', offer },
+    });
+    await start(root, 'a blue mug');
+    const command = root.byClass('cmp-notice')[0]?.byClass('command')[0];
+    expect(command?.byTag('pre')[0]?.textContent).toBe(OPEN_HERE_COMMAND);
+    expect(command?.byTag('button').map((b) => b.textContent)).toEqual(['Copy']);
+    expect(OPEN_HERE_COMMAND).toBe('asha --app image-generation');
   });
 
   it('on partly-up offers Stop, which calls stop', async () => {
@@ -2321,13 +2386,14 @@ describe('the owner’s third UX inputs (image-generation R44, 2026-12-06)', () 
   };
   const [watercolor, oil] = [promptOf('Watercolor'), promptOf('Oil painting')];
 
-  it('a second quick edit of the same upload is sent with a fresh upload, the first being spent (review CR-M1)', async () => {
+  it('a second quick edit of the same upload is sent with a fresh upload, the first being spent, on a server older than contract 1.4 (review CR-M1)', async () => {
     const { root, fixture } = await open({ run: RUN_UP });
     await attachFile(root, 'mug.png');
     pill(root, 'Watercolor').click();
     await settle();
     for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-    // The card still offers the picture, its upload already sent again, and nothing was refused.
+    // The card still offers the picture, and nothing is uploaded until the next edit is sent (2026-12-11).
+    expect(fixture.log.filter((c) => c[0] === 'attach')).toEqual([['attach', 'mug.png']]);
     expect([
       uploadCard(root).hidden,
       uploadCard(root)
@@ -2336,25 +2402,21 @@ describe('the owner’s third UX inputs (image-generation R44, 2026-12-06)', () 
     ]).toEqual([false, ['mug.png']]);
     pill(root, 'Oil painting').click();
     await settle();
-    expect(says(fixture)).toEqual([
+    expect(fixture.log.filter((c) => c[0] === 'attach' || c[0] === 'say')).toEqual([
+      ['attach', 'mug.png'],
       ['say', watercolor, { upload: 'u-1', name: 'mug.png' }],
+      ['attach', 'mug.png'],
       ['say', oil, { upload: 'u-2', name: 'mug.png' }],
     ]);
-    expect(fixture.log.filter((c) => c[0] === 'attach')).toEqual([
-      ['attach', 'mug.png'],
-      ['attach', 'mug.png'],
-      ['attach', 'mug.png'],
-    ]);
     expect(root.byClass('cmp-notice')[0]?.textContent).toBe('');
-    // Each send is answered by a fresh upload; a typed edit after them goes with the third.
+    // A typed edit after them goes with a third upload, made as it is sent.
     prompt(root).value = 'give the mug a gold rim';
     buttonNamed(root, 'Generate').click();
     await settle();
     expect(says(fixture).at(-1)).toEqual(['say', 'give the mug a gold rim', { upload: 'u-3', name: 'mug.png' }]);
     expect(root.byClass('cmp-notice')[0]?.textContent).toBe('');
-    // Sent again quietly: the live region still says the first attach, not an upload's progress.
     expect(root.byClass('attach-live')[0]?.textContent).toBe('Image attached: mug.png');
-    // Removed while its request was on its way: nothing is uploaded again, and no card comes back.
+    // Removed while its request was on its way: the request goes, nothing is uploaded again, and no card comes back.
     const removed = await open({ run: RUN_UP });
     await attachFile(removed.root, 'mug.png');
     pill(removed.root, 'Watercolor').click();
@@ -2793,10 +2855,16 @@ describe('a session lost and resumed (the owner, 2026-12-07: "the website reconn
   it('moves from Running too, a request this page sent, and the move is made once: New pressed after it stays New', async () => {
     const page = await open({ run: RUN_UP, afterSay: UNTIL_MID_GENERATE });
     await start(page.root, 'a blue mug');
-    expect(where(page)).toEqual(['#run', ['run'], false]);
+    expect([where(page), page.root.getAttribute(MOVED_ATTRIBUTE)]).toEqual([
+      ['#run', ['run'], false],
+      '1 home>run request away=0 up=1',
+    ]);
     page.fixture.emit([GAP, ...asHistory(GENERATION)]);
     await settle();
-    expect(where(page)).toEqual(['#result', ['result'], true]);
+    expect([where(page), page.root.getAttribute(MOVED_ATTRIBUTE)]).toEqual([
+      ['#result', ['result'], true],
+      '2 run>result tab-gone away=0 up=1',
+    ]);
     // Followed no more: a second request, live, shows Running, and its next step leaves the page there.
     page.fixture.emit([SECOND_ASKED]);
     expect(where(page)).toEqual(['#run', ['run'], false]);
@@ -3002,6 +3070,93 @@ describe('a session lost and resumed (the owner, 2026-12-07: "the website reconn
     expect(reads()).toBe(4);
   });
 
+  const NOT_SENT: RunEvent = {
+    type: 'error',
+    reason: 'attachment_failed',
+    detail: 'your message was not sent: the channel’s file space is full',
+  };
+  /** The line under the bar: hidden or not, its words. */
+  const barLine = (page: Page): readonly unknown[] => {
+    const line = page.root.byClass('bar-said')[0];
+    return [line?.hidden, line?.textContent];
+  };
+
+  it('says an error the server sends on the channel, on every view, until the next request is sent (a message answered as taken, whose file could not be copied; applications R81a)', async () => {
+    const page = await open({ run: RUN_UP });
+    await start(page.root, 'make it blue');
+    expect(barLine(page)).toEqual([true, '']);
+    page.fixture.emit([NOT_SENT]);
+    const words = 'Your message was not sent: the channel’s file space is full';
+    expect(barLine(page)).toEqual([false, words]);
+    // On each view, through later events, and through a read of the run that the server answers.
+    for (const hash of ['#result', '#home']) {
+      page.win.go(hash);
+      expect(barLine(page)).toEqual([false, words]);
+    }
+    // Nor is it written again, which a screen reader would hear as a second failure: its text node is the same one.
+    const line = page.root.byClass('bar-said')[0];
+    const spoken = line?.childNodes[0];
+    page.fixture.emit([{ type: 'agent_joined', agent: 'critic-2' }]);
+    await settle();
+    expect(page.fixture.names().filter((name) => name === 'run')).toHaveLength(2);
+    expect(barLine(page)).toEqual([false, words]);
+    expect([spoken !== undefined, line?.childNodes[0] === spoken]).toEqual([true, true]);
+    await start(page.root, 'make it blue');
+    expect(barLine(page)).toEqual([true, '']);
+  });
+
+  it('keeps that line while the next request is refused: nothing was sent', async () => {
+    const page = await open({ run: RUN_DOWN, launch: { ok: false, reason: 'failed', detail: 'no disk' } });
+    page.fixture.emit([NOT_SENT]);
+    await start(page.root, 'make it blue');
+    expect(page.fixture.names()).toEqual(['run', 'watch', 'launch']);
+    expect(barLine(page)[0]).toBe(false);
+  });
+
+  it('a message said not to have been sent is no longer awaited: the same words sent without a picture are no upload’s', async () => {
+    const page = await open({ run: RUN_UP });
+    const input = page.root.byClass('attach-input')[0];
+    if (input === undefined) throw new Error('no picker');
+    input.files = [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'mug.png')];
+    input.dispatch(new FakeEvent('change'));
+    for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+    await start(page.root, 'a blue mug');
+    page.fixture.emit([NOT_SENT]);
+    buttonNamed(page.root, 'New image').click();
+    await start(page.root, 'a blue mug');
+    expect(page.fixture.log.filter((c) => c[0] === 'say')).toEqual([
+      ['say', 'a blue mug', { upload: 'u-1', name: 'mug.png' }],
+      ['say', 'a blue mug'],
+    ]);
+    page.fixture.emit(GENERATION);
+    await settle();
+    // A result made from words alone offers Faster and Better; one made from an upload offers neither.
+    expect(asks(page.root).slice(0, 2).map(askWord)).toEqual(['Faster', 'Better']);
+  });
+
+  it('says the state not read before an error, and the error again once the state is read', async () => {
+    const script: { run: RunState; refuse?: string } = { run: RUN_UP };
+    const page = await open(script);
+    // As the server's own page is told when its watch ends for good (src/app-shell/local-host.ts).
+    page.fixture.emit([{ type: 'error', reason: 'refused', detail: 'this page is signed out' }]);
+    expect(barLine(page)).toEqual([false, 'This page is signed out']);
+    script.refuse = 'the server did not answer';
+    page.fixture.emit([GAP]);
+    await settle();
+    expect(barLine(page)).toEqual([false, 'The team’s state was not read: the server did not answer']);
+    delete script.refuse;
+    page.fixture.emit([GAP]);
+    await settle();
+    expect(barLine(page)).toEqual([false, 'This page is signed out']);
+  });
+
+  it('says nothing of a stream the server ended because this page fell behind: the host opens it again by itself', async () => {
+    const page = await open({ run: RUN_UP });
+    page.fixture.emit([{ type: 'error', reason: 'slow_reader', detail: 'the reader fell behind' }, GAP]);
+    await settle();
+    expect(barLine(page)).toEqual([true, '']);
+  });
+
   it('follows at a gap only what is at work then: a request answered before it moves nothing', async () => {
     const page = await open({ run: RUN_UP });
     page.fixture.emit(asHistory(GENERATION));
@@ -3009,6 +3164,112 @@ describe('a session lost and resumed (the owner, 2026-12-07: "the website reconn
     page.fixture.emit([GAP, ...asHistory(GENERATION)]);
     await settle();
     expect(where(page)).toEqual(['', ['home'], true]);
+  });
+
+  it('leaves the person on New once they attached an image or typed, a request at work ending while away (R265)', async () => {
+    const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const attached = await openedMidRun({ run: RUN_UP });
+    const input = attached.root.byClass('attach-input')[0];
+    if (input === undefined) throw new Error('no picker');
+    input.files = [new File([new Uint8Array(PNG_HEAD)], 'mug.png')];
+    input.dispatch(new FakeEvent('change'));
+    await settle();
+    attached.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect([where(attached), attached.root.byClass('attach-live')[0]?.textContent]).toEqual([
+      ['', ['home'], true],
+      'Image attached: mug.png',
+    ]);
+    // Results still holds the finished request when the person goes there.
+    tabNamed(attached.root, 'Results').click();
+    expect(view(attached.root, 'result').byTag('h1')[0]?.textContent).toBe('a blue mug');
+
+    const typed = await openedMidRun({ run: RUN_UP });
+    prompt(typed.root).value = 'a red cup';
+    prompt(typed.root).dispatch(new FakeEvent('input'));
+    typed.fixture.emit([GAP, ...asHistory(GENERATION)]);
+    await settle();
+    expect([where(typed), prompt(typed.root).value]).toEqual([['', ['home'], true], 'a red cup']);
+  });
+
+  it('takes no automatic re-upload for the person’s choice of New: after the page moved itself there, a request ending while away moves it (R265)', async () => {
+    const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const script: { run: RunState; history: readonly RunEvent[]; launch?: Done<{ readonly run: RunState }> } = {
+      run: RUN_DOWN,
+      history: asHistory(GENERATION),
+      launch: { ok: false, reason: 'failed', detail: 'no disk' },
+    };
+    const page = await open(script);
+    // The person attaches (their choice of New) and sends it: the upload is spent, as an older server's is.
+    const input = page.root.byClass('attach-input')[0];
+    if (input === undefined) throw new Error('no picker');
+    input.files = [new File([new Uint8Array(PNG_HEAD)], 'mug.png')];
+    input.dispatch(new FakeEvent('change'));
+    await settle();
+    delete script.launch;
+    await start(page.root, 'make it red');
+    // Try another from Results, the team down by the page's read: the page moves itself to New, the launch refused.
+    script.run = RUN_DOWN;
+    page.fixture.emit([{ type: 'agent_left', agent: 'director-1', detail: 'stopped' }]);
+    await settle();
+    script.launch = { ok: false, reason: 'failed', detail: 'no disk' };
+    tabNamed(page.root, 'Results').click();
+    asks(page.root)[0]?.click();
+    await settle();
+    expect(page.root.getAttribute(MOVED_ATTRIBUTE)).toBe('1 result>home team-down away=0 up=0');
+    // Generate again: the spent upload is sent again by itself, which is no choice of the person's.
+    delete script.launch;
+    script.run = RUN_UP;
+    await start(page.root, 'make it blue');
+    expect(page.fixture.log.filter((c) => c[0] === 'attach')).toEqual([
+      ['attach', 'mug.png'],
+      ['attach', 'mug.png'],
+    ]);
+    // A request at work, heard live, ends while the session was lost: the page moves, as R43 (j) says.
+    page.fixture.emit([...TWO_RESULTS.filter((e) => e.type === 'message' && e.id === 'm-0101'), SECOND_STEP]);
+    await settle();
+    page.fixture.emit([GAP, ...TWO_RESULTS]);
+    await settle();
+    expect([where(page), page.root.getAttribute(MOVED_ATTRIBUTE)]).toEqual([
+      ['#result', ['result'], true],
+      '2 home>result ended-away away=0 up=1',
+    ]);
+  });
+
+  it('follows nothing at a gap while the team is down: a request half told by the first history, its answer after the gap, moves no one (debt D405 L2)', async () => {
+    // The stage suite's run 9, S20: the page opened with the team stopped, the session lost while the history still came.
+    const page = await open({ run: RUN_DOWN });
+    prompt(page.root).value = 'left as typed';
+    const told = asHistory(GENERATION);
+    page.fixture.emit(told.slice(0, 1));
+    await settle();
+    page.fixture.emit([GAP, ...told]);
+    await settle();
+    expect([where(page), prompt(page.root).value, page.root.getAttribute(MOVED_ATTRIBUTE)]).toEqual([
+      ['', ['home'], true],
+      'left as typed',
+      null,
+    ]);
+    // Its answer told in a later replay, or its stop by the read: either way it ended while away, and moves nothing.
+    const stoppedOnly = await open({ run: RUN_DOWN });
+    stoppedOnly.fixture.emit(told.slice(0, 1));
+    stoppedOnly.fixture.emit([GAP]);
+    await settle();
+    expect(where(stoppedOnly)).toEqual(['', ['home'], true]);
+    // A live step is the team at work whatever the last read said: that request is followed, and its end moves the page.
+    const heardLive = await open({ run: RUN_DOWN });
+    heardLive.fixture.emit([...told.slice(0, 1), ...UNTIL_MID_GENERATE.slice(1).filter((e) => e.type === 'message')]);
+    await settle();
+    expect(where(heardLive)).toEqual(['', ['home'], false]);
+    heardLive.fixture.emit([GAP, ...told]);
+    await settle();
+    // The move is said on the element, with why, in a trace line's form: no request named, none of its words.
+    expect([where(heardLive), heardLive.root.getAttribute(MOVED_ATTRIBUTE)]).toEqual([
+      ['#result', ['result'], true],
+      '1 home>result ended-away away=0 up=0',
+    ]);
+    heardLive.unmount();
+    expect(heardLive.root.getAttribute(MOVED_ATTRIBUTE)).toBeNull();
   });
 
   it('moves again once the page has moved by itself since the person’s choice: two at work, one answered while away', async () => {
@@ -3019,8 +3280,11 @@ describe('a session lost and resumed (the owner, 2026-12-07: "the website reconn
     expect(where(page)).toEqual(['#run', ['run'], false]);
     page.fixture.emit([GAP, ...asHistory(GENERATION)]);
     await settle();
-    // The first is answered, the second still at work: Results, the Running tab still there.
-    expect(where(page)).toEqual(['#result', ['result'], false]);
+    // The first is answered, the second still at work: Results, the Running tab still there, one request still followed.
+    expect([where(page), page.root.getAttribute(MOVED_ATTRIBUTE)]).toEqual([
+      ['#result', ['result'], false],
+      '3 run>result ended-away away=1 up=1',
+    ]);
     expect(view(page.root, 'result').byTag('h1')[0]?.textContent).toBe('a blue mug');
   });
 
@@ -3158,5 +3422,113 @@ describe('a session lost and resumed (the owner, 2026-12-07: "the website reconn
     await settle();
     expect(where(page)).toEqual(['', ['home'], false]);
     expect(page.root.byClass('pill')[0]?.textContent).toBe('working');
+  });
+});
+
+describe('each move the page makes by itself is said on its element, with why (data-asha-moved)', () => {
+  const moved = (page: Page): string | null => page.root.getAttribute(MOVED_ATTRIBUTE);
+  /** A page whose host refuses every message, the team up: its Results hold the fixture generation. */
+  const refusingSays = async (): Promise<Page> => {
+    const win = new AppWindow();
+    const root = win.document.createElement('div');
+    win.document.body.append(root);
+    const fixture = new FixtureHost({ run: RUN_UP, history: asHistory(GENERATION) });
+    const host: ApplicationHost = {
+      ...fixture.host,
+      say: () => Promise.resolve({ ok: false, reason: 'refused', detail: 'not now' }),
+    };
+    const unmount = mount(asHtml(root), host);
+    await settle();
+    win.go('#result');
+    return { win, root, fixture, unmount };
+  };
+
+  it('says reply, opened-at-work, opened-idle, see-result, sent, not-sent and team-down, each where the page moves for it', async () => {
+    const replied = await open({ run: RUN_UP, afterSay: GENERATION });
+    await start(replied.root, 'a blue mug');
+
+    const atWork = await open({ run: RUN_UP, history: asHistory(UNTIL_MID_GENERATE) });
+
+    const idleWin = new AppWindow();
+    idleWin.location.hash = '#run';
+    const idleRoot = idleWin.document.createElement('div');
+    idleWin.document.body.append(idleRoot);
+    const idleFixture = new FixtureHost({ run: RUN_UP });
+    const idle: Page = {
+      win: idleWin,
+      root: idleRoot,
+      fixture: idleFixture,
+      unmount: mount(asHtml(idleRoot), idleFixture.host),
+    };
+    await settle();
+
+    const seeing = await open({
+      run: RUN_UP,
+      history: TWO_RESULTS.filter((e) => e.type !== 'message' || e.id !== 'm-0108'),
+    });
+    buttonNamed(seeing.root, 'See the result').click();
+
+    const retried = await onResult();
+    asks(retried.root)[0]?.click();
+    await settle();
+
+    const refused = await refusingSays();
+    asks(refused.root)[0]?.click();
+    await settle();
+
+    const down = await onResult({ run: RUN_DOWN, launch: { ok: false, reason: 'failed', detail: 'no disk' } });
+    asks(down.root)[0]?.click();
+    await settle();
+
+    expect([replied, atWork, idle, seeing, retried, refused, down].map(moved)).toEqual([
+      '2 run>result reply away=0 up=1',
+      '1 home>run opened-at-work away=0 up=1',
+      '1 run>home opened-idle away=0 up=1',
+      '2 run>result see-result away=0 up=1',
+      '1 result>run sent away=0 up=1',
+      '1 result>home not-sent away=0 up=1',
+      '1 result>home team-down away=0 up=0',
+    ]);
+  });
+});
+
+describe("the start on opening (R285) is the owner's; a shared person is offered Start the team (R284, R282)", () => {
+  const SHARED = 'c0123456789abcdef0123456789abcde';
+
+  it("starts a team that is down when the owner's page opens, once, and sends nothing", async () => {
+    const { fixture } = await open({ run: RUN_DOWN }, realMount);
+    expect(fixture.names()).toEqual(['run', 'watch', 'launch', 'run']);
+    const up = await open({ run: RUN_UP }, realMount);
+    expect(up.fixture.names()).toEqual(['run', 'watch']);
+  });
+
+  it('starts nothing for a shared person, and offers Start the team, which starts it', async () => {
+    const { root, fixture } = await open({ run: RUN_DOWN, user: SHARED }, realMount);
+    expect(fixture.names()).toEqual(['run', 'watch']);
+    expect(root.byClass('cmp-notice')[0]?.textContent).toContain(WHY.down);
+    buttonNamed(root, 'Start the team').click();
+    await settle();
+    expect(fixture.names()).toEqual(['run', 'watch', 'launch', 'run']);
+  });
+
+  it('starts nothing on a host that may not start the team', async () => {
+    const { fixture } = await open(
+      { run: RUN_DOWN, capabilities: CAPABILITIES.filter((c) => c !== 'run.launch') },
+      realMount,
+    );
+    expect(fixture.names()).toEqual(['run', 'watch']);
+  });
+
+  it('shows the licences first when the start on opening is refused for them; Agree starts the team, sending nothing', async () => {
+    const offer: AgreementOffer = { licences: [{ title: 'Model licence', text: 'x' }], notices: [], token: 't-1' };
+    const { root, fixture } = await open(
+      { run: RUN_DOWN, launch: { ok: false, reason: 'licences', detail: 'agree first', offer } },
+      realMount,
+    );
+    expect(root.byClass('cmp-notice')[0]?.textContent).toContain('Model licence');
+    buttonNamed(root, 'Agree').click();
+    await settle();
+    expect(fixture.names()).toEqual(['run', 'watch', 'launch', 'agree', 'launch']);
+    expect(fixture.log.some((call) => call[0] === 'say')).toBe(false);
   });
 });

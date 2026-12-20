@@ -1,4 +1,4 @@
-// The pure parts of A40's studio half (docs/plans/model-training-team.md R37, probe P7;
+// The pure parts of A40's studio half (docs/plans/archive/model-training-team.md R37, probe P7;
 // tests/studio/model-training-determinism.test.ts): R37's list read from the daemon's own source, as probe P7's help half
 // reads it; an engine's `--help` checked for each argument; the run model's llama-server found in `ps`; two collections
 // of one set compared item by item; and, in a run's ledger, each of the base's three readings of a served set after a

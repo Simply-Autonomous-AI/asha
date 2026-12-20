@@ -1,4 +1,4 @@
-# What `validate-evals` reads of an item of each set kind (docs/plans/model-training-team.md R30, R31; its build notes "A
+# What `validate-evals` reads of an item of each set kind (docs/plans/archive/model-training-team.md R30, R31; its build notes "A
 # written item"): whether a parsed line is an item of its kind, the tools it offers, what its `expect` names, and the
 # request a served model would be sent, as the text the base's tokenizer counts. The checks are plain yes or no: the rule
 # an item is dropped by is named by the caller, never the fault inside it, because the file for the eval side holds an id

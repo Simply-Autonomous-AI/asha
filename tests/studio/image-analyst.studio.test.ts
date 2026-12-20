@@ -1,4 +1,4 @@
-// The analyst's eval, on the studio with the real model (docs/plans/image-generation.md R27, R28; A26): the real
+// The analyst's eval, on the studio with the real model (docs/plans/archive/image-generation.md R27, R28; A26): the real
 // image_generation team launched, and each of evals/image-analyst/cases.json's cases — A26's 30, R32's of "another
 // model" and R28's placement family (as amended 2026-12-07), each also scored by its ITEM lines — a channel's history (its
 // builds' records, as the director's own recordLine gives them), its uploads, the message's attachments and the

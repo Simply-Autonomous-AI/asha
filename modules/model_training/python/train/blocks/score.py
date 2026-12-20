@@ -1,4 +1,4 @@
-# The `score` block (docs/plans/model-training-team.md R30, R34, R37; A33, A37; its build notes "The blocks"): the third
+# The `score` block (docs/plans/archive/model-training-team.md R30, R34, R37; A33, A37; its build notes "The blocks"): the third
 # step of a served measure. Given the transcripts the director collected (`transcripts`, a path of the space `measure`),
 # the frozen set (`set`, a `validate-evals` job's output) and the base (`base`, its profile), it scores each reply with no
 # model, by the profile's `toolCall` and `stop` (R37), and writes the kind's numbers and each item's pass by position.

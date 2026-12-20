@@ -1,4 +1,4 @@
-// The gate runner's real child process and file read (docs/plans/gate-modes.md R12), split from run.mts so a test can
+// The gate runner's real child process and file read (docs/plans/archive/gate-modes.md R12), split from run.mts so a test can
 // import them: run.mts ends in a top-level `await runGate(...)` and cannot be imported.
 
 import { spawn } from 'node:child_process';

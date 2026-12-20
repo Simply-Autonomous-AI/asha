@@ -1,4 +1,4 @@
-// The container runtime's extension-module operations (docs/plans/extension-modules.md R5, R6 (a), (d), R28, R30,
+// The container runtime's extension-module operations (docs/plans/archive/extension-modules.md R5, R6 (a), (d), R28, R30,
 // R34, R38): the commands ColimaRuntime runs, exactly, and the VM scripts run for real against a fake iptables.
 
 import { mkdtemp } from 'node:fs/promises';

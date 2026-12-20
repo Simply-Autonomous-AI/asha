@@ -1,9 +1,9 @@
-// packTeamResidents over a scratch tree whose pack's team names a model ladder (docs/plans/model-ladder.md R10; A10).
+// packTeamResidents over a scratch tree whose pack's team names a model ladder (docs/plans/archive/model-ladder.md R10; A10).
 // A laddered member's rung is chosen beside the pack's host environments its members grant, as the team's launch
-// chooses it (docs/plans/image-generation.md R48 (l); A77).
+// chooses it (docs/plans/archive/image-generation.md R48 (l); A77).
 // The cases over the repository's own image_generation pack — its catalogue entries, hostPackMissing (host-pack-auto-
 // install R7) and isModelCached — are in the internal host-catalogue-tree.test.ts, as the published tree does not hold
-// the pack (docs/plans/oss-release.md R12).
+// the pack (docs/plans/archive/oss-release.md R12).
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ import { packTeamResidents } from '../../src/daemon/modules/host-catalogue.js';
 import { writeFixtureLadder } from '../helpers/ladders.js';
 import type { TeamPackManifest } from '../../src/shared/modules.js';
 
-describe('packTeamResidents: a member naming a model ladder (docs/plans/model-ladder.md R10; A10)', () => {
+describe('packTeamResidents: a member naming a model ladder (docs/plans/archive/model-ladder.md R10; A10)', () => {
   const GIB = 2 ** 30;
   const machine = { hwMemsizeBytes: 96 * GIB, colimaGiB: 9, otherVmsGiB: 0 };
   const manifest = { id: 'pack_x', kind: 'TeamPack', files: {} } as unknown as TeamPackManifest;

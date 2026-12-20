@@ -1,4 +1,4 @@
-// Installing and removing the decision model (docs/plans/decider-tool.md R2, R3, R15, R15b; the owner's answers of
+// Installing and removing the decision model (docs/plans/archive/decider-tool.md R2, R3, R15, R15b; the owner's answers of
 // 2026-10-02, record `decider-runtime-install` (b), "Only by an explicit command", and 2026-10-03, record
 // `decider-remove-python` (a), "Leave Python installed"). Both run in the CLI's own process, never in the daemon: the
 // daemon never runs pip or `-m venv`, nor writes the decider's folders. Every part is written to a name nobody else
@@ -18,7 +18,7 @@ import { CommandNotFound, type CommandRunner } from '../process/index.js';
 import { DeciderFailed } from './contract.js';
 import { DECIDER_PYTHON, DECIDER_PYTHON_FORMULA, type DeciderLayout } from './layout.js';
 
-/** Bound on `-m venv`, on pip, and the lock's packages: the shared venv code (docs/plans/nonneural-3d-modeler.md R7 moved it). */
+/** Bound on `-m venv`, on pip, and the lock's packages: the shared venv code (docs/plans/archive/nonneural-3d-modeler.md R7 moved it). */
 import { createVenvWithLock, lockedPackages, PIP_TIMEOUT_MS, VENV_TIMEOUT_MS } from '../python/venv.js';
 
 export { lockedPackages, PIP_TIMEOUT_MS, VENV_TIMEOUT_MS };

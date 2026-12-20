@@ -1,4 +1,4 @@
-// The director's deliveries, wired to its turns (docs/plans/model-training-team.md R4, R24, R25, R29, R33; Answered
+// The director's deliveries, wired to its turns (docs/plans/archive/model-training-team.md R4, R24, R25, R29, R33; Answered
 // 47, 51 and 53): what a delivery is — a hand-off to the next step, a gather answering a consult, or a user's message
 // `messageTurn` reads — and the turns' ports over the SDK's context, the channel's space and the spaces the director
 // mounts. Each delivery reads the ledger and does one step (`turns.ts`); a user's `continue` the director accepts is

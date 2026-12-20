@@ -1,4 +1,4 @@
-// The agent suite's dataset host (tests/helpers/dataset-host.ts; docs/plans/model-training-team.md A31, D307): a
+// The agent suite's dataset host (tests/helpers/dataset-host.ts; docs/plans/archive/model-training-team.md A31, D307): a
 // loopback server answering the requests the real DatasetStager makes — the search, the repository's revision, the tree
 // listing and each file's resolve — from the twin's table (DATASET_HOSTS), so the suite's `preparation` case stages
 // through the daemon's own routes with no network. Each test runs the real stager against a host it serves; the

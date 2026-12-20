@@ -1,8 +1,8 @@
-// The licence agreement's known items (src/daemon/licences/index.ts; docs/plans/licence-agreement.md R2) split between
+// The licence agreement's known items (src/daemon/licences/index.ts; docs/plans/archive/licence-agreement.md R2) split between
 // the paths the public export ships and those it leaves out (tools/oss/manifest.json; tests/helpers/oss-tree.ts): a
 // model by the tracked catalogue file that defines it, a notice by its pack's folder. Shared by
 // tests/unit/agent-transcript.test.ts and its internal twin, which assert the two halves of the one table
-// (docs/plans/oss-release.md R12).
+// (docs/plans/archive/oss-release.md R12).
 
 import { basename } from 'node:path';
 

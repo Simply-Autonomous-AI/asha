@@ -1,4 +1,4 @@
-// The module side of the daemon–module framing (docs/plans/extension-modules.md R34), run inside every ToolModule's
+// The module side of the daemon–module framing (docs/plans/archive/extension-modules.md R34), run inside every ToolModule's
 // and ModelProvider's container from the module base image: newline-delimited JSON on stdin and stdout, one request
 // `{id, tool, arguments, idempotencyKey?}` per line, exactly one response `{id, ok, result | reason, detail?, usage?}`
 // per request, any number of `{id, delta}` lines before a provider's response; several requests in flight, matched

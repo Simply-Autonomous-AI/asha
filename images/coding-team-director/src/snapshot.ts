@@ -1,4 +1,4 @@
-// The coding team director's install snapshot and size sum (docs/plans/coding-team.md R36, R4, R8). The install
+// The coding team director's install snapshot and size sum (docs/plans/archive/coding-team.md R36, R4, R8). The install
 // manifest lists every ignored path under /repo with its type and mode, a file's size and sha256 and a link's target,
 // and one sha256 over that list; a folder's size is never in it, or a restored tree would never match (Q13). The
 // snapshot is a copy of the ignored paths in /director/installed/; before every command of record, and after every

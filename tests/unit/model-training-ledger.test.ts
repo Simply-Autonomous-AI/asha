@@ -1,4 +1,4 @@
-// The ledger's lines, each checked against its event's closed form (docs/plans/model-training-team.md R17, R35; its
+// The ledger's lines, each checked against its event's closed form (docs/plans/archive/model-training-team.md R17, R35; its
 // build notes' ledger.jsonl example, one line of each event below): a line that is not JSON, not an object or not of
 // its form throws naming its line, and an imported finding carries nothing but its id, key and source (A38).
 

@@ -1,4 +1,4 @@
-// The README (docs/plans/oss-release.md R18–R21; A15–A17): its sections in their order; its known limits, each by one
+// The README (docs/plans/archive/oss-release.md R18–R21; A15–A17): its sections in their order; its known limits, each by one
 // phrase; every built demo of tests/agents/patterns/demos.json, in its order, with its page's title and exactly the
 // commands its page's run block holds, and no other; its prerequisites with their numbers; a quickstart of at most five
 // commands from `git clone` to `Hello World.`; and every relative link a `.md` (or other non-HTML) file that exists,

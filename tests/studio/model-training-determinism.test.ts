@@ -1,4 +1,4 @@
-// A40's studio half (docs/plans/model-training-team.md R37, probe P7; its place mt7a's, its path mt7i's): whether a
+// A40's studio half (docs/plans/archive/model-training-team.md R37, probe P7; its place mt7a's, its path mt7i's): whether a
 // measurement call's reply depends on its own request alone, read through the harness as the director reads a served
 // set. The twin's case `served` is run through ./asha (tests/agents/model-training-twin-support.ts), so that the
 // daemon holds a `quantise` job of the director's channel that sealed the base's quantised file — the twin's copy of

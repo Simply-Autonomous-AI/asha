@@ -2,7 +2,7 @@
 // images/suite-files, which makes no model call, runs one file command per message with the real agent SDK — its
 // file tools and reply_with_files — so every byte goes through ./asha, the daemon, docker and the volume for real.
 // The fixture teams are teams/suite-files (two agents), teams/suite-files-kept (board and files persisted) and
-// teams/suite-files-sized (files persisted under an allowance: docs/plans/film-crew.md R34).
+// teams/suite-files-sized (files persisted under an allowance: docs/plans/archive/film-crew.md R34).
 // Every docker call is bounded and labelled by the daemon with this suite's home; the teardown finds no volume left.
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -433,7 +433,7 @@ describe('a channel file space in real containers (agent-files)', () => {
     withStops(2),
   );
 
-  // docs/plans/film-crew.md R32b, A18. The listing's one-shot in colima itself, as the daemon runs it
+  // docs/plans/archive/film-crew.md R32b, A18. The listing's one-shot in colima itself, as the daemon runs it
   // (ColimaRuntime.listSpace), on a live space holding the names that are options of node's own when they are not
   // after `--`: P3 (vi) and the amendment's probe ran the script by hand; this runs the runtime's own call.
   it(
@@ -527,7 +527,7 @@ describe('a channel file space in real containers (agent-files)', () => {
     withStops(1),
   );
 
-  // docs/plans/film-crew.md R34, A18. In colima, through the daemon: teams/suite-files-sized declares an allowance and
+  // docs/plans/archive/film-crew.md R34, A18. In colima, through the daemon: teams/suite-files-sized declares an allowance and
   // persists its files, so its channel is saved in increments. The append is the agent container's own user's — the
   // SDK's append_file leaves a file of at most 262,144 bytes, and the plan's 10,000,000 need the shell — as is the
   // link; `asha --stop` is the daemon's stop, and the launch after it starts a new one.

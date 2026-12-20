@@ -1,5 +1,5 @@
 // The launch memory rule as tests/unit/agents.test.ts and its internal twin, tests/unit/agents-tree.test.ts, both
-// call it (docs/plans/nonneural-3d-modeler.md R11; docs/plans/oss-release.md R12).
+// call it (docs/plans/archive/nonneural-3d-modeler.md R11; docs/plans/archive/oss-release.md R12).
 
 import { memoryRuleRefusal } from '../../src/daemon/agents/index.js';
 

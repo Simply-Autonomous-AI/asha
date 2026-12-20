@@ -1,4 +1,4 @@
-// npm run oss:check -- <commit> (docs/plans/oss-release.md R16): the whole published-tree check (tools/oss/check.mts).
+// npm run oss:check -- <commit> (docs/plans/archive/oss-release.md R16): the whole published-tree check (tools/oss/check.mts).
 // Prints each step and the run folder; exits 1 when a step fails, 2 for a usage error.
 //
 // Runs with Node's TypeScript support and the resolve hook (package.json `oss:check`).

@@ -1,4 +1,4 @@
-# The `validate-evals` block (docs/plans/model-training-team.md R14, R20, R28, R30, R31, R36; its build notes "A written
+# The `validate-evals` block (docs/plans/archive/model-training-team.md R14, R20, R28, R30, R31, R36; its build notes "A written
 # item" and "The blocks"; Answered 50, 54, 68, 70): a draft of items, a supplied set, or the items `adapt-dataset` made,
 # validated and frozen as one set. It loads no model; the base's tokenizer is read, with no weights, to count a request's
 # tokens. An item that breaks a rule is dropped, and the block names each one's id and rule in the file for the eval side

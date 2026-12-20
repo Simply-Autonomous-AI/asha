@@ -1,4 +1,4 @@
-// The agent suite's disk reading from a file (tests/helpers/disk-reading.ts; docs/plans/film-crew.md decision 63):
+// The agent suite's disk reading from a file (tests/helpers/disk-reading.ts; docs/plans/archive/film-crew.md decision 63):
 // absent, the listing's figures pass through; present, exactly its two figures; anything else rejects naming the file.
 // writeDiskReading writes the file whole or removes it, and refuses figures no disk could have.
 

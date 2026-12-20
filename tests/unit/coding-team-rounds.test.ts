@@ -1,4 +1,4 @@
-// The coding team's review rounds (docs/plans/coding-team.md R19, R20; A19 and A20 in part): each review's list of
+// The coding team's review rounds (docs/plans/archive/coding-team.md R19, R20; A19 and A20 in part): each review's list of
 // files, the check of a findings file and of the skeptic's verdicts, the consult checked and re-asked once, the
 // round's inputs watched by sha256, the open set after a round under the owner's same-finding rule, the fix sessions'
 // plan, round 3's last check, and the loop's result; and the coverage bar, each changed source file on its own, read

@@ -3,11 +3,11 @@
   "kind": "TeamPack",
   "version": "0.1.0",
   "files": {
-    "python/jobs/job.py": "bf7f88dc8d7f4601ef5a09d64f220d68d0f2f6aa6d5d48530166627132f81fa4",
+    "python/jobs/job.py": "e4d67babf879d83e38e45acfcabd30d666aa14907188ed741ff0c18c2788a780",
     "python/jobs/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/jobs/requirements.lock": "12b74df0919cfca423958778e02e50b8a034e071b470c04a152ae11f6f3c6358",
-    "stage.json": "742514ef2d9e89f3a9e0d1aed062dfc5389aefc6aeaf88a7e7ee77170a31c8d1",
-    "team.json": "b70c626502cf4dd96f6cee20163bf07d109e2d667419113c29b3ce29728fef16"
+    "stage.json": "a1f9b026737088502dabb8d1b10e799fc12b1017ddfa72b61f157f1bba5ebc74",
+    "team.json": "06292f8e0504a7ab807e50384f0382cecd8e434c5d45b5d99712b52418b6b4af"
   },
   "licence": {
     "id": "Apache-2.0",
@@ -67,6 +67,46 @@
       },
       "arguments": {},
       "required": []
+    },
+    {
+      "name": "edit",
+      "env": "jobs",
+      "description": "TEST-ONLY. The stage stub's edit (the web plan stage-e2e.md, S13: the image the person uploaded, edited): checks the image it is given is a whole PNG or JPEG, then writes edited.png, a solid picture a sixteenth of its size coloured by sha256(<its sha256>\\n<instruction>), into out; out/result.json names the input's format, size, sha256 and dimensions and the output's. Counts three steps, one a second. No model and no image library. Not resumable.",
+      "classes": [],
+      "timeoutMs": 120000,
+      "prefix": [],
+      "fixed": [],
+      "job": {
+        "gpu": false,
+        "resumable": false,
+        "diskGiB": 1,
+        "floorGiB": 1,
+        "peakGiB": 0.5
+      },
+      "arguments": {
+        "image": {
+          "type": "path",
+          "mode": "read",
+          "recursive": false,
+          "description": "The image to edit: a PNG or JPEG the user attached, /channel/upload-<16 hex>/<name>"
+        },
+        "instruction": {
+          "type": "string",
+          "pattern": "^[^-][\\s\\S]{0,1999}$",
+          "description": "What to change, 1 to 2,000 characters, as the person typed it"
+        },
+        "out": {
+          "type": "path",
+          "mode": "write",
+          "recursive": false,
+          "description": "The folder edited.png goes in: /channel/edit-<the first 16 hex of the image's sha256>"
+        }
+      },
+      "required": [
+        "image",
+        "instruction",
+        "out"
+      ]
     }
   ]
 }

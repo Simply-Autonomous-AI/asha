@@ -10,6 +10,11 @@
 import { BindingCorrupt, type BoundHost } from '../daemon/cloud/binding.js';
 import {
   AGREEMENT_NUMBER,
+  agreementAccepted,
+  storedAgreement,
+  storedAgreementText,
+} from '../daemon/cloud/agreement-number.js';
+import {
   agreementText,
   effectiveMode,
   sayUserProblem,
@@ -140,7 +145,7 @@ function loginUser(ctx: Ctx): string | undefined {
 function needsAgreement(current: ChannelSettings, mode: ChannelMode): boolean {
   return (
     mode !== 'off' &&
-    current.agreement?.number !== AGREEMENT_NUMBER &&
+    !agreementAccepted(current.agreement?.number) &&
     MODES.indexOf(mode) >= MODES.indexOf(current.mode)
   );
 }
@@ -202,12 +207,12 @@ async function agreeAgain(
   }
   ctx.stdout(`${agreementText(user)}\n`);
   const at = (): string => new Date(ctx.now()).toISOString();
-  if (agree) return { agreement: { number: AGREEMENT_NUMBER, at: at(), how: 'flag' } };
+  if (agree) return { agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: at(), how: 'flag' } };
   if (!ctx.input.isTerminal) return EXIT.usage;
   const line = await Promise.race([readAnswer(ctx.input, stop.signal), interrupted]);
   if (line === INTERRUPTED || aborted(stop.signal)) return EXIT.interrupted;
   if (line === undefined) return EXIT.failed;
-  return { agreement: { number: AGREEMENT_NUMBER, at: at(), how: 'terminal' } };
+  return { agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: at(), how: 'terminal' } };
 }
 
 /**
@@ -268,11 +273,10 @@ function modeWords(settings: ChannelSettings): string {
 function agreementWords(agreement: Agreement | null): string {
   if (agreement === null) return 'not agreed';
   const how = agreement.how === 'terminal' ? 'at the terminal' : 'with the word agree';
-  const older =
-    agreement.number === AGREEMENT_NUMBER
-      ? ''
-      : `; not the current text ${String(AGREEMENT_NUMBER)}, so channels stay off`;
-  return `${agreement.at}, text ${String(agreement.number)}, ${how}${older}`;
+  const older = agreementAccepted(agreement.number)
+    ? ''
+    : `; not the current text ${String(AGREEMENT_NUMBER)}, so channels stay off`;
+  return `${agreement.at}, text ${storedAgreementText(agreement.number)}, ${how}${older}`;
 }
 
 const WEBSITE_INDENT = ' '.repeat('website:        '.length);

@@ -1,4 +1,4 @@
-# The `influence` block (docs/plans/model-training-team.md R7, R14; its build notes "The blocks"; Answered 46, 72): which
+# The `influence` block (docs/plans/archive/model-training-team.md R7, R14; its build notes "The blocks"; Answered 46, 72): which
 # training rows push the adapted model toward which decision, with no training run — each row's first-order influence
 # on a number of the loop gate, for the defect-hunter's ablations. Made from the Pico V3 tools' `row_influence.py` at
 # their commit 5b885f55 (tools/, Apache-2.0): influence(row, metric) = -(grad loss(row) · grad metric) over the LoRA

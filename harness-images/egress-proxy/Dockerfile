@@ -1,4 +1,4 @@
-# The egress proxy (docs/plans/extension-modules.md R6, R37): the one way out of a module's network. The harness
+# The egress proxy (docs/plans/archive/extension-modules.md R6, R37): the one way out of a module's network. The harness
 # stages its build context, the compiled proxy and shared code under app/, and builds it with --network=none. It runs
 # with every capability dropped, read-only, on the home's egress bridge and on each module network.
 #

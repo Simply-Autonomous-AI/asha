@@ -1,4 +1,4 @@
-// The board: the five stages of an image and a card a request in each (docs/plans/applications.md, Version 1, "The
+// The board: the five stages of an image and a card a request in each (docs/plans/archive/applications.md, Version 1, "The
 // page", R71), from the reducer's model alone. Read is the analyst's consult, Write the writer's, Draw the artist's
 // `generate` or `edit` with its step and total (the artist alone draws, since image-generation R37, 2026-12-05), Review
 // the critic's consult with its verdict (titled Look until image-generation R38 (a), 2026-12-06; its id is still

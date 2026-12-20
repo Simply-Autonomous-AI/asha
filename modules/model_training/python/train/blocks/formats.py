@@ -1,4 +1,4 @@
-# What a file reads as (docs/plans/model-training-team.md R36; its build notes "The intake's proposal"): the readers of
+# What a file reads as (docs/plans/archive/model-training-team.md R36; its build notes "The intake's proposal"): the readers of
 # `inspect` of `input/` and of `leak`, fixed code, never a member's say. A file reads as a list of the closed formats
 # `rows`, `tool-gate-set`, `loop-gate-set`, `behaviour-set`, `tools`, `text`, `image` and `other`, by what its bytes
 # are and, for lines of JSON, by the form every line has (the Pico V3 forms the build notes give for a row, a

@@ -453,7 +453,7 @@ describe('nestedCalls in a recipe (R33)', () => {
   });
 });
 
-describe("the recipe's singleConsult (docs/plans/nonneural-3d-modeler.md R15a)", () => {
+describe("the recipe's singleConsult (docs/plans/archive/nonneural-3d-modeler.md R15a)", () => {
   const recipe = {
     id: 'designer',
     image: 'default-image',

@@ -1,4 +1,4 @@
-// A public dataset's stage (docs/plans/model-training-team.md R20, Answered 29, 30 and 36): `POST
+// A public dataset's stage (docs/plans/archive/model-training-team.md R20, Answered 29, 30 and 36): `POST
 // /agent/v1/datasets/stage` `{repo, measure}`, from a scripted member whose recipe says `datasets: true`, resolves the
 // repository's current revision on the dataset host, refuses it unless every file is a plain data file or its
 // licence file and the whole is within a call's read set (1 GiB, 10,000 files), downloads it to a staging folder,

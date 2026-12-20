@@ -1,4 +1,4 @@
-// A test home's licence agreement (docs/plans/licence-agreement.md R7): written through the production writer, with
+// A test home's licence agreement (docs/plans/archive/licence-agreement.md R7): written through the production writer, with
 // `how: "flag"`, listing every item the tree and the installed packs make known — what a user running the suite agrees
 // to by running it (the plan's question 4). No bypass of the launch's check (R3) exists: a home that has not agreed is
 // refused as a user's would be.

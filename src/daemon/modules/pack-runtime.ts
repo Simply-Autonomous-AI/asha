@@ -1,4 +1,4 @@
-// The pack's runtime steps (docs/plans/nonneural-3d-modeler.md R2 (c), R5, R7), composed for whichever caller installs a pack:
+// The pack's runtime steps (docs/plans/archive/nonneural-3d-modeler.md R2 (c), R5, R7), composed for whichever caller installs a pack:
 // the wheels downloaded by hash on the host, the environment image built `--network=none` through the runtime, the
 // download and the build skipped when colima already holds the tag; a host environment's venv, its signed bundle and
 // its models. Composed once per install; used only by a pack that declares environments. Lived in the CLI's module
@@ -87,7 +87,7 @@ export interface PackAdapters {
   /** Whether a host interpreter is installed (host-pack-auto-install R14): {@link interpreterPresent} in production. */
   readonly interpreterPresent: (path: string) => Promise<boolean>;
   /**
-   * The machine's memory and colima's allocation (docs/plans/image-generation.md R6), asked only by a pack whose host
+   * The machine's memory and colima's allocation (docs/plans/archive/image-generation.md R6), asked only by a pack whose host
    * environment has laddered commands: what its rungs' downloads are measured against.
    */
   readonly machine: () => Promise<MachineMemory>;

@@ -1,4 +1,4 @@
-// The module secret store (docs/plans/extension-modules.md R7, R32, R35): src/daemon/secrets/index.ts's every value
+// The module secret store (docs/plans/archive/extension-modules.md R7, R32, R35): src/daemon/secrets/index.ts's every value
 // for redaction and the content scan, and its refusal of a file that is not one it wrote (review of 2026-10-02, B-26).
 
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';

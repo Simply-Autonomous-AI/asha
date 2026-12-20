@@ -1,4 +1,4 @@
-// Pending approval requests (docs/plans/extension-modules.md R12 (a), (b), (e)): one per consequential call that
+// Pending approval requests (docs/plans/archive/extension-modules.md R12 (a), (b), (e)): one per consequential call that
 // reached the module-call route, held in the daemon's memory only, never sent to the module. A request expires 10
 // minutes after it is made; its id is then remembered as `expired` for 10 more minutes (at most 64 such ids, the
 // oldest dropped first) and is `unknown` after. At most 64 are pending in a daemon. Taking a request for its approval

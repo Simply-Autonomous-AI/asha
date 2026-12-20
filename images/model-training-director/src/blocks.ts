@@ -1,4 +1,4 @@
-// The fixed blocks' results as the director reads them (docs/plans/model-training-team.md R5, R10, R13, R16, R26;
+// The fixed blocks' results as the director reads them (docs/plans/archive/model-training-team.md R5, R10, R13, R16, R26;
 // its build notes "The blocks" and "out/result.json"): every block writes `out/result.json` last, and the director
 // takes nothing of a job but that result, in the closed shape of its block, and the sealed `outputs` the daemon made.
 // The notes give the common fields and the measuring blocks' example; the fields each other block adds are the lead's

@@ -1,4 +1,4 @@
-// The coding team's install route's work (docs/plans/coding-team.md R36, R35): `POST /agent/v1/workspace/install`,
+// The coding team's install route's work (docs/plans/archive/coding-team.md R36, R35): `POST /agent/v1/workspace/install`,
 // asked by the folder member of a workspace team alone, once a run, after the profile is accepted and before the
 // baseline. The daemon refuses any other token, a pack that lists no package registry, a body that is not exactly
 // {manager, inputs, timeoutMs} with a manager of the two, and a second request in the run; then it runs the install

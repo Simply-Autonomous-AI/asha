@@ -1,4 +1,4 @@
-// A data folder team's hold on its folder (docs/plans/model-training-team.md R21): one folder holds one run at a time.
+// A data folder team's hold on its folder (docs/plans/archive/model-training-team.md R21): one folder holds one run at a time.
 // A team's launch takes the folder before any container starts; each member's record joins the hold when it is made
 // and leaves it when its container is gone; the launch settles it once it is over, whole or not. The folder is given
 // back once the launch has settled and no member is left: a second launch on it is refused until then.

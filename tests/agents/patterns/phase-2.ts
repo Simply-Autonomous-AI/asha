@@ -1,4 +1,4 @@
-// The phase-2 scenarios' checkers (docs/plans/orchestration-patterns.md
+// The phase-2 scenarios' checkers (docs/plans/archive/orchestration-patterns.md
 // #demos-phase-2; docs/plans/archive/patterns-phase-2.md R3): each scenario's
 // assertions, exactly as its subsection lists them (as amended there), once.
 // The agent-suite files call them on their recorded runs;

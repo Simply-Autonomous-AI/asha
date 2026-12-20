@@ -190,7 +190,7 @@ export class LaunchView {
 
   private details(entry: CatalogRecipe | CatalogTeam): string {
     if (!('members' in entry)) {
-      // A recipe names a model or a model ladder (docs/plans/model-ladder.md R12): the launch chooses the ladder's rung.
+      // A recipe names a model or a model ladder (docs/plans/archive/model-ladder.md R12): the launch chooses the ladder's rung.
       // One naming neither is a scripted member's that names no model (stage-e2e G3).
       return `${recipeModelLine(entry)} ${entry.description}`;
     }

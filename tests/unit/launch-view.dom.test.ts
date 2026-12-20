@@ -176,7 +176,7 @@ describe('the catalogue (portal-scene-chat R14)', () => {
     ]);
   });
 
-  it('a recipe that names a model ladder is detailed Model ladder <id>. (docs/plans/model-ladder.md R12)', async () => {
+  it('a recipe that names a model ladder is detailed Model ladder <id>. (docs/plans/archive/model-ladder.md R12)', async () => {
     const p = page();
     p.client.answers.set('/v1/definitions', {
       body: { recipes: [{ id: 'coder', description: 'Codes.', model: null, modelLadder: 'coding' }], teams: [] },

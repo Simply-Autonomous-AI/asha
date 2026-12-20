@@ -1,4 +1,4 @@
-// The run's report (docs/plans/model-training-team.md R17, R3c; A16): `report.html`, drawn from the ledger alone by a
+// The run's report (docs/plans/archive/model-training-team.md R17, R3c; A16): `report.html`, drawn from the ledger alone by a
 // deterministic renderer. The same ledger gives the same bytes: nothing is read but the events, and no clock but
 // theirs. Every text a member wrote is escaped.
 

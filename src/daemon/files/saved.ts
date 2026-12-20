@@ -1,5 +1,5 @@
 // A returned file read from a persisted channel's saved files while the channel has no space in this run
-// (docs/plans/image-generation.md R39, the owner, 2026-12-06: past images stay readable across a daemon restart). A
+// (docs/plans/archive/image-generation.md R39, the owner, 2026-12-06: past images stay readable across a daemon restart). A
 // channel's space is a volume the daemon removes at every stop (agent-files R10a); a channel whose team persists its
 // files keeps them, with each returned file's id, in its promoted generation (agent-files R15, film-crew R34). Until
 // the team is launched again and its space is filled from that generation — when the space's own download answers —
@@ -8,7 +8,7 @@
 // space's download is (R12a), the last byte held until the sha256 is the record's. Nothing is written but a delete's
 // entry.
 //
-// A returned file deleted while only the saved state holds it (docs/plans/files-delete-rename.md R17): its ids, place,
+// A returned file deleted while only the saved state holds it (docs/plans/archive/files-delete-rename.md R17): its ids, place,
 // size and sha256 written to the channel's `files-deleted.json` beside `current.json`, so its ids are unknown here at
 // once, and a launch's fill leaves them out and removes the file once its archives are copied in (agents/persisted.ts
 // `savedFiles`, files/index.ts). The bytes stay in the saved generation until the team's next launch and save.
@@ -26,7 +26,7 @@ import {
   type TarHeader,
   type TarReader,
 } from '../state/index.js';
-import type { DownloadResult, DownloadSink } from './index.js';
+import { countedSink, logCutDownload, READER_ENDED, type DownloadResult, type DownloadSink } from './index.js';
 
 /** A delete from the saved state (R14, R17): as a space's, its bytes `saved` until the next launch; or why not. */
 export type SavedDeleteResult =
@@ -108,6 +108,16 @@ export class SavedDownloads {
     return false;
   }
 
+  /**
+   * The channel with no space now that saved the returned file `id`, not deleted since, or undefined: what `download`
+   * would read it from (docs/plans/chat.md, step 3: an application key's files are its own channel's). A channel whose
+   * saved state does not read is logged and passed over, as `download` passes it over.
+   */
+  async channelOf(id: string): Promise<string | undefined> {
+    if (!RETURNED_FILE_ID.test(id) || !(await this.props.state.exists())) return undefined;
+    return (await this.find(id))?.channel;
+  }
+
   /** Every returned file id the channels with no space now saved and have not deleted, and the channels that did not read. */
   private async scan(): Promise<SavedIds> {
     const { state, logger, live } = this.props;
@@ -131,9 +141,11 @@ export class SavedDownloads {
 
   /**
    * Streams the returned file `id` from the saved files of a channel that has no space now: `unknown` when no such
-   * channel saved it; `refused`, logged `files.refused`, when its saved bytes are not the record's or the read fails.
+   * channel saved it; `refused`, logged `files.refused`, when its saved bytes are not the record's or the read fails,
+   * and logged `files.download_ended` when its reader ended it, once given bytes.
    */
-  async download(id: string, sink: DownloadSink, signal?: AbortSignal): Promise<DownloadResult> {
+  async download(id: string, to: DownloadSink, signal?: AbortSignal): Promise<DownloadResult> {
+    const { sink, sent } = countedSink(to);
     const unknown: DownloadResult = { ok: false, reason: 'unknown', rule: `no returned file ${id}` };
     if (!RETURNED_FILE_ID.test(id) || !(await this.props.state.exists())) return unknown;
     const found = await this.find(id);
@@ -146,15 +158,23 @@ export class SavedDownloads {
     }, boundMs);
     const ending: Ending = {
       signal: signal === undefined ? bound.signal : AbortSignal.any([bound.signal, signal]),
-      why: () => (bound.signal.aborted ? (bound.signal.reason as Error).message : 'the reader ended the download'),
+      why: () => (bound.signal.aborted ? (bound.signal.reason as Error).message : READER_ENDED),
+    };
+    const refuse = (rule: string): DownloadResult => {
+      const { name, size } = record;
+      logCutDownload(this.props.logger, { channel: found.channel, name, size, sent: sent(), rule });
+      return { ok: false, reason: 'refused', rule };
     };
     try {
       const rule = await this.stream(found, sink, ending);
-      if (rule === undefined) return { ok: true };
-      return this.refuse(found.channel, record.name, rule);
+      return rule === undefined ? { ok: true } : refuse(rule);
     } catch (error) {
-      if (ending.signal.aborted) return this.refuse(found.channel, record.name, ending.why());
-      return this.refuse(found.channel, record.name, `its saved files could not be read: ${(error as Error).message}`);
+      // Only the end's own rejection is the end: a read that failed as its reader left is said as what it is.
+      return refuse(
+        ending.signal.aborted && error === ending.signal.reason
+          ? ending.why()
+          : `its saved files could not be read: ${(error as Error).message}`,
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -201,16 +221,6 @@ export class SavedDownloads {
     }
     await state.addFilesDeleted(channel, entry);
     return true;
-  }
-
-  private refuse(channel: string, name: string, rule: string): DownloadResult {
-    this.props.logger.error('files.refused', {
-      channel,
-      reason: 'download_refused',
-      name,
-      error: new Error(rule),
-    });
-    return { ok: false, reason: 'refused', rule };
   }
 
   /**
@@ -304,7 +314,7 @@ async function untilEnd(work: Promise<void>, end: AbortSignal): Promise<void> {
   let stop: (() => void) | undefined;
   const ended = new Promise<never>((_resolve, reject) => {
     stop = () => {
-      reject(new Error('the download ended'));
+      reject(end.reason as Error);
     };
     end.addEventListener('abort', stop, { once: true });
   });

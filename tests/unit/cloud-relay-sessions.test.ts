@@ -6,8 +6,10 @@
 import { createSign, generateKeyPairSync, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   directionKeys,
@@ -20,27 +22,43 @@ import {
 } from '../../src/daemon/cloud/relay-crypto.js';
 import type { ChatCall } from '../../src/daemon/agents/index.js';
 import { InferenceRelay } from '../../src/daemon/cloud/inference.js';
-import { holdLimit, kindOf, type FrameKind, type Sample } from '../../src/daemon/cloud/relay-frames.js';
+import {
+  apiEndBody,
+  apiResBody,
+  type ApiRequest,
+  type ApiSession,
+  type ApiSink,
+  type CloseReason as ApiCloseReason,
+} from '../../src/daemon/cloud/api-frames.js';
+import { holdLimit, kindOf, readTabFrame, type FrameKind, type Sample } from '../../src/daemon/cloud/relay-frames.js';
+import { KeptFrames } from '../../src/daemon/cloud/relay-kept.js';
 import { relayKeys, type Ring } from '../../src/daemon/cloud/relay-notice.js';
 import {
+  apiCloseReason,
+  BYE_SETTLE_MS,
   HEARTBEAT_SILENCE_MS,
   HostSessions,
+  keepWaiting,
   MAX_PER_CALLER,
   sessionTag,
   MAX_SESSIONS,
   OPEN_WAIT_MS,
+  restoreWaiting,
   RINGS_PER_MINUTE,
   FIRST_SAMPLE_AFTER_HELLO_MS,
+  HELLO_AGAIN_MS,
   SAMPLE_EVERY_MS,
   type ChannelHook,
   type ChannelSession,
   INFERENCE_OFF_CLOSE_MS,
   type InferenceHook,
   type InferenceSession,
+  type CloseReason,
+  type Numbered,
   type SessionsDeps,
   type UsageHook,
 } from '../../src/daemon/cloud/relay-sessions.js';
-import type { Lane, Outcome } from '../../src/daemon/cloud/relay-socket.js';
+import { PublishScheduler, type Lane, type Outcome } from '../../src/daemon/cloud/relay-socket.js';
 import { present } from '../../src/shared/assert-present.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 
@@ -167,6 +185,7 @@ interface World {
   renewOk: boolean;
   /** Whether the session's lane refuses what it is given, as a full queue whose rule closes it does. */
   refuse: boolean;
+  through: PublishScheduler | undefined;
 }
 
 const SAMPLE: Sample = {
@@ -178,7 +197,7 @@ const SAMPLE: Sample = {
   models: ['qwen3-8b'],
 };
 
-function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageHook): World {
+function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageHook, api?: ApiSink): World {
   const clock = new FakeClock();
   const logger = new RecordingLogger();
   const w = {
@@ -203,6 +222,8 @@ function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageH
     renewOk: true,
     /** Whether the session's lane refuses what it is given, as a full queue whose rule closes it does. */
     refuse: false,
+    /** The daemon's own publish scheduler, for a test of what its queues do. */
+    through: undefined as PublishScheduler | undefined,
   };
   const deps: SessionsDeps = {
     clock,
@@ -232,13 +253,19 @@ function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageH
     },
     lane: (lane) => {
       w.lanes.set(lane.channel, lane);
+      const handle = w.through?.add(lane);
       return {
         enqueue: (kind: FrameKind, event: string) => {
           if (w.refuse) return false;
           w.published.push({ channel: lane.channel, kind: kind.kind, event });
+          if (handle !== undefined) return handle.enqueue(kind, event);
+          // AppSync's answer, at once, where no scheduler of the daemon's own waits for it.
+          lane.settled?.([event]);
           return true;
         },
+        waiting: (kind) => handle?.waiting(kind) ?? 0,
         remove: () => {
+          handle?.remove();
           w.calls.push(`remove ${lane.channel}`);
         },
       };
@@ -267,6 +294,7 @@ function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageH
     ...(channels === undefined ? {} : { channels }),
     ...(inference === undefined ? {} : { inference }),
     ...(usage === undefined ? {} : { usage }),
+    ...(api === undefined ? {} : { api }),
   };
   const sessions = new HostSessions(deps);
   return Object.assign(w, { sessions });
@@ -369,7 +397,7 @@ async function started(w: World, cal = CAL, spur?: 'inference'): Promise<Tab> {
 }
 
 describe('a ring acted on (R16, R52)', () => {
-  it('subscribes once to the session, then publishes one signed hello and nothing more before open (R12)', async () => {
+  it('subscribes once to the session, then publishes one signed hello, that one again at most twice, and nothing more before open (R12)', async () => {
     const w = world();
     const tab = await started(w);
     expect(w.subscribed).toEqual([tab.inChannel]);
@@ -381,7 +409,8 @@ describe('a ring acted on (R16, R52)', () => {
     expect(w.sessions.size).toBe(1);
     await w.clock.advance(1);
     expect(w.sessions.size).toBe(0);
-    expect(w.published.map((each) => each.kind)).toEqual(['hello']);
+    expect(w.published.map((each) => each.kind)).toEqual(['hello', 'hello', 'hello']);
+    expect(new Set(w.published.map((each) => each.event)).size).toBe(1);
     expect(w.unsubscribed).toEqual([tab.inChannel]);
     expect(w.logger.entries.at(-1)).toEqual({
       level: 'info',
@@ -699,7 +728,7 @@ describe('an open session (R12, R19, R20, R28)', () => {
     expect(tab.frames().map((frame) => frame['k'])).toEqual(['caps']);
   });
 
-  it("closes at the last accepted token's expiry, at 150 s without a heartbeat, and on bye", async () => {
+  it("closes at the latest accepted token's expiry, at 150 s without a heartbeat, and on bye", async () => {
     const w = world();
     const expiring = await started(w);
     expiring.send({ k: 'open', token: tabToken(w.clock, expiring.notice.sid, CAL, 20) });
@@ -988,7 +1017,11 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
     ]);
     expect(w.sessions.counts.size).toBe(0);
     expect(w.logger.entries.filter((entry) => entry.event === 'cloud.session_reads')).toEqual([
-      { level: 'info', event: 'cloud.session_reads', fields: { sample: ['others', 'later'], cal: CAL } },
+      {
+        level: 'info',
+        event: 'cloud.session_reads',
+        fields: { sample: ['others', 'later'], cal: CAL, session: sessionTag(tab.notice.sid) },
+      },
     ]);
   });
 
@@ -1097,6 +1130,8 @@ describe("the session's steps in the log (upload-10mb-failure instrumentation, 2
     old.open();
     await w.clock.advance(10_000);
     old.send({ k: 'heartbeat', token: tabToken(w.clock, old.notice.sid, CAL) });
+    // The heartbeat's proof lives 300 s, the longest, and the open's expires with it: the session is held to it.
+    const exp = Math.floor(w.clock.now() / 1_000) + 300;
     await w.clock.advance(7_000);
     const next = await started(w);
     await w.clock.advance(1_500);
@@ -1113,7 +1148,10 @@ describe("the session's steps in the log (upload-10mb-failure instrumentation, 2
           ringToOpenMs: 2_000,
         },
       ],
-      ['cloud.heartbeat_answered', { cal: CAL, session: sessionTag(old.notice.sid), queued: true, ageMs: 12_000 }],
+      [
+        'cloud.heartbeat_answered',
+        { cal: CAL, session: sessionTag(old.notice.sid), n: 1, exp, holdsTo: exp, queued: true, ageMs: 12_000 },
+      ],
       [
         'cloud.session_opened',
         {
@@ -1161,6 +1199,8 @@ describe("the session's steps in the log (upload-10mb-failure instrumentation, 2
     ];
     tab.send({ k: 'trace', about: 'left', lines });
     tab.send({ k: 'trace', about: 'left', lines: ['x'], name: 'photo.jpg' });
+    // A refusal is logged one line a second for a session (M2), so the second is a second later.
+    await w.clock.advance(1_000);
     tab.send({ k: 'trace', about: 'other', lines: ['x'] });
     const logged = [
       'left: publish_refused no_answer after 10000 ms',
@@ -1169,12 +1209,125 @@ describe("the session's steps in the log (upload-10mb-failure instrumentation, 2
     ];
     expect(events(w, ['cloud.page_trace', 'cloud.frame_dropped'])).toEqual([
       ['cloud.page_trace', { cal: CAL, session: sessionTag(sid), about: 'left', lines: logged, ageMs: 3_000 }],
-      ['cloud.frame_dropped', { reason: 'bad-frame', kind: null, cal: CAL }],
-      ['cloud.frame_dropped', { reason: 'bad-frame', kind: null, cal: CAL }],
+      [
+        'cloud.frame_dropped',
+        { reason: 'bad-frame', kind: null, cal: CAL, session: sessionTag(sid), n: 2, why: 'malformed', skipped: 0 },
+      ],
+      [
+        'cloud.frame_dropped',
+        { reason: 'bad-frame', kind: null, cal: CAL, session: sessionTag(sid), n: 3, why: 'malformed', skipped: 0 },
+      ],
     ]);
     expect(JSON.stringify(w.logger.entries)).not.toContain(sid);
     expect(tab.frames()).toEqual([{ k: 'caps', telemetry: false, memory: 'vm_stat', unified: true }]);
     expect(w.sessions.size).toBe(1);
+  });
+
+  const PUBLISHING = [
+    'cloud.hello_published',
+    'cloud.publish_failed',
+    'cloud.session_published',
+    'cloud.session_closed',
+  ];
+
+  it("logs the hello's publish, each refused publish, and at its close the session's totals", async () => {
+    const w = world();
+    const tab = await started(w);
+    const lane = present(w.lanes.get(tab.outChannel), "the session's lane");
+    const told = { accepted: 1, code: null, attempt: 1, ms: 80, dropped: false };
+    // Each answer at its own moment, so no figure can be another's.
+    const answer = async (after: number, report: Parameters<NonNullable<Lane['answered']>>[0]): Promise<void> => {
+      lane.asked?.();
+      await w.clock.advance(after);
+      lane.answered?.(report);
+    };
+    await answer(95, { ...told, kinds: ['hello'] });
+    tab.open();
+    const refused = { accepted: 0, attempt: 1, dropped: false };
+    await answer(30, { ...refused, kinds: ['caps', 'apps'], code: 'throttled', ms: 30 });
+    await answer(120, { ...told, kinds: ['caps', 'apps'], accepted: 2, attempt: 2, ms: 120 });
+    // AppSync's answer names one of the two: the other was not accepted, and nothing sends it again.
+    await answer(10, { ...told, kinds: ['telemetry', 'ch_list'], ms: 10 });
+    await answer(5, { kinds: ['ch_list'], accepted: 0, code: 'meter_unavailable', attempt: 6, ms: 5, dropped: true });
+    // Two asked and not answered when the session closes.
+    lane.asked?.();
+    lane.asked?.();
+    await w.clock.advance(2_000);
+    tab.send({ k: 'bye' });
+    const by = { cal: CAL, session: sessionTag(tab.notice.sid) };
+    const failed = { ...by, attempt: 1, accepted: 0 };
+    expect(events(w, PUBLISHING)).toEqual([
+      ['cloud.hello_published', { ...by, attempt: 1, ms: 80, sinceRingMs: 95 }],
+      ['cloud.publish_failed', { ...failed, kinds: ['caps', 'apps'], code: 'throttled', ms: 30, dropped: false }],
+      [
+        'cloud.publish_failed',
+        { ...failed, kinds: ['telemetry', 'ch_list'], accepted: 1, code: 'partial', ms: 10, dropped: true },
+      ],
+      [
+        'cloud.publish_failed',
+        { ...failed, kinds: ['ch_list'], code: 'meter_unavailable', attempt: 6, ms: 5, dropped: true },
+      ],
+      // One frame sealed (the caps); hello, caps, apps and one of the two accepted, the last 2,005 ms before the close.
+      [
+        'cloud.session_published',
+        {
+          ...by,
+          sealed: 1,
+          requests: 3,
+          accepted: 4,
+          refused: 2,
+          lost: 2,
+          unanswered: 2,
+          slowestMs: 120,
+          lastAcceptedAgoMs: 2_005,
+        },
+      ],
+      [
+        'cloud.session_closed',
+        closedFields(tab.notice.sid, 'bye', { ageMs: 2_260, openMs: 2_165, lastFrameAgoMs: 0, frames: 2 }),
+      ],
+    ]);
+    expect(w.logger.entries.filter((entry) => entry.level === 'warn').map((entry) => entry.event)).toEqual(
+      Array<string>(3).fill('cloud.publish_failed'),
+    );
+  });
+
+  it.each([
+    ['refused', { accepted: 0, code: 'no_answer', dropped: true }, 'no_answer', { refused: 1, requests: 0 }],
+    ['accepted but not named', { accepted: 0, code: null, dropped: false }, 'partial', { refused: 0, requests: 1 }],
+  ] as const)(
+    "never says a hello %s was published, and the close's totals say none was",
+    async (_, ended, code, totals) => {
+      const w = world();
+      const tab = await started(w);
+      const lane = present(w.lanes.get(tab.outChannel), "the session's lane");
+      lane.asked?.();
+      lane.answered?.({ kinds: ['hello'], attempt: 1, ms: 7, ...ended });
+      await w.clock.advance(OPEN_WAIT_MS);
+      const by = { cal: CAL, session: sessionTag(tab.notice.sid) };
+      const none = { sealed: 0, accepted: 0, lost: 1, unanswered: 0, slowestMs: 7, lastAcceptedAgoMs: null };
+      expect(events(w, PUBLISHING)).toEqual([
+        ['cloud.publish_failed', { ...by, kinds: ['hello'], accepted: 0, code, attempt: 1, ms: 7, dropped: true }],
+        ['cloud.session_published', { ...by, ...none, ...totals }],
+        ['cloud.session_closed', closedFields(tab.notice.sid, 'no-open', { ageMs: OPEN_WAIT_MS })],
+      ]);
+    },
+  );
+
+  it("logs a hello's answer that comes after its session closed, which the close's line said was still waited for", async () => {
+    const w = world();
+    const tab = await started(w);
+    const lane = present(w.lanes.get(tab.outChannel), "the session's lane");
+    lane.asked?.();
+    await w.clock.advance(OPEN_WAIT_MS);
+    lane.answered?.({ kinds: ['hello'], accepted: 1, code: null, attempt: 1, ms: OPEN_WAIT_MS, dropped: false });
+    const by = { cal: CAL, session: sessionTag(tab.notice.sid) };
+    const none = { sealed: 0, requests: 0, accepted: 0, refused: 0, lost: 0, slowestMs: 0, lastAcceptedAgoMs: null };
+    expect(events(w, PUBLISHING)).toEqual([
+      ['cloud.session_published', { ...by, ...none, unanswered: 1 }],
+      ['cloud.session_closed', closedFields(tab.notice.sid, 'no-open', { ageMs: OPEN_WAIT_MS })],
+      ['cloud.hello_published', { ...by, attempt: 1, ms: OPEN_WAIT_MS, sinceRingMs: OPEN_WAIT_MS }],
+    ]);
   });
 
   it("logs a publish stopped with its code before the session's close", async () => {
@@ -1235,8 +1388,10 @@ class RecordingChannels implements ChannelHook {
   heard(): void {
     // Every accepted frame says so; what matters here is the frame and the end.
   }
-  frame(sid: string, frame: { readonly kind: string }): void {
+  readonly counters: number[] = [];
+  frame(sid: string, frame: { readonly kind: string }, n: number): void {
     this.told.push(`frame ${sid} ${frame.kind}`);
+    this.counters.push(n);
   }
   closed(sid: string): void {
     this.told.push(`closed ${sid}`);
@@ -1253,7 +1408,7 @@ describe("the channel relay is told of a session's end, whatever ends it (the we
       },
     ],
     ['150 seconds without a heartbeat', (w) => w.clock.advance(HEARTBEAT_SILENCE_MS)],
-    ["the last accepted token's expiry", (w) => w.clock.advance(30_000)],
+    ["the latest accepted token's expiry", (w) => w.clock.advance(30_000)],
     [
       'an end naming the session',
       (w, tab) => {
@@ -1309,6 +1464,65 @@ describe('the channel relay acts only on what the session decrypted and checked 
     tab.send({ k: 'ch_action', id: 1, a: 'list' });
     expect(channels.told).toEqual([`opened ${tab.notice.sid}`, `frame ${tab.notice.sid} ch_action`]);
   });
+
+  it('is told each frame with the counter its page sealed it under, in the order they arrive', async () => {
+    const { tab, channels } = await opened();
+    tab.send({ k: 'ch_action', id: 2, a: 'subscribe', channel: 'chat', details: true }, 9);
+    tab.send({ k: 'ch_action', id: 1, a: 'unsubscribe', channel: 'chat' }, 7);
+    expect(channels.counters).toEqual([9, 7]);
+  });
+
+  it('acts on an unsubscribe AppSync brings after the bye sealed after it, then closes (the stage run stg-mxstckac-a6c4c4, S21)', async () => {
+    const { w, tab, channels } = await opened();
+    tab.send({ k: 'ch_action', id: 1, a: 'subscribe', channel: 'chat', details: true }, 8);
+    // One publish of n=10 (the unsubscribe), n=12 and n=13 (the bye), the bye arriving first.
+    tab.send({ k: 'ch_action', id: 3, a: 'list' }, 12);
+    tab.send({ k: 'bye' }, 13);
+    tab.send({ k: 'ch_action', id: 2, a: 'unsubscribe', channel: 'chat' }, 10);
+    expect(channels.counters).toEqual([8, 12, 10]);
+    await w.clock.advance(BYE_SETTLE_MS);
+    expect(channels.told.at(-1)).toBe(`closed ${tab.notice.sid}`);
+    expect(w.sessions.size).toBe(0);
+  });
+
+  // AppSync promises no order: a request whose cancel came first would run with nobody waiting for it, and a picture's
+  // read would hold the session's one place against the next.
+  const APP = 'image-generation';
+  const SHA = 'a'.repeat(64);
+  const UPLOAD = { app: APP, name: 'mug.png', size: 9, sha256: SHA };
+  it.each([
+    ["a picture's read", { k: 'file_req', id: 4, form: 'read' }, { app: APP, sha256: SHA }, { cancel: true }],
+    ["an upload's check", { k: 'up_s3', uid: 'u1' }, { form: 'check', ...UPLOAD }, { form: 'cancel' }],
+    [
+      "an upload's ready",
+      { k: 'up_s3', uid: 'u1' },
+      { form: 'ready', upload: 'b'.repeat(32), ...UPLOAD },
+      { form: 'cancel' },
+    ],
+  ])(
+    'is not told of %s whose cancel came before it, and is of one sent after the cancel',
+    async (_name, named, asks, cancels) => {
+      const { w, tab, channels } = await opened();
+      tab.send({ ...named, ...cancels }, 8);
+      tab.send({ ...named, ...asks }, 6);
+      expect(channels.counters).toEqual([8]);
+      const stale = w.logger.entries.filter((each) => each.event === 'cloud.frame_stale');
+      expect(stale).toEqual([
+        {
+          level: 'info',
+          event: 'cloud.frame_stale',
+          fields: { cal: CAL, session: sessionTag(tab.notice.sid), kind: named.k, n: 6, newest: 8 },
+        },
+      ]);
+      // Past the kind's rate. A cancel ends its own request alone: one of another, sent later, ends neither.
+      await w.clock.advance(30_000);
+      const other = 'uid' in named ? { uid: 'u2' } : { id: 5 };
+      tab.send({ ...named, ...other, ...cancels }, 14);
+      tab.send({ ...named, ...asks }, 10);
+      tab.send({ ...named, ...asks }, 7);
+      expect(channels.counters).toEqual([8, 14, 10]);
+    },
+  );
 
   it.each([
     ['recipe', 'hello-world'],
@@ -1401,7 +1615,19 @@ describe("the host's receive side takes one frame of burst more, as the page's d
     await w.sessions.ring({ ...again, jti: 'another-jti' });
     const dropped = w.logger.entries.filter((entry) => entry.event === 'cloud.frame_dropped');
     expect(dropped).toEqual([
-      { level: 'warn', event: 'cloud.frame_dropped', fields: { reason: 'bad-frame', kind: null, cal: CAL } },
+      {
+        level: 'warn',
+        event: 'cloud.frame_dropped',
+        fields: {
+          reason: 'bad-frame',
+          kind: null,
+          cal: CAL,
+          session: sessionTag(tab.notice.sid),
+          n: 5,
+          why: 'unknown-kind',
+          skipped: 0,
+        },
+      },
       { level: 'warn', event: 'cloud.frame_dropped', fields: { reason: 'repeated-sid', kind: 'ring', cal: CAL } },
     ]);
     expect(dropped).toHaveLength([...w.sessions.counts.values()].reduce((sum, each) => sum + each, 0));
@@ -1677,6 +1903,32 @@ describe("Cloud Connect 6's inference sessions (R34, R36, R38, R39; A18)", () =>
     expect(tab.frames().at(-1)).toEqual({ k: 'inf_out', items: [ITEM] });
   });
 
+  it("tells the hook of a request older than another's cancel: a cancel ends its own alone", async () => {
+    const h = hook();
+    const w = world(undefined, h);
+    const tab = await started(w, CAL, 'inference');
+    tab.open();
+    tab.send({ k: 'inf_cancel', id: 'f'.repeat(16) }, 9);
+    tab.send({ k: 'inf_req', id: ID, op: 'models', parts: 1, data: '' }, 7);
+    expect(h.events.at(-1)).toBe(`frame ${tab.notice.sid} inf_req`);
+  });
+
+  it('tells the hook nothing of a request whose cancel came before it, nor of its pieces', async () => {
+    const h = hook();
+    const w = world(undefined, h);
+    const tab = await started(w, CAL, 'inference');
+    tab.open();
+    tab.send({ k: 'inf_cancel', id: ID }, 9);
+    tab.send({ k: 'inf_req', id: ID, op: 'models', parts: 2, data: '' }, 7);
+    tab.send({ k: 'inf_part', id: ID, n: 1, data: '' }, 8);
+    expect(h.events).toEqual([`opened ${tab.notice.sid}`, `frame ${tab.notice.sid} inf_cancel`]);
+    const stale = w.logger.entries.filter((each) => each.event === 'cloud.frame_stale');
+    expect(stale.map(({ fields }) => [fields['kind'], fields['n'], fields['newest']])).toEqual([
+      ['inf_req', 7, 9],
+      ['inf_part', 8, 9],
+    ]);
+  });
+
   it('never lets the client choose the purpose: an open naming one is refused, and a plain ring is a console session (R34)', async () => {
     const h = hook();
     const w = world(undefined, h);
@@ -1820,6 +2072,8 @@ describe('each telemetry, ch_list, apps and app_job frame a session is sent is l
       [
         'info',
         {
+          session: sessionTag(tab.notice.sid),
+          n: 2,
           kind: 'telemetry',
           queued: true,
           frame: {
@@ -1864,10 +2118,11 @@ describe('each telemetry, ch_list, apps and app_job frame a session is sent is l
       }),
     ).toBe(true);
     expect(tab.frames().map((frame) => frame['k'])).toEqual(['caps', 'ch_list', 'apps', 'app_job', 'ch_event']);
+    const tag = sessionTag(tab.notice.sid);
     expect(sentEvents(w)).toEqual([
-      ['info', { kind: 'ch_list', queued: true, frame: list }],
-      ['info', { kind: 'apps', queued: true, frame: apps }],
-      ['info', { kind: 'app_job', queued: true, frame: job }],
+      ['info', { session: tag, n: 1, kind: 'ch_list', queued: true, frame: list }],
+      ['info', { session: tag, n: 2, kind: 'apps', queued: true, frame: apps }],
+      ['info', { session: tag, n: 3, kind: 'app_job', queued: true, frame: job }],
     ]);
   });
 
@@ -1880,7 +2135,9 @@ describe('each telemetry, ch_list, apps and app_job frame a session is sent is l
     w.refuse = true;
     const apps = { apps: [] };
     expect(session.send({ kind: 'apps', body: apps })).toBe(false);
-    expect(sentEvents(w)).toEqual([['info', { kind: 'apps', queued: false, frame: apps }]]);
+    expect(sentEvents(w)).toEqual([
+      ['info', { session: sessionTag(tab.notice.sid), n: 1, kind: 'apps', queued: false, frame: apps }],
+    ]);
   });
 });
 
@@ -2132,5 +2389,1347 @@ describe("a direct upload's frame from the owner's tab (the web plan direct-uplo
     expect(channels.told.slice(1)).toEqual(['up_s3 check', 'up_s3 ready', 'up_s3 cancel']);
     expect(w.sessions.counts.get('bad-frame')).toBe(5);
     expect(w.sessions.size).toBe(1);
+  });
+});
+
+describe('an event lost on the way (the web plan live-resilience R16 to R22; amended 2026-12-11)', () => {
+  /** What the daemon published on the session's `out`, whole: the hello and each envelope, with its counter. */
+  const sent = (w: World, tab: Tab): { readonly n: number | null; readonly event: string }[] =>
+    w.published
+      .filter((each) => each.channel === tab.outChannel)
+      .map(({ event }) => ({ n: (JSON.parse(event) as { n?: number }).n ?? null, event }));
+  const events = (w: World, names: readonly string[]): unknown[] =>
+    w.logger.entries.filter((entry) => names.includes(entry.event)).map((entry) => [entry.event, entry.fields]);
+  const counters = (w: World, tab: Tab): (number | null)[] => sent(w, tab).map((each) => each.n);
+  const by = (tab: Tab): Record<string, unknown> => ({ cal: CAL, session: sessionTag(tab.notice.sid) });
+
+  class Asked implements ChannelHook {
+    session: ChannelSession | undefined;
+    readonly acted: unknown[] = [];
+    opened(session: ChannelSession): void {
+      this.session = session;
+    }
+    heard(): void {
+      // Not what these tests read.
+    }
+    frame(_sid: string, frame: unknown): void {
+      this.acted.push(frame);
+    }
+    closed(): void {
+      this.session = undefined;
+    }
+  }
+
+  /** An open session that has been sent `apps` frames after its caps: counters 0 to `apps`. */
+  async function openWith(apps: number, body: object = { apps: [] }): Promise<{ w: World; tab: Tab; hook: Asked }> {
+    const hook = new Asked();
+    const w = world(hook);
+    const tab = await started(w);
+    tab.open();
+    const session = present(hook.session, 'the opened session');
+    for (let each = 0; each < apps; each += 1) session.send({ kind: 'apps', body: { ...body } });
+    return { w, tab, hook };
+  }
+
+  it('publishes the same hello again 1.5 s after the last, twice at most, while no open has come', async () => {
+    const w = world();
+    const tab = await started(w);
+    await w.clock.advance(HELLO_AGAIN_MS - 1);
+    expect(counters(w, tab)).toEqual([null]);
+    await w.clock.advance(1);
+    expect(counters(w, tab)).toEqual([null, null]);
+    await w.clock.advance(OPEN_WAIT_MS - HELLO_AGAIN_MS - 1);
+    expect(counters(w, tab)).toEqual([null, null, null]);
+    expect(new Set(sent(w, tab).map((each) => each.event)).size).toBe(1);
+    expect(events(w, ['cloud.hello_repeated', 'cloud.session_closed'])).toEqual([
+      ['cloud.hello_repeated', { ...by(tab), repeat: 1, sinceRingMs: 1_500 }],
+      ['cloud.hello_repeated', { ...by(tab), repeat: 2, sinceRingMs: 3_000 }],
+    ]);
+    // Closed as before at its 15 s, with nothing more said.
+    await w.clock.advance(1);
+    expect(w.sessions.size).toBe(0);
+    await w.clock.advance(60_000);
+    expect(counters(w, tab)).toHaveLength(3);
+  });
+
+  it('takes an open ten times slower than the slowest measured, 6,250 ms after its hello: two repeats, and the session goes on', async () => {
+    const w = world();
+    const tab = await started(w);
+    await w.clock.advance(6_250);
+    tab.open();
+    expect(tab.frames().map((frame) => frame['k'])).toEqual(['caps']);
+    await w.clock.advance(60_000);
+    expect(w.published.filter((each) => each.kind === 'hello')).toHaveLength(3);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('publishes no hello again once anything sealed by its page has come, an open it refuses among them', async () => {
+    const refused = world();
+    const other = await started(refused);
+    other.send({ k: 'open', token: tabToken(refused.clock, 'f'.repeat(32), CAL) });
+    expect(refused.sessions.counts.get('bad-token')).toBe(1);
+    await refused.clock.advance(OPEN_WAIT_MS - 1);
+    expect(counters(refused, other)).toEqual([null]);
+  });
+
+  it('publishes no hello again once the open has come', async () => {
+    const { w, tab } = await openWith(0);
+    await w.clock.advance(60_000);
+    expect(counters(w, tab)).toEqual([null, 0]);
+  });
+
+  it('publishes a frame the page names again, the same bytes under the same counter, and what came after the last it has', async () => {
+    const { w, tab } = await openWith(6);
+    const first = sent(w, tab);
+    expect(counters(w, tab)).toEqual([null, 0, 1, 2, 3, 4, 5, 6]);
+    tab.send({ k: 'again', missing: [0, 3], after: null });
+    tab.send({ k: 'again', missing: [2], after: 4 });
+    expect(counters(w, tab).slice(first.length)).toEqual([0, 3, 2, 5, 6]);
+    // No counter is ever used for a second plaintext, so for a second ciphertext: each repeat is its first, byte for byte.
+    const bytes = new Map(first.map((each) => [each.n, each.event]));
+    sent(w, tab).forEach((each) => {
+      expect(each.event).toBe(bytes.get(each.n));
+    });
+    // What is sealed next has a counter of its own.
+    tab.send({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL) });
+    expect(counters(w, tab).at(-1)).toBe(7);
+    expect(events(w, ['cloud.frames_repeated', 'cloud.repeat_refused'])).toEqual([
+      ['cloud.frames_repeated', { ...by(tab), missing: [0, 3], after: null, repeated: [0, 3], waiting: [] }],
+      ['cloud.frames_repeated', { ...by(tab), missing: [2], after: 4, repeated: [2, 5, 6], waiting: [] }],
+    ]);
+  });
+
+  it('repeats at most five frames for one asking, the named ones first', async () => {
+    const { w, tab } = await openWith(9);
+    tab.send({ k: 'again', missing: [1, 2], after: 3 });
+    expect(counters(w, tab).slice(11)).toEqual([1, 2, 4, 5, 6]);
+  });
+
+  it('refuses a counter never sent, logged, and the session goes on', async () => {
+    const { w, tab } = await openWith(1);
+    tab.send({ k: 'again', missing: [1, 2, 99], after: null });
+    expect(counters(w, tab)).toEqual([null, 0, 1, 1]);
+    expect(events(w, ['cloud.frames_repeated', 'cloud.repeat_refused'])).toEqual([
+      ['cloud.repeat_refused', { ...by(tab), refused: [2, 99], oldest: 0, newest: 1 }],
+      ['cloud.frames_repeated', { ...by(tab), missing: [1, 2, 99], after: null, repeated: [1], waiting: [] }],
+    ]);
+    expect(w.logger.entries.filter((entry) => entry.level === 'warn').map((entry) => entry.event)).toEqual([
+      'cloud.repeat_refused',
+    ]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('keeps the last 64 frames: the 64th back is repeated, the 65th refused', async () => {
+    const { w, tab } = await openWith(64);
+    const before = sent(w, tab).length;
+    tab.send({ k: 'again', missing: [0, 1], after: null });
+    expect(counters(w, tab).slice(before)).toEqual([1]);
+    expect(events(w, ['cloud.repeat_refused'])).toEqual([
+      ['cloud.repeat_refused', { ...by(tab), refused: [0], oldest: 1, newest: 64 }],
+    ]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('keeps no more than 1 MiB of frames, the oldest let go first', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const tab = await started(w);
+    tab.open();
+    const channels = Array.from({ length: 100 }, (__, at) => ({
+      name: `c${String(at).padEnd(127, 'x')}`.slice(0, 128),
+      agents: Array.from({ length: 8 }, (___, n) => ({
+        handle: `a-${String(n)}`,
+        recipe: 'r'.repeat(60),
+        working: false,
+      })),
+      lastAt: null,
+      entry: null,
+    }));
+    for (let each = 0; each < 20; each += 1) hook.session?.send({ kind: 'ch_list', body: { mode: 'on', channels } });
+    const all = sent(w, tab).filter((each) => each.n !== null);
+    const size = present(all.at(-1), 'a list').event.length;
+    const fit = Math.floor(1_048_576 / size);
+    expect(fit).toBeLessThan(20);
+    const before = sent(w, tab).length;
+    tab.send({ k: 'again', missing: [20 - fit, 21 - fit], after: null });
+    expect(counters(w, tab).slice(before)).toEqual([21 - fit]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('keeps nothing of a closed session, repeats only in the session that asked, and writes no frame in the log', async () => {
+    const { w, tab } = await openWith(2);
+    const other = await started(w);
+    other.open();
+    const before = w.published.length;
+    other.send({ k: 'again', missing: [2], after: null });
+    expect(w.published.slice(before)).toEqual([]);
+    tab.send({ k: 'again', missing: [2], after: null });
+    expect(w.published.slice(before).map((each) => each.channel)).toEqual([tab.outChannel]);
+    tab.send({ k: 'bye' });
+    tab.send({ k: 'again', missing: [2], after: null });
+    expect(w.published).toHaveLength(before + 1);
+    const log = JSON.stringify(w.logger.entries);
+    w.published.forEach(({ event }) => {
+      const { c, sig } = JSON.parse(event) as { c?: string; sig?: string };
+      expect(log).not.toContain((c ?? sig ?? '').slice(0, 24));
+    });
+  });
+
+  it('lets its frames go as it closes', async () => {
+    const clear = vi.spyOn(KeptFrames.prototype, 'clear');
+    const { tab } = await openWith(2);
+    expect(clear).not.toHaveBeenCalled();
+    tab.send({ k: 'bye' });
+    expect(clear).toHaveBeenCalledTimes(1);
+    clear.mockRestore();
+  });
+
+  it('publishes one frame again three times at most, then refuses it, so asking over and over multiplies nothing', async () => {
+    const { w, tab } = await openWith(1);
+    const before = sent(w, tab).length;
+    for (let each = 0; each < 5; each += 1) {
+      tab.send({ k: 'again', missing: [1], after: null });
+      tab.send({ k: 'again', missing: [], after: 0 });
+      await w.clock.advance(10_000);
+    }
+    expect(counters(w, tab).slice(before)).toEqual([1, 1, 1]);
+    expect(events(w, ['cloud.repeat_refused'])).toHaveLength(3);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('keeps no channel frame past the channels turned off, and still the others', async () => {
+    const { w, tab, hook } = await openWith(1);
+    const session = present(hook.session, 'the session');
+    session.send({ kind: 'ch_list', body: { mode: 'on', channels: [] } });
+    session.send({ kind: 'ch_reply', body: { id: 1, ok: true } });
+    session.send({ kind: 'ch_list', body: { mode: 'off', reason: 'off', channels: [] } });
+    const before = sent(w, tab).length;
+    tab.send({ k: 'again', missing: [0, 1, 2, 3, 4], after: null });
+    expect(counters(w, tab).slice(before)).toEqual([0, 1, 4]);
+    expect(events(w, ['cloud.repeat_refused'])).toEqual([
+      ['cloud.repeat_refused', { ...by(tab), refused: [2, 3], oldest: 0, newest: 4 }],
+    ]);
+  });
+
+  it('keeps no api_res or api_end past the channels turned off, so an again naming one publishes nothing (the review of T3, M5)', async () => {
+    const { w, tab, hook } = await openWith(1);
+    const session = present(hook.session, 'the session');
+    const last = (): number => present(sent(w, tab).at(-1)?.n, 'a counter');
+    session.send({ kind: 'api_res', body: apiResBody({ id: 'r1', part: 0, parts: 1, status: 200, text: 'x' }) });
+    const answer = last();
+    session.send({ kind: 'api_end', body: apiEndBody({ id: 'r1', count: 1 }) });
+    const end = last();
+    session.send({ kind: 'ch_list', body: { mode: 'off', reason: 'off', channels: [] } });
+    const off = last();
+    const before = sent(w, tab).length;
+    tab.send({ k: 'again', missing: [answer, end, off], after: null });
+    expect(counters(w, tab).slice(before)).toEqual([off]);
+    expect(events(w, ['cloud.repeat_refused'])).toEqual([
+      ['cloud.repeat_refused', { ...by(tab), refused: [answer, end], oldest: 0, newest: off }],
+    ]);
+  });
+
+  it('through the real scheduler, two askings of five that come while a publish is in flight all go, in a queue that never ends the session', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const gone: (number | null)[] = [];
+    const answers: (() => void)[] = [];
+    w.through = new PublishScheduler({
+      clock: w.clock,
+      random: () => 0,
+      publish: (_channel, batch) => {
+        gone.push(...batch.map((event) => (JSON.parse(event) as { n?: number }).n ?? null));
+        return new Promise<Outcome>((resolve) => {
+          answers.push(() => {
+            resolve({ ok: true });
+          });
+        });
+      },
+    });
+    const answered = async (): Promise<void> => {
+      for (let each = 0; each < 6; each += 1) {
+        answers.shift()?.();
+        await w.clock.advance(100);
+      }
+    };
+    const tab = await started(w);
+    tab.open();
+    await answered();
+    const session = present(hook.session, 'the session');
+    for (let each = 0; each < 10; each += 1) {
+      session.send({ kind: 'apps', body: { apps: [] } });
+      await answered();
+    }
+    gone.length = 0;
+    // In flight, unanswered, while both askings come.
+    session.send({ kind: 'apps', body: { apps: [] } });
+    tab.send({ k: 'again', missing: [1, 2, 3, 4, 5], after: null });
+    tab.send({ k: 'again', missing: [6, 7, 8, 9, 10], after: null });
+    expect(gone).toEqual([11]);
+    await answered();
+    expect(gone).toEqual([11, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  /** The daemon's own scheduler, AppSync's every answer `ms` after the request, what each request carried kept. */
+  function slow(w: World, ms: number): { readonly at: number; readonly frames: readonly (number | null)[] }[] {
+    const requests: { at: number; frames: (number | null)[] }[] = [];
+    w.through = new PublishScheduler({
+      clock: w.clock,
+      random: () => 0,
+      publish: (_channel, batch) => {
+        requests.push({
+          at: w.clock.elapsed(),
+          frames: batch.map((event) => (JSON.parse(event) as { n?: number }).n ?? null),
+        });
+        return new Promise<Outcome>((resolve) => {
+          w.clock.schedule(() => {
+            resolve({ ok: true });
+          }, ms);
+        });
+      },
+    });
+    return requests;
+  }
+
+  it('repeats no frame whose publish AppSync has not answered yet: one named meanwhile goes once it has, one that may follow does not', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const requests = slow(w, 6_000);
+    const tab = await started(w);
+    await w.clock.advance(6_000);
+    tab.open();
+    await w.clock.advance(6_000);
+    const session = present(hook.session, 'the session');
+    for (let each = 1; each <= 3; each += 1) session.send({ kind: 'apps', body: { apps: [] } });
+    // 1 is in flight, 2 and 3 wait behind it: the page saw 2 passed over, and asks what followed 0.
+    await w.clock.advance(1_000);
+    tab.send({ k: 'again', missing: [1], after: null });
+    tab.send({ k: 'again', missing: [], after: 0 });
+    expect(requests.map((each) => each.frames)).toEqual([[null], [0], [1]]);
+    await w.clock.advance(20_000);
+    expect(requests.map((each) => each.frames)).toEqual([[null], [0], [1], [2, 3, 1]]);
+    expect(events(w, ['cloud.frames_repeated']).map((each) => (each as [string, unknown])[1])).toEqual([
+      { ...by(tab), missing: [1], after: null, repeated: [], waiting: [1] },
+      { ...by(tab), missing: [], after: 0, repeated: [], waiting: [] },
+    ]);
+  });
+
+  it('with every answer and every event 6 s late: one more hello at most while its page opens, no live frame dropped, and no more than 20 requests a second', async () => {
+    const LATE_MS = 6_000;
+    const hook = new Asked();
+    const w = world(hook);
+    w.telemetry = true;
+    w.samples = Array.from({ length: 100 }, () => SAMPLE);
+    const requests = slow(w, LATE_MS);
+    const tab = await started(w);
+    // The hello takes 6 s to the page and the open 6 s back: inside the 15 s.
+    await w.clock.advance(2 * LATE_MS);
+    expect(requests).toEqual([
+      { at: expect.any(Number) as number, frames: [null] },
+      { at: present(requests[0], 'the hello').at + LATE_MS + HELLO_AGAIN_MS, frames: [null] },
+    ]);
+    tab.open();
+    // Two minutes of samples, the page asking what followed the last counter it has as often as it may.
+    for (let each = 0; each < 8; each += 1) {
+      await w.clock.advance(15_000);
+      const heard = requests.filter((one) => one.at + LATE_MS <= w.clock.elapsed()).flatMap((one) => one.frames);
+      tab.send({ k: 'again', missing: [], after: Math.max(...heard.map((n) => n ?? -1)) });
+      tab.send({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL) });
+    }
+    await w.clock.advance(30_000);
+    const frames = requests.slice(2).flatMap((each) => each.frames);
+    const live = [...new Set(frames)].map((n) => n ?? -1);
+    // Every counter sealed went, none dropped for a repeat.
+    expect(live.toSorted((a, b) => a - b)).toEqual(live.map((_, at) => at));
+    expect(present(w.through, 'the scheduler').counts).toEqual({ retried: 0, dropped: 0 });
+    expect(frames.length - live.length).toBeLessThanOrEqual(8);
+    expect(w.sessions.size).toBe(1);
+    const busiest = Math.max(
+      ...requests.map(({ at }) => requests.filter((each) => each.at >= at && each.at < at + 1_000).length),
+    );
+    expect(busiest).toBeLessThanOrEqual(2);
+  });
+
+  /** The copies of counter `n` the requests carried. */
+  const copies = (requests: readonly { readonly frames: readonly (number | null)[] }[], n: number): number =>
+    requests.flatMap((each) => each.frames).filter((each) => each === n).length;
+
+  it('publishes a frame again that its own full queue dropped, once its page names it', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const requests = slow(w, 6_000);
+    const tab = await started(w);
+    await w.clock.advance(6_000);
+    tab.open();
+    await w.clock.advance(6_000);
+    const session = present(hook.session, 'the session');
+    // 1 in flight, then seven more: the queue keeps the newest five, so 2 and 3 are dropped.
+    for (let each = 1; each <= 8; each += 1) session.send({ kind: 'apps', body: { apps: [] } });
+    await w.clock.advance(7_000);
+    tab.send({ k: 'again', missing: [2, 3], after: null });
+    await w.clock.advance(20_000);
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map((n) => copies(requests, n))).toEqual(Array(8).fill(1));
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it.each([
+    // Three tries and, its publish ended well, the one repeat the two askings made; six tries and that one.
+    ['refused for now, then tried again', 2, 3 + 1],
+    ['refused to the last of its six tries', 6, 6 + 1],
+  ])('sends no second copy of a frame whose publish is %s until that has ended', async (_, refusals, total) => {
+    const hook = new Asked();
+    const w = world(hook);
+    const requests: { at: number; frames: (number | null)[] }[] = [];
+    let refused = 0;
+    w.through = new PublishScheduler({
+      clock: w.clock,
+      random: () => 1,
+      publish: (_channel, batch) => {
+        const frames = batch.map((event) => (JSON.parse(event) as { n?: number }).n ?? null);
+        const refuse = frames.includes(1) && refused < refusals;
+        if (refuse) refused += 1;
+        requests.push({ at: w.clock.elapsed(), frames });
+        return Promise.resolve<Outcome>(refuse ? { ok: false, code: 'throttled' } : { ok: true });
+      },
+    });
+    const tab = await started(w);
+    tab.open();
+    await w.clock.advance(100);
+    present(hook.session, 'the session').send({ kind: 'apps', body: { apps: [] } });
+    const before = requests.length;
+    // Named twice between its tries, the frame waits for its own publish to end.
+    await w.clock.advance(100);
+    tab.send({ k: 'again', missing: [1], after: null });
+    tab.send({ k: 'again', missing: [1], after: 0 });
+    await w.clock.advance(60_000);
+    expect(refused).toBe(refusals);
+    expect(copies(requests, 1)).toBe(total);
+    // And the repeat is the last of them, after the last try.
+    expect(requests.length).toBeGreaterThan(before);
+    expect(
+      events(w, ['cloud.frames_repeated']).map((each) => (each as [string, { waiting: number[] }])[1].waiting),
+    ).toEqual([[1], [1]]);
+  });
+
+  it('two askings for a frame while its repeat waits make one repeat', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const requests = slow(w, 1_000);
+    const tab = await started(w);
+    await w.clock.advance(1_000);
+    tab.open();
+    await w.clock.advance(1_000);
+    const session = present(hook.session, 'the session');
+    session.send({ kind: 'apps', body: { apps: [] } });
+    await w.clock.advance(5_000);
+    tab.send({ k: 'again', missing: [1], after: null });
+    tab.send({ k: 'again', missing: [1], after: 0 });
+    expect(copies(requests, 1)).toBe(2);
+    await w.clock.advance(500);
+    expect(copies(requests, 1)).toBe(2);
+    expect(
+      events(w, ['cloud.frames_repeated']).map((each) => (each as [string, { waiting: number[] }])[1].waiting),
+    ).toEqual([[], [1]]);
+  });
+
+  it('a publish whose answer never comes costs its session nothing: given up at 10 s, its frames go again when named', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const requests: { at: number; frames: (number | null)[] }[] = [];
+    let lost = 0;
+    w.through = new PublishScheduler({
+      clock: w.clock,
+      random: () => 0,
+      publish: (_channel, batch) => {
+        const frames = batch.map((event) => (JSON.parse(event) as { n?: number }).n ?? null);
+        requests.push({ at: w.clock.elapsed(), frames });
+        if (!frames.includes(1) || lost > 0) return Promise.resolve<Outcome>({ ok: true });
+        lost += 1;
+        // As the connection answers it, 10 s on.
+        return new Promise<Outcome>((resolve) => {
+          w.clock.schedule(() => {
+            resolve({ ok: false, code: 'no_answer' });
+          }, 10_000);
+        });
+      },
+    });
+    const tab = await started(w);
+    tab.open();
+    await w.clock.advance(100);
+    const session = present(hook.session, 'the session');
+    session.send({ kind: 'apps', body: { apps: [] } });
+    session.send({ kind: 'apps', body: { apps: [] } });
+    await w.clock.advance(5_000);
+    tab.send({ k: 'again', missing: [1], after: null });
+    expect(copies(requests, 1)).toBe(1);
+    await w.clock.advance(5_000);
+    expect([copies(requests, 1), copies(requests, 2)]).toEqual([2, 1]);
+    tab.send({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL) });
+    await w.clock.advance(60_000);
+    expect(w.sessions.size).toBe(1);
+    expect(events(w, ['cloud.session_publish_stopped', 'cloud.session_closed'])).toEqual([]);
+  });
+
+  it('acts on a request sent before its open was, once the open and then its repeat come, and on no third copy', async () => {
+    const hook = new Asked();
+    const w = world(hook);
+    const tab = await started(w);
+    const token = tabToken(w.clock, tab.notice.sid, CAL);
+    const subscribe = { k: 'ch_action', id: 1, a: 'subscribe', channel: 'chat', details: false };
+    const launch = { k: 'app_req', rid: 'r1', op: 'launch', app: 'image-generation' };
+    // The open, counter 0, was lost: these come first.
+    tab.send(subscribe, 2);
+    tab.send(launch, 4);
+    expect(hook.acted).toEqual([]);
+    expect(w.sessions.counts.get('before-open')).toBe(2);
+    tab.send({ k: 'open', token }, 0);
+    tab.send(subscribe, 2);
+    tab.send(launch, 4);
+    tab.send(subscribe, 2);
+    tab.send(launch, 4);
+    expect(hook.acted.map((frame) => (frame as { kind: string }).kind)).toEqual(['ch_action', 'app_req']);
+    expect(w.sessions.counts.get('replayed')).toBe(2);
+  });
+
+  it('drops an again before the open, and one over its rate waits its turn, neither closing the session', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.send({ k: 'again', missing: [0], after: null });
+    expect(w.sessions.counts.get('before-open')).toBe(1);
+    expect(w.published).toHaveLength(1);
+    const open = await openWith(4);
+    for (const each of [0, 1, 2, 3, 4]) open.tab.send({ k: 'again', missing: [each], after: null });
+    expect(counters(open.w, open.tab).slice(6)).toEqual([0, 1, 2, 3]);
+    await open.w.clock.advance(5_000);
+    expect(counters(open.w, open.tab).slice(6)).toEqual([0, 1, 2, 3, 4]);
+    expect(open.w.sessions.size).toBe(1);
+  });
+
+  it.each([
+    ['one launch', { k: 'app_req', rid: 'r1', op: 'launch', app: 'image-generation' }],
+    [
+      'one upload action',
+      {
+        k: 'up_s3',
+        uid: 'u1',
+        form: 'ready',
+        upload: 'a'.repeat(32),
+        app: 'image-generation',
+        name: 'a.png',
+        size: 9,
+        sha256: 'b'.repeat(64),
+      },
+    ],
+    ['one message posted', { k: 'ch_action', id: 4, a: 'say', channel: 'chat', text: 'hello' }],
+  ])(
+    'acts once, %s, on a request whose first copy comes late, after its repeat, and after its repeat again',
+    async (_, frame) => {
+      const { w, tab, hook } = await openWith(0);
+      // The page's third counter: the same bytes each time, as the page publishes them again.
+      tab.send(frame, 2);
+      tab.send(frame, 2);
+      await w.clock.advance(30_000);
+      tab.send(frame, 2);
+      expect(hook.acted).toHaveLength(1);
+      expect(w.sessions.counts.get('replayed')).toBe(2);
+      expect(w.sessions.size).toBe(1);
+      // And one that comes after 64 more frames is too old to act on.
+      const late = await openWith(0);
+      for (let each = 0; each < 65; each += 1) {
+        late.tab.send({ k: 'ch_action', id: each, a: 'list' }, 3 + each);
+        await late.w.clock.advance(500);
+      }
+      const acted = late.hook.acted.length;
+      late.tab.send(frame, 2);
+      expect(late.hook.acted).toHaveLength(acted);
+    },
+  );
+
+  it('opens on a repeated open whose first was lost, and ignores one whose first came, counting neither against the session', async () => {
+    const lost = world();
+    const tab = await started(lost);
+    await lost.clock.advance(2_000);
+    tab.open();
+    expect(tab.frames().map((frame) => frame['k'])).toEqual(['caps']);
+    const token = tabToken(lost.clock, tab.notice.sid, CAL);
+    for (let each = 0; each < 4; each += 1) tab.send({ k: 'open', token }, 0);
+    expect(lost.sessions.size).toBe(1);
+    expect(tab.frames().map((frame) => frame['k'])).toEqual(['caps']);
+    expect(lost.sessions.counts.get('replayed')).toBe(4);
+    expect(lost.sessions.counts.get('auth-failed')).toBeUndefined();
+  });
+
+  it('goes on past a token it would have expired with, on the repeat of a heartbeat that was lost', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.send({ k: 'open', token: tabToken(w.clock, tab.notice.sid, CAL, 30) });
+    await w.clock.advance(24_000);
+    // The heartbeat after the renewal, lost; its same bytes again 3 s later.
+    await w.clock.advance(3_000);
+    tab.send({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL, 30) });
+    await w.clock.advance(20_000);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it("keeps a console session's frames alone: an inference session's connector asks for none again", async () => {
+    const keep = vi.spyOn(KeptFrames.prototype, 'keep');
+    await openWith(1);
+    expect(keep.mock.calls.map(([n, kind]) => [n, kind])).toEqual([
+      [0, 'caps'],
+      [1, 'apps'],
+    ]);
+    keep.mockClear();
+    const w = world();
+    const other = await started(w, CAL, 'inference');
+    other.open();
+    expect(w.published.length).toBeGreaterThan(1);
+    expect(keep).not.toHaveBeenCalled();
+    keep.mockRestore();
+  });
+});
+
+/**
+ * The channel relay's hook and the API's sink, over one list, so the order the session acts on a mix of frames is one
+ * list: the kinds of the `act` group share a bucket and are acted on in the order they came (the Part 2 list S1).
+ */
+/** Every reason a session closes for (`CloseReason`), each once. */
+const ALL_CLOSE_REASONS: readonly CloseReason[] = [
+  'bye',
+  'heartbeat-silence',
+  'token-expired',
+  'revoked',
+  'end',
+  'sharing-off',
+  'no-open',
+  'auth-failures',
+  'replaced',
+  'publish-capped',
+  'publish-refused',
+  'inference-off',
+  'flooded',
+  'frame-failed',
+  'closed',
+  'stopping',
+];
+
+/** The sessions as the manager holds them, by id: what a close is checked against while it runs. */
+function sessionsOf(w: World): ReadonlyMap<string, unknown> {
+  return (w.sessions as unknown as { readonly sessions: ReadonlyMap<string, unknown> }).sessions;
+}
+
+/** The manager's own close, for a reason whose trigger another test drives: every reason goes through this one step. */
+function closeOf(w: World): (session: unknown, reason: CloseReason) => void {
+  const inner = w.sessions as unknown as { close(session: unknown, reason: CloseReason): void };
+  return (session, reason) => {
+    inner.close(session, reason);
+  };
+}
+
+class Mixed {
+  readonly told: string[] = [];
+  readonly sessions: ApiSession[] = [];
+  readonly requests: ApiRequest[] = [];
+  readonly closes: { readonly sid: string; readonly reason: ApiCloseReason }[] = [];
+  /** The channel sessions the hook was handed: the way a later task's code sends a session a frame. */
+  readonly opens: ChannelSession[] = [];
+  readonly channels: ChannelHook = {
+    opened: (session) => {
+      this.opens.push(session);
+    },
+    heard: () => {
+      this.told.push('heard');
+    },
+    frame: (_sid, frame) => {
+      this.told.push(frame.kind === 'ch_action' ? `ch_action ${String(frame.id)}` : frame.kind);
+    },
+    closed: () => undefined,
+  };
+  readonly api: ApiSink = {
+    request: (session, frame) => {
+      this.told.push(`api_req ${frame.id}`);
+      this.sessions.push(session);
+      this.requests.push(frame);
+    },
+    cancel: (_sid, id) => {
+      this.told.push(`api_cancel ${id}`);
+    },
+    closed: (sid, reason) => {
+      this.closes.push({ sid, reason });
+    },
+  };
+
+  /** What was acted on, without the channel relay's `heard`. */
+  get acted(): string[] {
+    return this.told.filter((each) => each !== 'heard');
+  }
+}
+
+/** The requests of one bucket go at once up to its burst and the receive tolerance. */
+const WITHOUT_WAIT = 3;
+const HELD_REQUESTS = 300;
+const EMPTY_ARRAYS = 10_900;
+/** A held request may cost this many times its wire bytes in heap and outside it; parsed, it cost 13 to 21 times. */
+const HEAP_FACTOR_ALLOWED = 4;
+/** A held request of a size under the pool's 32 KB costs its bytes and little more once its copy has memory of its own. */
+const COPY_FACTOR_ALLOWED = 1.5;
+const REQUEST_BYTES = 20_000;
+const CANCEL_PAD = 200;
+const REFUSED_AT_ONCE = 4;
+/** A tab token that ends this many seconds after it is made, for a close `expired`. */
+const EXPIRING_SECONDS = 20;
+const MS_A_SECOND = 1_000;
+
+// The heap after a collection: the test reads what a held frame keeps, so garbage must not count.
+setFlagsFromString('--expose-gc');
+const collect = runInNewContext('gc') as () => void;
+function heap(): number {
+  collect();
+  collect();
+  const { heapUsed, external } = process.memoryUsage();
+  return heapUsed + external;
+}
+const registeredBytes = (kind: string): number => present(kindOf(kind), kind).maxBytes;
+
+describe('what a frame keeps while it waits for its turn (the review of T3, I2)', () => {
+  const read = (frame: Record<string, unknown>): Numbered => {
+    const plain = Buffer.from(JSON.stringify(frame));
+    const done = readTabFrame(plain, 'console');
+    if (!done.ok) throw new Error(`the frame was refused: ${done.why}`);
+    return { frame: done.frame, n: 7, plain };
+  };
+  const post = { k: 'api_req', id: 'p1', method: 'POST', target: '/v1/x', body: { a: [1, { b: '😀' }] } };
+
+  it('keeps a request with a body as its id, method and target and a copy of its text, and reads the text again whole', () => {
+    const item = read(post);
+    const kept = keepWaiting(item);
+    expect(kept.frame).toEqual({ kind: 'api_req', request: { id: 'p1', method: 'POST', target: '/v1/x' } });
+    expect(kept.n).toBe(7);
+    expect(kept.waiting).toBe(true);
+    // A copy, so what held it can be let go: the decrypted buffer may be a slice of a larger one.
+    expect(kept.plain?.equals(item.plain ?? Buffer.alloc(0))).toBe(true);
+    expect(kept.plain).not.toBe(item.plain);
+    const back = restoreWaiting(kept, 'console');
+    expect(back).toEqual({ frame: item.frame, n: 7 });
+    expect(Object.hasOwn(back.frame.kind === 'api_req' ? (back.frame.request.body ?? {}) : {}, 'a')).toBe(true);
+  });
+
+  it('keeps any other frame as it is, a request with no body too, and restores what did not wait as it is', () => {
+    const get = read({ k: 'api_req', id: 'g1', method: 'GET', target: '/v1/x' });
+    const cancel = read({ k: 'api_cancel', id: 'g1' });
+    const action = read({ k: 'ch_action', id: 1, a: 'list' });
+    [get, cancel, action].forEach((item) => {
+      expect(keepWaiting(item)).toEqual({ frame: item.frame, n: 7 });
+      expect(restoreWaiting(keepWaiting(item), 'console')).toEqual({ frame: item.frame, n: 7 });
+    });
+  });
+
+  it('throws when the kept text no longer reads as the request it was: a defect, never a request made of nothing', () => {
+    const kept = keepWaiting(read(post));
+    expect(() => restoreWaiting({ ...kept, plain: Buffer.from('{"k":"nonsense"}') }, 'console')).toThrow(
+      'a request that waited could not be read again',
+    );
+    expect(() => restoreWaiting({ ...kept, plain: Buffer.from('{"k":"api_cancel","id":"p1"}') }, 'console')).toThrow(
+      'a request that waited could not be read again',
+    );
+    const without: Numbered = { frame: kept.frame, n: kept.n, waiting: true };
+    expect(() => restoreWaiting(without, 'console')).toThrow('a request that waited could not be read again');
+  });
+});
+
+describe("an application's own API frames on a session (the Part 2 list S1, S-a)", () => {
+  async function opened(cal = CAL): Promise<{ w: World; tab: Tab; mixed: Mixed }> {
+    const mixed = new Mixed();
+    const w = world(mixed.channels, undefined, undefined, mixed.api);
+    const tab = await started(w, cal);
+    tab.open();
+    // The open is heard too: what the tests read starts after it.
+    mixed.told.splice(0);
+    return { w, tab, mixed };
+  }
+  const REQ = { k: 'api_req', id: 'r1', method: 'POST', target: '/v1/apps/notes/api/notes', body: { a: 1 } };
+
+  it('tells the sink each request with the session as it is, each cancel by its id, and the close with its reason', async () => {
+    const { w, tab, mixed } = await opened();
+    tab.send(REQ);
+    tab.send({ k: 'api_cancel', id: 'r1' });
+    expect(mixed.acted).toEqual(['api_req r1', 'api_cancel r1']);
+    expect(mixed.sessions).toEqual([{ sid: tab.notice.sid, role: 'owner', cal: CAL }]);
+    expect(mixed.requests).toEqual([{ id: 'r1', method: 'POST', target: '/v1/apps/notes/api/notes', body: { a: 1 } }]);
+    tab.send({ k: 'bye' });
+    expect(mixed.closes).toEqual([{ sid: tab.notice.sid, reason: 'bye' }]);
+    expect(w.sessions.size).toBe(0);
+  });
+
+  it('says a frame was heard before it acts on it, as the channel relay does for its own kinds (R33)', async () => {
+    const { tab, mixed } = await opened();
+    tab.send(REQ);
+    expect(mixed.told).toEqual(['heard', 'api_req r1']);
+  });
+
+  it("opens the frames to an operator's session too, and tells the sink its role", async () => {
+    const { tab, mixed } = await opened(CAL2);
+    tab.send({ k: 'api_req', id: 'o1', method: 'GET', target: '/v1/apps/notes/api/notes' });
+    expect(mixed.acted).toEqual(['api_req o1']);
+    expect(mixed.sessions).toEqual([{ sid: tab.notice.sid, role: 'operator', cal: CAL2 }]);
+  });
+
+  it('tells the sink of a close however the session ends, and of none before it opened', async () => {
+    const mixed = new Mixed();
+    const w = world(mixed.channels, undefined, undefined, mixed.api);
+    await started(w);
+    await w.clock.advance(OPEN_WAIT_MS);
+    expect(w.sessions.size).toBe(0);
+    expect(mixed.closes).toEqual([]);
+    const tab = await started(w);
+    tab.open();
+    await w.clock.advance(HEARTBEAT_SILENCE_MS);
+    expect(mixed.closes).toEqual([{ sid: tab.notice.sid, reason: 'silence' }]);
+  });
+
+  it('tells the sink one of five reasons for each close the sessions can make, a session ended from outside apart from a tab that went (the Part 2 list O15): bye, silence, expired, sharing-off, and a stop as bye', async () => {
+    const mixed = new Mixed();
+    const w = world(mixed.channels, undefined, undefined, mixed.api);
+    const leaving = await started(w);
+    leaving.open();
+    leaving.send({ k: 'bye' });
+    const silent = await started(w);
+    silent.open();
+    await w.clock.advance(HEARTBEAT_SILENCE_MS);
+    const expiring = await started(w);
+    expiring.send({ k: 'open', token: tabToken(w.clock, expiring.notice.sid, CAL, 20) });
+    await w.clock.advance(20_000);
+    const shared = await started(w, CAL2);
+    shared.open();
+    w.sharing = false;
+    w.sessions.closeShared();
+    const stopped = await started(w);
+    stopped.open();
+    w.sessions.closeAll('stopping');
+    expect(mixed.closes).toEqual([
+      { sid: leaving.notice.sid, reason: 'bye' },
+      { sid: silent.notice.sid, reason: 'silence' },
+      { sid: expiring.notice.sid, reason: 'expired' },
+      { sid: shared.notice.sid, reason: 'sharing-off' },
+      { sid: stopped.notice.sid, reason: 'bye' },
+    ]);
+  });
+
+  it('tells the sink of every close while the session still holds its place, so its keys end before another session can take it (R131): bye, silence, expiry, an end, a renewal that no longer grants, sharing off, a stop', async () => {
+    const mixed = new Mixed();
+    const box: { w?: World } = {};
+    const sizes: number[] = [];
+    const api: ApiSink = {
+      ...mixed.api,
+      closed: (sid, reason) => {
+        sizes.push(present(box.w, 'the world').sessions.size);
+        mixed.api.closed(sid, reason);
+      },
+    };
+    const w = world(mixed.channels, undefined, undefined, api);
+    box.w = w;
+    const open = async (cal = CAL): Promise<Tab> => {
+      const tab = await started(w, cal);
+      tab.open();
+      return tab;
+    };
+    const tabs: Tab[] = [];
+    tabs.push(await open());
+    present(tabs[0], 'the tab').send({ k: 'bye' });
+    tabs.push(await open());
+    await w.clock.advance(HEARTBEAT_SILENCE_MS);
+    const expiring = await started(w);
+    expiring.send({ k: 'open', token: tabToken(w.clock, expiring.notice.sid, CAL, EXPIRING_SECONDS) });
+    await w.clock.advance(EXPIRING_SECONDS * MS_A_SECOND);
+    tabs.push(expiring);
+    const ended = await open();
+    w.sessions.end({ knd: 'end', jti: 'r131-end', exp: 0, scp: 'sid', sid: ended.notice.sid });
+    tabs.push(ended);
+    const revoked = await open(CAL2);
+    w.grants = [{ cal: CAL3, role: 'operator', userName: 'cy' }];
+    w.sessions.renewed(w.clock.now() + 1);
+    tabs.push(revoked);
+    const shared = await open(CAL3);
+    w.sharing = false;
+    w.sessions.closeShared();
+    tabs.push(shared);
+    tabs.push(await open());
+    w.sessions.closeAll('stopping');
+    expect(mixed.closes.map((each) => each.reason)).toEqual([
+      'bye',
+      'silence',
+      'expired',
+      'revoked',
+      'revoked',
+      'sharing-off',
+      'bye',
+    ]);
+    expect(mixed.closes.map((each) => each.sid)).toEqual(tabs.map((each) => each.notice.sid));
+    // Each close told while its own session was still counted: the one open, never a place already free.
+    expect(sizes).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    expect(w.sessions.size).toBe(0);
+  });
+
+  it('tells the sink of an open console session closed for each of the sixteen reasons, while it still holds its place (R131, R237)', async () => {
+    const told = await Promise.all(
+      ALL_CLOSE_REASONS.map(async (reason) => {
+        const mixed = new Mixed();
+        const box: { w?: World } = {};
+        const held: boolean[] = [];
+        const w = world(mixed.channels, undefined, undefined, {
+          ...mixed.api,
+          closed: (sid, why) => {
+            held.push(sessionsOf(present(box.w, 'the world')).has(sid));
+            mixed.api.closed(sid, why);
+          },
+        });
+        box.w = w;
+        const tab = await started(w);
+        tab.open();
+        const inner = sessionsOf(w);
+        closeOf(w)(present(inner.get(tab.notice.sid), 'the open session'), reason);
+        return { reason, closes: mixed.closes, held, size: w.sessions.size };
+      }),
+    );
+    expect(told).toEqual(
+      ALL_CLOSE_REASONS.map((reason) => ({
+        reason,
+        closes: [{ sid: expect.any(String) as unknown, reason: apiCloseReason(reason) }],
+        held: [true],
+        size: 0,
+      })),
+    );
+  });
+
+  it('tells the sink of a session another open replaced, before the new one is let in; and of none never opened (R131, R237)', async () => {
+    const mixed = new Mixed();
+    const box: { w?: World } = {};
+    const listed: string[][] = [];
+    const w = world(mixed.channels, undefined, undefined, {
+      ...mixed.api,
+      closed: (sid, why) => {
+        listed.push([...sessionsOf(present(box.w, 'the world')).keys()].filter((each) => each === sid));
+        mixed.api.closed(sid, why);
+      },
+    });
+    box.w = w;
+    const earlier = await started(w, CAL);
+    earlier.open();
+    const next = await started(w, CAL);
+    next.open({ replaces: earlier.notice.sid });
+    expect(mixed.closes).toEqual([{ sid: earlier.notice.sid, reason: 'bye' }]);
+    expect(listed).toEqual([[earlier.notice.sid]]);
+    // A session that never opened made no call, so there is nothing of it to end: the sink is not told.
+    await started(w, CAL2);
+    await w.clock.advance(OPEN_WAIT_MS);
+    expect(mixed.closes).toHaveLength(1);
+  });
+
+  it("maps every close reason of a session to one of the sink's five, a session ended from outside (a renewal, an end notice) to revoked and sharing off to sharing-off, no other close to either, none saying whose access is gone (I5)", () => {
+    const expected: Readonly<Record<CloseReason, ApiCloseReason>> = {
+      bye: 'bye',
+      'heartbeat-silence': 'silence',
+      'token-expired': 'expired',
+      revoked: 'revoked',
+      end: 'revoked',
+      'sharing-off': 'sharing-off',
+      'no-open': 'bye',
+      'auth-failures': 'bye',
+      replaced: 'bye',
+      'publish-capped': 'bye',
+      'publish-refused': 'bye',
+      'inference-off': 'bye',
+      flooded: 'bye',
+      'frame-failed': 'bye',
+      closed: 'bye',
+      stopping: 'bye',
+    };
+    expect(
+      Object.fromEntries(Object.keys(expected).map((reason) => [reason, apiCloseReason(reason as CloseReason)])),
+    ).toEqual(expected);
+    expect(
+      Object.entries(expected)
+        .filter(([, told]) => told === 'revoked' || told === 'sharing-off')
+        .map(([reason]) => reason),
+    ).toEqual(['revoked', 'end', 'sharing-off']);
+  });
+
+  it('hands a request that waited for its turn on whole, its body as it came, one with a key named __proto__ too (I2)', async () => {
+    const { w, tab, mixed } = await opened();
+    const bodies: Record<string, unknown>[] = [
+      { n: 1, tags: ['a', { b: [] }], s: 'é😀' },
+      JSON.parse('{"__proto__":{"x":1},"constructor":2}') as Record<string, unknown>,
+      {},
+      { deep: { a: [1.5, null, true] } },
+      { n: 5 },
+      { n: 6 },
+    ];
+    bodies.forEach((body, n) => {
+      tab.send({ k: 'api_req', id: `w${String(n)}`, method: n % 2 === 0 ? 'POST' : 'PATCH', target: '/v1/x', body });
+    });
+    expect(mixed.requests).toHaveLength(WITHOUT_WAIT);
+    await w.clock.advance(60_000);
+    expect(mixed.requests.map((each) => each.id)).toEqual(bodies.map((_, n) => `w${String(n)}`));
+    expect(mixed.requests.map((each) => each.body)).toEqual(bodies);
+    const proto = mixed.requests[1]?.body;
+    expect(Object.hasOwn(proto ?? {}, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(proto) as unknown).toBe(Object.prototype);
+    expect(mixed.requests.map((each) => each.method)).toEqual(['POST', 'PATCH', 'POST', 'PATCH', 'POST', 'PATCH']);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('holds a request that waits as its text and not as the objects it parses to: 300 bodies of 10,900 empty arrays cost about their bytes (I2)', async () => {
+    const { tab, mixed } = await opened();
+    const body = { a: Array.from({ length: EMPTY_ARRAYS }, () => []) };
+    const frame = { k: 'api_req', id: 'h0', method: 'POST', target: '/v1/x', body };
+    const wire = Buffer.byteLength(JSON.stringify(frame));
+    expect(wire).toBeLessThanOrEqual(registeredBytes('api_req'));
+    const before = heap();
+    const held = Array.from({ length: HELD_REQUESTS }, (_, n) => n);
+    held.forEach((n) => {
+      tab.send({ ...frame, id: `h${String(n)}` });
+    });
+    const after = heap();
+    // Past the bucket's three at once, the rest wait: nothing was handed on but those.
+    expect(mixed.requests).toHaveLength(WITHOUT_WAIT);
+    // What each waiting frame costs is its text: the parsed arrays cost 13 to 21 times it (about 426 KB for 32 KB).
+    const perFrame = (after - before) / HELD_REQUESTS;
+    expect(perFrame).toBeLessThan(wire * HEAP_FACTOR_ALLOWED);
+  });
+
+  it('holds 300 requests of about 20 KB of text each at under 1.5 times their bytes, through the real receive path (M8)', async () => {
+    const { tab, mixed } = await opened();
+    const frame = { k: 'api_req', id: 'h0', method: 'POST', target: '/v1/x' };
+    const body = { a: 'x'.repeat(REQUEST_BYTES - Buffer.byteLength(JSON.stringify({ ...frame, body: { a: '' } }))) };
+    const wire = Buffer.byteLength(JSON.stringify({ ...frame, body }));
+    expect(wire).toBe(REQUEST_BYTES);
+    const before = heap();
+    Array.from({ length: HELD_REQUESTS }, (_, n) => n).forEach((n) => {
+      tab.send({ ...frame, id: `h${String(n)}`, body });
+    });
+    const after = heap();
+    expect(mixed.requests).toHaveLength(WITHOUT_WAIT);
+    // A copy made by `Buffer.from` of under 32 KB pins a block of Node's 64 KB buffer pool among the garbage of the frame it
+    // was read from: 3.3 times its bytes at 20 KB. A copy with memory of its own costs 1.05.
+    expect((after - before) / HELD_REQUESTS).toBeLessThan(wire * COPY_FACTOR_ALLOWED);
+  });
+
+  it('ends the session as failed when the sink throws on a request or a cancel, and says so: a sink must not throw (N2)', async () => {
+    const throwing = (on: 'request' | 'cancel'): ApiSink => ({
+      request: () => {
+        if (on === 'request') throw new Error('the sink broke');
+      },
+      cancel: () => {
+        if (on === 'cancel') throw new Error('the sink broke');
+      },
+      closed: () => undefined,
+    });
+    for (const on of ['request', 'cancel'] as const) {
+      const w = world(undefined, undefined, undefined, throwing(on));
+      const tab = await started(w);
+      tab.open();
+      if (on === 'request') tab.send({ k: 'api_req', id: 'r1', method: 'GET', target: '/v1/x' });
+      else tab.send({ k: 'api_cancel', id: 'r1' });
+      expect(w.sessions.size, on).toBe(0);
+      const failed = w.logger.entries.find((entry) => entry.event === 'cloud.frame_failed');
+      expect(failed?.fields, on).toMatchObject({ kind: on === 'request' ? 'api_req' : 'api_cancel', cal: CAL });
+      expect(String((failed?.fields['error'] as Error | undefined)?.message), on).toBe('the sink broke');
+    }
+  });
+
+  it('drops a request that waits when its cancel arrives, logs it stale, and still hands the cancel on (I6)', async () => {
+    const { w, tab, mixed } = await opened();
+    ['a1', 'a2', 'a3', 'a4', 'a5'].forEach((id) => {
+      tab.send({ k: 'api_req', id, method: 'POST', target: '/v1/x', body: { id } });
+    });
+    expect(mixed.acted).toEqual(['api_req a1', 'api_req a2', 'api_req a3']);
+    tab.send({ k: 'api_cancel', id: 'a4' });
+    await w.clock.advance(60_000);
+    // Without the removal the sink is told a4 and cancels it a turn later: a call the page cancelled, run.
+    expect(mixed.acted).toEqual(['api_req a1', 'api_req a2', 'api_req a3', 'api_req a5', 'api_cancel a4']);
+    const stale = w.logger.entries.filter((entry) => entry.event === 'cloud.frame_stale');
+    expect(stale).toHaveLength(1);
+    expect(stale[0]?.fields).toMatchObject({ cal: CAL, kind: 'api_req' });
+    expect(Number(stale[0]?.fields['n'])).toBeLessThan(Number(stale[0]?.fields['newest']));
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('drops each waiting copy of one id, and none of another id or a request already handed on (I6)', async () => {
+    const { w, tab, mixed } = await opened();
+    ['a1', 'a2', 'a3', 'x1', 'x2', 'x1', 'x3'].forEach((id) => {
+      tab.send({ k: 'api_req', id, method: 'GET', target: '/v1/x' });
+    });
+    tab.send({ k: 'api_cancel', id: 'x1' });
+    tab.send({ k: 'api_cancel', id: 'a1' });
+    await w.clock.advance(60_000);
+    expect(mixed.acted).toEqual([
+      'api_req a1',
+      'api_req a2',
+      'api_req a3',
+      'api_req x2',
+      'api_req x3',
+      'api_cancel x1',
+      'api_cancel a1',
+    ]);
+    expect(w.logger.entries.filter((entry) => entry.event === 'cloud.frame_stale')).toHaveLength(2);
+  });
+
+  it('keeps a waiting request that was sent after the cancel which named its id: the cancel was for an earlier one (I6)', async () => {
+    const { w, tab, mixed } = await opened();
+    const first = ['a1', 'a2', 'a3'];
+    first.forEach((id, n) => {
+      tab.send({ k: 'api_req', id, method: 'GET', target: '/v1/x' }, n + 1);
+    });
+    // The page sealed the cancel as 5 and the request of the same id, sent again, as 6; AppSync brought 6 first.
+    tab.send({ k: 'api_req', id: 'again', method: 'GET', target: '/v1/x' }, 6);
+    tab.send({ k: 'api_cancel', id: 'again' }, 5);
+    await w.clock.advance(60_000);
+    expect(mixed.acted).toEqual(['api_req a1', 'api_req a2', 'api_req a3', 'api_req again', 'api_cancel again']);
+    expect(w.logger.entries.filter((entry) => entry.event === 'cloud.frame_stale')).toHaveLength(0);
+  });
+
+  it('logs a frame the reader refused with its reason, one line a second for a session, and counts every one (M2)', async () => {
+    const { w, tab, mixed } = await opened();
+    const other = await started(w, CAL2);
+    other.open();
+    const refuse = (to: Tab): void => {
+      to.send({ k: 'nonsense' });
+      to.send({ k: 'api_cancel' });
+      to.send({ k: 'api_cancel', id: 'r1', pad: 'x'.repeat(CANCEL_PAD) });
+      to.send({ k: 'caps', telemetry: false, memory: 'vm_stat', unified: true });
+    };
+    const lines = (): unknown[] =>
+      w.logger.entries
+        .filter((entry) => entry.event === 'cloud.frame_dropped' && entry.fields['reason'] === 'bad-frame')
+        .map((entry) => entry.fields);
+    refuse(tab);
+    expect(w.sessions.counts.get('bad-frame')).toBe(REFUSED_AT_ONCE);
+    const first = {
+      reason: 'bad-frame',
+      kind: null,
+      cal: CAL,
+      session: sessionTag(tab.notice.sid),
+      n: 1,
+      why: 'unknown-kind',
+      skipped: 0,
+    };
+    expect(lines()).toEqual([first]);
+    // Another session has its own second.
+    refuse(other);
+    expect(lines()).toEqual([first, { ...first, cal: CAL2, session: sessionTag(other.notice.sid) }]);
+    await w.clock.advance(999);
+    tab.send({ k: 'api_cancel' });
+    expect(lines()).toHaveLength(2);
+    await w.clock.advance(1);
+    tab.send({ k: 'api_cancel', id: 'r1', pad: 'x'.repeat(CANCEL_PAD) });
+    expect(lines().at(-1)).toEqual({ ...first, n: 6, why: 'too-large', skipped: REFUSED_AT_ONCE });
+    expect(w.sessions.counts.get('bad-frame')).toBe(2 * REFUSED_AT_ONCE + 2);
+    expect(mixed.acted).toEqual([]);
+    expect(w.sessions.size).toBe(2);
+  });
+
+  it('names the reason of each kind of refusal: unknown kind, wrong direction, too large and malformed (M2)', async () => {
+    const { w, tab } = await opened();
+    const why: unknown[] = [];
+    const frames: Record<string, unknown>[] = [
+      { k: 'nonsense' },
+      { k: 'caps', telemetry: false, memory: 'vm_stat', unified: true },
+      { k: 'api_cancel', id: 'r1', pad: 'x'.repeat(CANCEL_PAD) },
+      { k: 'api_cancel' },
+    ];
+    for (const frame of frames) {
+      await w.clock.advance(1_000);
+      tab.send(frame);
+      why.push(
+        w.logger.entries
+          .filter((entry) => entry.event === 'cloud.frame_dropped' && entry.fields['reason'] === 'bad-frame')
+          .at(-1)?.fields['why'],
+      );
+    }
+    expect(why).toEqual(['unknown-kind', 'wrong-direction', 'too-large', 'malformed']);
+  });
+
+  it('tells every hook of a close however another throws, logs each that threw, and still says bye and counts the close (M6)', async () => {
+    const told: string[] = [];
+    const fails =
+      (name: string): (() => void) =>
+      () => {
+        told.push(name);
+        throw new Error(`${name} broke`);
+      };
+    const channels: ChannelHook = {
+      opened: () => undefined,
+      heard: () => undefined,
+      frame: () => undefined,
+      closed: fails('channels'),
+    };
+    const api: ApiSink = { request: () => undefined, cancel: () => undefined, closed: fails('api') };
+    const usage: UsageHook = {
+      held: () => undefined,
+      take: () => Promise.resolve({}),
+      closed: () => {
+        told.push('usage');
+      },
+    };
+    const w = world(channels, undefined, usage, api);
+    const tab = await started(w, CAL2);
+    tab.open();
+    w.sharing = false;
+    expect(() => {
+      w.sessions.closeShared();
+    }).not.toThrow();
+    // The API's sink first, while the session still holds its place (R131), then the channels' and the usage figures'.
+    expect(told).toEqual(['api', 'channels', 'usage']);
+    expect(w.sessions.size).toBe(0);
+    expect(w.changes.at(-1)).toBe(0);
+    expect(tab.frames().at(-1)).toEqual({ k: 'host_bye', why: 'sharing-off' });
+    const failed = w.logger.entries.filter((entry) => entry.event === 'cloud.close_hook_failed');
+    expect(failed.map((entry) => entry.fields)).toEqual([
+      { hook: 'api', cal: CAL2, session: sessionTag(tab.notice.sid), error: 'api broke' },
+      { hook: 'channels', cal: CAL2, session: sessionTag(tab.notice.sid), error: 'channels broke' },
+    ]);
+    expect(w.logger.entries.some((entry) => entry.event === 'cloud.session_closed')).toBe(true);
+  });
+
+  it('sends a session an api_res and an api_end through the channel session, sealed as the registered kinds, and throws on a body not of its form', async () => {
+    const { w, tab, mixed } = await opened();
+    const [session] = mixed.opens;
+    if (session === undefined) throw new Error('the channel relay was not told of the session');
+    const answer = apiResBody({ id: 'r1', part: 0, parts: 1, status: 200, text: 'hi' });
+    expect(session.send({ kind: 'api_res', body: answer })).toBe(true);
+    expect(session.send({ kind: 'api_end', body: apiEndBody({ id: 'r1', count: 1 }) })).toBe(true);
+    expect(tab.frames().slice(-2)).toEqual([
+      { k: 'api_res', id: 'r1', part: 0, parts: 1, status: 200, text: 'hi' },
+      { k: 'api_end', id: 'r1', count: 1 },
+    ]);
+    expect(w.published.slice(-2).map((each) => each.kind)).toEqual(['api_res', 'api_end']);
+    expect(() => session.send({ kind: 'api_end', body: { id: 'r1' } })).toThrow('a api_end frame is not of its form');
+    expect(() => session.send({ kind: 'api_res', body: { id: 'r1', part: 0 } })).toThrow(
+      'a api_res frame is not of its form',
+    );
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('counts a frame before the open before-open and holds none: the request is never told', async () => {
+    const mixed = new Mixed();
+    const w = world(mixed.channels, undefined, undefined, mixed.api);
+    const tab = await started(w);
+    tab.send(REQ);
+    tab.send({ k: 'api_cancel', id: 'r1' });
+    expect(w.sessions.counts.get('before-open')).toBe(2);
+    tab.open();
+    await w.clock.advance(DRAINED_MS);
+    expect(mixed.acted).toEqual([]);
+  });
+
+  it('counts a frame with no sink no-api and goes on: the call is never made, and the session is open', async () => {
+    const channels = new OrderedChannels();
+    const w = world(channels);
+    const tab = await started(w);
+    tab.open();
+    tab.send(REQ);
+    tab.send({ k: 'api_cancel', id: 'r1' });
+    expect(w.sessions.counts.get('no-api')).toBe(2);
+    expect(channels.told.slice(1)).toEqual([]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('counts a frame not of its form bad-frame, tells the sink of nothing, and goes on', async () => {
+    const { w, tab, mixed } = await opened();
+    [
+      { ...REQ, method: 'PUT' },
+      { ...REQ, target: '/v2/x' },
+      { ...REQ, extra: 1 },
+      { k: 'api_cancel', id: 'r-1' },
+      { k: 'api_cancel' },
+    ].forEach((bad) => {
+      tab.send(bad);
+    });
+    expect(w.sessions.counts.get('bad-frame')).toBe(5);
+    expect(mixed.acted).toEqual([]);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('shares one bucket with the actions: any mix of them takes the burst and the tolerance, then one every half second, in the order they came', async () => {
+    const { w, tab, mixed } = await opened();
+    tab.send({ k: 'ch_action', id: 1, a: 'list' });
+    tab.send({ k: 'api_req', id: 'a1', method: 'GET', target: '/v1/x' });
+    tab.send({ k: 'ch_action', id: 2, a: 'list' });
+    tab.send({ k: 'api_req', id: 'a2', method: 'GET', target: '/v1/x' });
+    tab.send({ k: 'api_cancel', id: 'a1' });
+    tab.send({ k: 'ch_action', id: 3, a: 'list' });
+    expect(mixed.acted).toEqual(['ch_action 1', 'api_req a1', 'ch_action 2']);
+    await w.clock.advance(499);
+    expect(mixed.acted).toHaveLength(3);
+    await w.clock.advance(1);
+    expect(mixed.acted).toEqual(['ch_action 1', 'api_req a1', 'ch_action 2', 'api_req a2']);
+    await w.clock.advance(500);
+    expect(mixed.acted.at(-1)).toBe('api_cancel a1');
+    await w.clock.advance(500);
+    expect(mixed.acted.at(-1)).toBe('ch_action 3');
+    expect(mixed.acted).toHaveLength(6);
+    expect(w.sessions.counts.size).toBe(0);
+  });
+
+  it("holds a kind outside the group apart from it: file_req is never held up by the group's waiting frames", async () => {
+    const { tab, mixed } = await opened();
+    ['a1', 'a2', 'a3', 'a4'].forEach((id) => {
+      tab.send({ k: 'api_req', id, method: 'GET', target: '/v1/x' });
+    });
+    tab.send({ k: 'file_req', id: 1, form: 'list', page: 0 });
+    expect(mixed.acted).toEqual(['api_req a1', 'api_req a2', 'api_req a3', 'file_req']);
+  });
+
+  it("bounds the group's frames waiting at one holdLimit across every kind of it: one over closes the session as flooded, logging the kind and the bound", async () => {
+    const { w, tab, mixed } = await opened();
+    const limit = holdLimit(present(kindOf('api_req'), 'api_req registered'), HEARTBEAT_SILENCE_MS);
+    expect(limit).toBe(303);
+    const taken = 3;
+    // The burst of 2 and the receive side's 1 more go at once; then the bound waits, the three kinds taking turns, no one of
+    // them near the bound alone.
+    const frames = Array.from({ length: taken + limit }, (__, n): Record<string, unknown> => {
+      if (n % 3 === 0) return { k: 'ch_action', id: n + 1, a: 'list' };
+      if (n % 3 === 1) return { k: 'api_req', id: `r${String(n)}`, method: 'GET', target: '/v1/x' };
+      // A cancel of no request that waits (one that names a waiting request takes it out of the hold: I6).
+      return { k: 'api_cancel', id: `c${String(n)}` };
+    });
+    frames.forEach((frame) => {
+      tab.send(frame);
+    });
+    expect(mixed.acted).toHaveLength(taken);
+    expect(w.sessions.size).toBe(1);
+    tab.send({ k: 'api_cancel', id: 'oneTooMany' });
+    expect(w.sessions.size).toBe(0);
+    expect(w.logger.entries.filter((entry) => entry.event === 'cloud.frames_flooded')).toEqual([
+      { level: 'warn', event: 'cloud.frames_flooded', fields: { kind: 'api_cancel', limit, cal: CAL } },
+    ]);
+    // The session's own log says flooded; the sink is told what it can tell apart: a closed tab, the share standing (O15).
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.session_closed').map((each) => each.fields['reason']),
+    ).toEqual(['flooded']);
+    expect(mixed.closes).toEqual([{ sid: tab.notice.sid, reason: 'bye' }]);
+    await w.clock.advance(DRAINED_MS);
+    expect(mixed.acted).toHaveLength(taken);
+  });
+
+  it('is not told of a request whose cancel came before it, logs it, and is told of one sent after the cancel', async () => {
+    const { w, tab, mixed } = await opened();
+    tab.send({ k: 'api_cancel', id: 'r1' }, 8);
+    tab.send({ ...REQ, id: 'r1' }, 6);
+    expect(mixed.acted).toEqual(['api_cancel r1']);
+    expect(mixed.requests).toEqual([]);
+    const stale = w.logger.entries.filter((each) => each.event === 'cloud.frame_stale');
+    expect(stale).toEqual([
+      {
+        level: 'info',
+        event: 'cloud.frame_stale',
+        fields: { cal: CAL, session: sessionTag(tab.notice.sid), kind: 'api_req', n: 6, newest: 8 },
+      },
+    ]);
+    // A cancel ends its own request alone: another id's, sent before it too, is told, and so is one sent after it.
+    await w.clock.advance(30_000);
+    tab.send({ ...REQ, id: 'r2' }, 7);
+    tab.send({ ...REQ, id: 'r1' }, 10);
+    expect(mixed.requests.map((each) => each.id)).toEqual(['r2', 'r1']);
   });
 });

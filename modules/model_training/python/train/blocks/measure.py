@@ -1,4 +1,4 @@
-# The `measure` block (docs/plans/model-training-team.md R10, R16; its build notes "The measures" and "The blocks";
+# The `measure` block (docs/plans/archive/model-training-team.md R10, R16; its build notes "The measures" and "The blocks";
 # Answered 46): an `mlx` measure, the `loop-gate` kind's, taken white-box on the base and on the model a reading names —
 # the base with an adapter, or a fused model — at each decision position of a frozen set. Made from the Pico V3 tools at
 # their commit 5b885f55 (tools/, Apache-2.0): `mlx_margin_probe.py`'s position pass (the recorded request rendered by

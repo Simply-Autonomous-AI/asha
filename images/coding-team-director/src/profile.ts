@@ -1,4 +1,4 @@
-// The analyst's profile, as the director checks it (docs/plans/coding-team.md R15, R36; the build notes' "The
+// The analyst's profile, as the director checks it (docs/plans/archive/coding-team.md R15, R36; the build notes' "The
 // profile"): the languages, the source and test folders, the repository's rule files, the frozen files, and the
 // commands — `test` required, `lint`, `typecheck` and `coverage` each null or an argument list with its bound and its
 // evidence, and `install` null or a manager with the files it reads and no argument list (the harness holds those,

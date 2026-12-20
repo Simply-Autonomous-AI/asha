@@ -1,4 +1,4 @@
-// The `host` executor's server (docs/plans/nonneural-3d-modeler.md R7, B6; A7's launch half, A8): the launch argument by
+// The `host` executor's server (docs/plans/archive/nonneural-3d-modeler.md R7, B6; A7's launch half, A8): the launch argument by
 // argument — the bundle's Python, `-I -B`, the key file, one `--model` per entry — an environment of exactly the
 // three variables and no `ASHA_*` or secret, a new key file written 0600 before every start, the verification failing
 // the start `module_unavailable`, a `/health` without `sandboxed: true` killing the server, the 60,000 ms wait, the fourth
@@ -853,7 +853,7 @@ async function close(server: Server): Promise<void> {
   });
 }
 
-describe("what a server holds of its last call's rung (docs/plans/film-crew.md R33)", () => {
+describe("what a server holds of its last call's rung (docs/plans/archive/film-crew.md R33)", () => {
   const EDIT = {
     env: 'modeler_3d/mesh',
     rung: 'joyai-image-edit',

@@ -5,12 +5,16 @@
 // report it carries (a refused credential, a stopping daemon, a request that fails, a bound passed, a status the route
 // does not answer, an answer cut short, a body that is not JSON); a stream's events, its idle bound restarted by every
 // chunk, its end, the caller's abort and its cut; an upload's refusals; a download's checks of size and sha256; the
-// stop view's health; a report's answers; and the fixed parts a report's detail is built from.
+// stop view's health; a report's answers; the fixed parts a report's detail is built from; and an application's API call
+// (chat step 9, R40): any answer of a container a success whatever its status, the daemon's own failure told by its mark, a
+// marked 401 alone the key's end, its own bound, its abort, and a stream's `last-event-id`, no report ever naming a path under
+// the API.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 
 import {
+  API_CALL_WAIT_MS,
   DaemonClient,
   PortalFailure,
   detailOf,
@@ -21,7 +25,7 @@ import {
 } from '../../src/portal/client.js';
 import { STOPPING_LINE, UNAUTHORIZED_LINE } from '../../src/portal/messages.js';
 import { present } from '../../src/shared/assert-present.js';
-import { Routes } from '../../src/shared/protocol.js';
+import { API_CALL_MAX_MS, Routes } from '../../src/shared/protocol.js';
 import { sseEvent } from '../../src/shared/sse.js';
 import { DOWNLOAD_IDLE_MS, HEALTH_TIMEOUT_MS, STREAM_IDLE_MS, UPLOAD_ANSWER_MS } from '../../src/shared/timing.js';
 
@@ -41,6 +45,8 @@ interface Sent {
   readonly auth: string | null;
   readonly type: string | null;
   readonly body: string | undefined;
+  /** The header `last-event-id` of an application API stream (chat step 9), absent from every other request. */
+  readonly lastEventId?: string;
 }
 
 /** A body the test feeds: text pushed as chunks, then closed or errored; errored as the browser does on abort. */
@@ -116,6 +122,7 @@ function stubFetch(...scripts: Script[]): Sent[] {
       auth: headers.get('authorization'),
       type: headers.get('content-type'),
       body: body instanceof Blob ? await body.text() : (body as string | undefined),
+      lastEventId: headers.get('last-event-id') ?? undefined,
     });
     const script = scripts.shift();
     if (script === undefined) throw new Error(`no fetch scripted for ${input}`);
@@ -827,6 +834,30 @@ describe('report (R6): the answers a report can meet', () => {
     expect(await client().report('timeout', '/v1/state')).toEqual(line);
   });
 
+  it('HTTP 401 for a page that holds a key: the page is told once to let go of it, and the line is the page’s own', async () => {
+    const unauthorized = vi.fn();
+    stubFetch(answer(401, '{}'));
+    const own = new DaemonClient({
+      credential: CREDENTIAL,
+      leaving: STAYING,
+      unauthorizedLine: '✗ open it again\n',
+      onUnauthorized: unauthorized,
+    });
+    expect(await own.report('timeout', '/v1/state')).toEqual({ line: '✗ open it again\n' });
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [204, 'reported'],
+    [500, { line: '✗ the failure could not be reported to the daemon: it answered HTTP 500\n' }],
+  ])('HTTP %i: the page is not told to let go of its key', async (status, expected) => {
+    const unauthorized = vi.fn();
+    stubFetch(answer(status, null));
+    const own = new DaemonClient({ credential: CREDENTIAL, leaving: STAYING, onUnauthorized: unauthorized });
+    expect(await own.report('timeout', '/v1/state')).toEqual(expected);
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
   it('a report that cannot connect (a TypeError): the daemon is unreachable', async () => {
     stubFetch(() => Promise.reject(new TypeError('Failed to fetch')));
     expect(await client().report('timeout', '/v1/state')).toBe('unreachable');
@@ -883,6 +914,239 @@ describe('a report’s detail: fixed parts only (R6)', () => {
       [0, 4_194_304],
       [4_194_304, 8_388_608],
       [8_388_608, 12_582_912],
+    ]);
+  });
+});
+
+describe('apiCall (chat step 9, R40): an application’s API under API_CALL_WAIT_MS', () => {
+  const APP = '/v1/apps/chat/api';
+  const FAILURE = { code: 'busy', message: 'this page has 8 calls open already', retryable: true };
+  /** A fetch answer that carries the daemon's mark (`asha-failure: 1`), or the container's, which never does. */
+  const answered =
+    (status: number, body: string | null, marked: boolean): Script =>
+    () =>
+      Promise.resolve(new Response(body, { status, ...(marked ? { headers: { 'asha-failure': '1' } } : {}) }));
+
+  it('waits the 15 s of a call and 3 s more, so the daemon’s own timeout answers first', () => {
+    expect(API_CALL_WAIT_MS).toBe(API_CALL_MAX_MS + HEALTH_TIMEOUT_MS);
+  });
+
+  it('a GET sends the credential and no content type or body; a POST its JSON text with its content type', async () => {
+    const sent = stubFetch(answered(200, '{"id":"c1"}', false), answered(201, '{"id":"c2"}', false));
+    expect(await client().apiCall('GET', `${APP}/counters/c1?limit=2`)).toEqual({
+      marked: false,
+      status: 200,
+      body: { id: 'c1' },
+    });
+    expect(await client().apiCall('POST', `${APP}/counters`, { body: '{"name":"beans"}' })).toEqual({
+      marked: false,
+      status: 201,
+      body: { id: 'c2' },
+    });
+    expect(sent).toEqual([
+      { url: `${APP}/counters/c1?limit=2`, method: 'GET', auth: BEARER, type: null, body: undefined },
+      { url: `${APP}/counters`, method: 'POST', auth: BEARER, type: 'application/json', body: '{"name":"beans"}' },
+    ]);
+  });
+
+  it('PATCH and DELETE are sent as they are named', async () => {
+    const sent = stubFetch(answered(200, '{}', false), answered(204, null, false));
+    await client().apiCall('PATCH', `${APP}/counters/c1`, { body: '{"count":2}' });
+    await client().apiCall('DELETE', `${APP}/counters/c1`);
+    expect(sent.map((each) => [each.method, each.type, each.body])).toEqual([
+      ['PATCH', 'application/json', '{"count":2}'],
+      ['DELETE', null, undefined],
+    ]);
+  });
+
+  it('gives a container’s answer as data whatever its status, and a 401 or 403 of its own asks for no new key', async () => {
+    const unauthorized = vi.fn();
+    stubFetch(
+      answered(401, '{"code":"mine","message":"its own","retryable":false}', false),
+      answered(403, '{"code":"mine","message":"its own","retryable":false}', false),
+      answered(500, '{"code":"mine","message":"its own","retryable":false}', false),
+      answered(204, null, false),
+    );
+    const own = new DaemonClient({ credential: CREDENTIAL, leaving: STAYING, onUnauthorized: unauthorized });
+    const got = [];
+    for (let count = 0; count < 4; count += 1) got.push(await own.apiCall('GET', `${APP}/counters/c1`));
+    const its = { code: 'mine', message: 'its own', retryable: false };
+    expect(got).toEqual([
+      { marked: false, status: 401, body: its },
+      { marked: false, status: 403, body: its },
+      { marked: false, status: 500, body: its },
+      { marked: false, status: 204, body: undefined },
+    ]);
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
+  it('gives the daemon’s own failure marked, with its status and body, for any status but 401', async () => {
+    stubFetch(answered(429, JSON.stringify(FAILURE), true), answered(503, JSON.stringify(FAILURE), true));
+    expect(await client().apiCall('GET', `${APP}/counters/c1`)).toEqual({ marked: true, status: 429, body: FAILURE });
+    expect(await client().apiCall('GET', `${APP}/counters/c1`)).toEqual({ marked: true, status: 503, body: FAILURE });
+  });
+
+  it('a marked 401 is the key ended: unauthorized, the page told once to let go of it', async () => {
+    const unauthorized = vi.fn();
+    stubFetch(answered(401, '{"code":"unauthenticated","message":"the key ended","retryable":false}', true));
+    const own = new DaemonClient({
+      credential: CREDENTIAL,
+      leaving: STAYING,
+      unauthorizedLine: '✗ open it again\n',
+      onUnauthorized: unauthorized,
+    });
+    const got = await outcome(own.apiCall('GET', `${APP}/counters/c1`));
+    expect(got.ok ? got : failure(got.error)).toEqual({
+      kind: 'unauthorized',
+      line: '✗ open it again\n',
+      reason: undefined,
+      detail: undefined,
+    });
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('no answer within API_CALL_WAIT_MS is a timeout, not before, and what it reports names no path under the API', async () => {
+    stubFetch(silent);
+    const p = outcome(client().apiCall('GET', `${APP}/counters/c-secret-id?q=secret-value`));
+    await vi.advanceTimersByTimeAsync(API_CALL_WAIT_MS - 1);
+    const early = await settled(p);
+    await vi.advanceTimersByTimeAsync(1);
+    const got = await p;
+    expect([early, got.ok ? got : failure(got.error)]).toEqual([
+      false,
+      {
+        kind: 'report',
+        line: `✗ timeout: ${APP} did not answer in time\n`,
+        reason: 'timeout',
+        detail: APP,
+      },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a request that cannot be sent is request_failed by the error’s name, and a body that stalls is a timeout', async () => {
+    stubFetch(
+      () => Promise.reject(new TypeError('Failed to fetch c-secret-id')),
+      live(200, () => undefined),
+    );
+    const failed = await outcome(client().apiCall('GET', `${APP}/counters/c-secret-id`));
+    expect(failed.ok ? failed : failure(failed.error)).toEqual({
+      kind: 'report',
+      line: `✗ request_failed: ${APP} could not be sent (TypeError)\n`,
+      reason: 'request_failed',
+      detail: `${APP} TypeError`,
+    });
+    const stalled = outcome(client().apiCall('GET', `${APP}/counters/c-secret-id`));
+    await vi.advanceTimersByTimeAsync(API_CALL_WAIT_MS);
+    const got = await stalled;
+    expect(got.ok ? got : failure(got.error)).toEqual({
+      kind: 'report',
+      line: `✗ timeout: ${APP} did not answer in ${String(API_CALL_WAIT_MS)} ms\n`,
+      reason: 'timeout',
+      detail: APP,
+    });
+  });
+
+  it('an answer that is no JSON is the page’s exception: SyntaxError, as every route’s is', async () => {
+    stubFetch(answered(200, 'not json', false));
+    const got = await outcome(client().apiCall('GET', `${APP}/counters/c1`));
+    expect(got.ok ? got : (got.error as Error).name).toBe('SyntaxError');
+  });
+
+  it('the caller’s signal ends it: aborted, never an exception, nothing left waiting', async () => {
+    stubFetch(silent, silent);
+    const controller = new AbortController();
+    const first = client().apiCall('GET', `${APP}/counters/c1`, { signal: controller.signal });
+    controller.abort();
+    expect(await first).toBe('aborted');
+    const before = new AbortController();
+    before.abort();
+    expect(await client().apiCall('GET', `${APP}/counters/c1`, { signal: before.signal })).toBe('aborted');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a stream sends the position as the header last-event-id, and none when it has none', async () => {
+    const sent = stubFetch(
+      live(200, (b) => {
+        b.close();
+      }),
+      live(200, (b) => {
+        b.close();
+      }),
+    );
+    await client().stream(`${APP}/changes`, { method: 'GET', headers: { 'last-event-id': 'p7' } }, () => false);
+    await client().stream(`${APP}/changes`, { method: 'GET' }, () => false);
+    expect(sent.map((each) => [each.url, each.method, each.auth, each.type, each.lastEventId])).toEqual([
+      [`${APP}/changes`, 'GET', BEARER, null, 'p7'],
+      [`${APP}/changes`, 'GET', BEARER, null, undefined],
+    ]);
+  });
+
+  it('a stream’s report names the API alone, never the path or query under it', async () => {
+    stubFetch(() => Promise.reject(new TypeError('Failed to fetch')));
+    const got = await outcome(
+      client().stream(`${APP}/threads/c-secret-id/changes?q=secret-value`, { method: 'GET' }, () => false),
+    );
+    expect(got.ok ? got : failure(got.error)).toEqual({
+      kind: 'report',
+      line: `✗ request_failed: ${APP} could not be sent (TypeError)\n`,
+      reason: 'request_failed',
+      detail: `${APP} TypeError`,
+    });
+  });
+});
+
+describe('openApp (chat step 17, R36): the one-time code of an application, from POST /v1/apps/open', () => {
+  /** A code as the daemon makes it: 64 lowercase hex characters. */
+  const CODE = 'a1'.repeat(32);
+
+  it('sends the application alone, with the credential, as JSON; and the user when one is named', async () => {
+    const sent = stubFetch(answer(200, JSON.stringify({ code: CODE })), answer(200, JSON.stringify({ code: CODE })));
+    expect(await client().openApp('notes')).toEqual({ code: CODE });
+    expect(await client().openApp('notes', 'olga')).toEqual({ code: CODE });
+    expect(sent).toEqual([
+      { url: Routes.appsOpen, method: 'POST', auth: BEARER, type: 'application/json', body: '{"app":"notes"}' },
+      {
+        url: Routes.appsOpen,
+        method: 'POST',
+        auth: BEARER,
+        type: 'application/json',
+        body: '{"app":"notes","user":"olga"}',
+      },
+    ]);
+  });
+
+  it.each([
+    ['no code', '{}'],
+    ['a code of the wrong length', JSON.stringify({ code: 'a1'.repeat(31) })],
+    ['a code in capitals', JSON.stringify({ code: 'A1'.repeat(32) })],
+    ['a code that is no string', JSON.stringify({ code: 7 })],
+  ])('an answer with %s is a bad_status that names the route and holds no body', async (_label, body) => {
+    stubFetch(answer(200, body));
+    const got = await outcome(client().openApp('notes'));
+    expect(got.ok ? got : failure(got.error)).toEqual({
+      kind: 'report',
+      line: `✗ bad_status: ${Routes.appsOpen} did not answer an opening code for notes\n`,
+      reason: 'bad_status',
+      detail: `${Routes.appsOpen} 200`,
+    });
+  });
+
+  it('a refusal is a bad_status of its status; a 401 asks to open the portal again', async () => {
+    stubFetch(answer(404, '{"error":"no application","reason":"unknown_app"}'), answer(401, '{}'));
+    const refused = await outcome(client().openApp('gone'));
+    const unauthorized = await outcome(client().openApp('notes'));
+    expect([
+      refused.ok ? refused : failure(refused.error),
+      unauthorized.ok ? unauthorized : failure(unauthorized.error),
+    ]).toEqual([
+      {
+        kind: 'report',
+        line: `✗ bad_status: ${Routes.appsOpen} answered HTTP 404\n`,
+        reason: 'bad_status',
+        detail: `${Routes.appsOpen} 404`,
+      },
+      { kind: 'unauthorized', line: UNAUTHORIZED_LINE, reason: undefined, detail: undefined },
     ]);
   });
 });

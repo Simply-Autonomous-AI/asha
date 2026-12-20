@@ -1,8 +1,8 @@
 // The daemon's start installs the repository tree's own modules (extension-modules R4 as amended; the owner's
 // direction of 2026-10-28: running asha is simple — a team's launch never needs a manual `--install-module` first,
-// and of 2026-10-29: the server's start installs them itself, docs/plans/boot-module-ensure.md; and of 2026-11-04:
+// and of 2026-10-29: the server's start installs them itself, docs/plans/archive/boot-module-ensure.md; and of 2026-11-04:
 // "All such modules built into the asha server repo should install automatically when launching the server",
-// docs/plans/host-pack-auto-install.md). A TeamPack with a `host` environment is installed too — its venv built on the
+// docs/plans/archive/host-pack-auto-install.md). A TeamPack with a `host` environment is installed too — its venv built on the
 // Mac and its models downloaded, 35 GB for the image_generation pack — but in a stage of its own (`which`), so a launch
 // that does not need it never waits for it (R3 there), and never by the CLI's auto-start, which must not hold a
 // command for a download (R2 there). It runs in two places, both under the starting daemon's daemon.lock, so no CLI
@@ -187,7 +187,7 @@ async function treeModules(root: string): Promise<{ readonly dir: string; readon
     const file = join(moduleDir, MANIFEST_FILE);
     const read = await treeManifest(file);
     if (read === undefined) continue; // a folder with no module.json is no module
-    // Every folder parses, an Application too (docs/plans/applications.md R54), which is served, never installed.
+    // Every folder parses, an Application too (docs/plans/archive/applications.md R54), which is served, never installed.
     const manifest = parseAnyModuleManifest(read.raw, file, name);
     if (manifest.kind !== 'TeamPack' && manifest.kind !== 'ToolModule') continue;
     out.push({ dir: moduleDir, manifest });

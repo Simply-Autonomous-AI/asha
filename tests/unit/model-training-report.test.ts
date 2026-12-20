@@ -1,4 +1,4 @@
-// The run's report, drawn from the ledger alone by a deterministic renderer (docs/plans/model-training-team.md R17,
+// The run's report, drawn from the ledger alone by a deterministic renderer (docs/plans/archive/model-training-team.md R17,
 // R3c; A16).
 
 import { describe, expect, it } from 'vitest';

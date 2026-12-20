@@ -104,7 +104,7 @@ const WORKSPACE_BOUNDS: RootBounds = {
   full: 'workspace_full',
 };
 /**
- * /channel: the space's bytes and entries as the daemon last gave them (docs/plans/film-crew.md R32) — agent-files
+ * /channel: the space's bytes and entries as the daemon last gave them (docs/plans/archive/film-crew.md R32) — agent-files
  * R11's 256,000,000 bytes and 1,000 entries until an allowance raises them — read at each write, so a raise is
  * enforced from the next one.
  */
@@ -123,12 +123,12 @@ export interface FileToolsProps {
   /** The directory /channel names, or null while no channel space is mounted (every /channel path is no_channel_space). */
   readonly channelSpace: string | null;
   /**
-   * The channel space's bytes and entries bounds as the agent's stream last gave them (docs/plans/film-crew.md R32):
+   * The channel space's bytes and entries bounds as the agent's stream last gave them (docs/plans/archive/film-crew.md R32):
    * its welcome's, then each `bounds` event's. Read at every write.
    */
   readonly channelBounds: () => Pick<SpaceBounds, 'bytes' | 'entries'>;
   /**
-   * The team's spaces mounted in this agent's container (docs/plans/model-training-team.md R29), each at
+   * The team's spaces mounted in this agent's container (docs/plans/archive/model-training-team.md R29), each at
    * `/spaces/<name>`, `dir` the folder that names (`/spaces/<name>` itself in a container), within its own bytes and
    * entries as the channel's space is within its own. None by default: every `/spaces/…` path is outside the roots.
    */
@@ -545,7 +545,7 @@ class FileTools {
 }
 
 /**
- * Why `path`, a `/channel/…` path `look_at` names (docs/plans/nonneural-3d-modeler.md R10, as amended by film-crew
+ * Why `path`, a `/channel/…` path `look_at` names (docs/plans/archive/nonneural-3d-modeler.md R10, as amended by film-crew
  * decision 92), is no file the model can be shown — `no_channel_space` with none mounted, `path_outside_workspace` for
  * a link on the way, `not_found` for nothing there, `not_a_file` for a folder, or an expected errno's reason — and
  * undefined when it names a regular file. By the file tools' walk, so look_at refuses what read_file would. A path the

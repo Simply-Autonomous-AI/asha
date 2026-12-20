@@ -3,25 +3,25 @@
   "kind": "TeamPack",
   "version": "0.1.0",
   "files": {
-    "analyst.json": "11d33f859d50e5ccc638160016df065a472381852aa61f5c227a8672d84ff5b3",
-    "answers.md": "b4876a39bf244cbc4df88bf027a779047a89d76a318f877b96157bf097458f92",
-    "data-curator.json": "34fe28dacc390cb9ad7949b3c5d1394fe2c40578ac8242648f762d4cd433405f",
-    "data-reviewer.json": "4e1e5932dd0f557b6db97e38a706b969cd767c6dd3e157678a3d3e852f701857",
-    "defect-hunter.json": "2ecce2182b108d2ebba7960a367fd5212612913c09f39f2b3d5414453234e2d9",
-    "director.json": "7bf9cf491726c1a5fa0188d95aa86004621ed1ffedd15f644994f0d57ed9d9ac",
-    "eval-builder.json": "18e85d454c234e93140f64d0e9f7a0370d02793e4c8d47449ce761147d2d2dca",
-    "eval-reviewer.json": "4cab0def5cb4c605149eb4f2d8c6865e4c4b5745dd210661597e4950231006d7",
-    "eval-writer.json": "064859de184458143f59e5d375c87e65916f0feba50041d4de4dcc07dcaececf",
-    "intake.json": "8b3b45ee6d253140f8913d669be206efa438c209c2aa77db69d338ce4996f11b",
+    "analyst.json": "1b15738db45886c51a2e4bf8d7d800b298d19f8781581eab4120c539c43e70cb",
+    "answers.md": "a3c52a3520f0ba74cdca2567041f879701c5ca9139bf9d69c0621087598e311f",
+    "data-curator.json": "7fa18dd2f5641dfd73292a497e4b180c832addff45b79b7840d7afafe17b80e8",
+    "data-reviewer.json": "9578b300e48adfe3d675365c4e9f8049cb2d07604a9b6d5c2d78926d12a57f4e",
+    "defect-hunter.json": "4badfe7df0035277bf171899c2194a6c9bdcf512798859c3496c32c5b4f96024",
+    "director.json": "b35358d4f40d5be3dc45cc79bbe1f3f0cf41f088082f78224705f9a09a7c33ae",
+    "eval-builder.json": "d2cf3674a23cd9833699342c27d4d10e4444d69f09042d1c936ded0ec2e12b06",
+    "eval-reviewer.json": "a66527a165700c4051149b2157e43e86bbc9b3e8efb8adf7415d093f829d0299",
+    "eval-writer.json": "292fa2ac98d0ac4134b25dae03b22a83a23833d2a536c6a6dcb8f7cd47921876",
+    "intake.json": "810e0cd865674e682ab6efa6059c4dcec59df3663c8c5757772e6f827b8dfbb7",
     "python/twin/blocks.json": "129803193f4cf5f3cf3a60d5eddfb7e6af2671f2e0a8958c55fcff6c21b8061d",
-    "python/twin/blocks.py": "1bd06001e1a8888ea3f7dd2af1d5b4fe7422b1343e2af4a28e9357ade09ce025",
+    "python/twin/blocks.py": "e1860e23d5e454dda1c9e2565c9a26b7a3001d6466154ce304f0356d7bb58b45",
     "python/twin/licences.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "python/twin/requirements.lock": "5a08d6119bdbcf28d707423aa007d7ee964dd4f427a370dac050dc32a2406c16",
-    "release-engineer.json": "3c43af66d5c0b0759d457fdaae0b993b2f67553d2223dd108307a9ca934be854",
-    "reporter.json": "58c47ce30e0e5b16825da9cba4e2fa87891f36fe0db7ab5a179dfa63244bcf46",
-    "run-facts.md": "1e85b804b3faa49ded56fd67ae73302915bd56628ab5eeed622194825b2e8c5b",
-    "strategist.json": "36b5ffa38610901a7fc1a42632120b716fefe44ea2346ad0edda164eb03ccbe6",
-    "team.json": "9b91a7d9f824617079579a8d93d0b56c563dca8558b8d6222357cedfec852f63"
+    "release-engineer.json": "de5f23910d4828386cf2b10d0c5a60535bb2ac06925e8df2ad48678f31e351bd",
+    "reporter.json": "5a4911fe3ae6711b65590530bc521cb10ec9aa54c7744985ab174c49809d12d4",
+    "run-facts.md": "c7743889f283755432bc8dcc9a5c19920bfb1c03f8ea84211807a728bd80cf4e",
+    "strategist.json": "1384a01fec12b7485b78a28026d36317594a740be918e0ff517018355e4b29af",
+    "team.json": "7c6c50f58e722082164489880563e853a2246f91954c360a3bc3ac71ec6cd448"
   },
   "licence": {
     "id": "Apache-2.0",
@@ -52,7 +52,7 @@
     {
       "name": "inspect",
       "env": "twin",
-      "description": "The twin's inspect (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's inspect (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -93,7 +93,7 @@
     {
       "name": "import_rows",
       "env": "twin",
-      "description": "The twin's import-rows (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's import-rows (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -159,7 +159,7 @@
     {
       "name": "export_rows",
       "env": "twin",
-      "description": "The twin's export-rows (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's export-rows (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -191,7 +191,7 @@
     {
       "name": "review_data",
       "env": "twin",
-      "description": "The twin's review-data (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's review-data (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -217,7 +217,7 @@
     {
       "name": "leak",
       "env": "twin",
-      "description": "The twin's leak (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's leak (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -257,7 +257,7 @@
     {
       "name": "screen",
       "env": "twin",
-      "description": "The twin's screen (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's screen (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -296,7 +296,7 @@
     {
       "name": "adapt_dataset",
       "env": "twin",
-      "description": "The twin's adapt-dataset (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's adapt-dataset (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -331,7 +331,7 @@
     {
       "name": "export_evals",
       "env": "twin",
-      "description": "The twin's export-evals (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's export-evals (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -368,7 +368,7 @@
     {
       "name": "validate_evals",
       "env": "twin",
-      "description": "The twin's validate-evals (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's validate-evals (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -472,7 +472,7 @@
     {
       "name": "parity",
       "env": "twin",
-      "description": "The twin's parity (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's parity (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -500,7 +500,7 @@
     {
       "name": "train",
       "env": "twin",
-      "description": "The twin's train (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's train (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -541,7 +541,7 @@
     {
       "name": "fuse",
       "env": "twin",
-      "description": "The twin's fuse (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's fuse (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -575,7 +575,7 @@
     {
       "name": "quantise",
       "env": "twin",
-      "description": "The twin's quantise (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's quantise (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -604,7 +604,7 @@
     {
       "name": "measure",
       "env": "twin",
-      "description": "The twin's measure (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's measure (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -648,7 +648,7 @@
     {
       "name": "score",
       "env": "twin",
-      "description": "The twin's score (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's score (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -689,7 +689,7 @@
     {
       "name": "defects",
       "env": "twin",
-      "description": "The twin's defects (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's defects (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -721,7 +721,7 @@
     {
       "name": "influence",
       "env": "twin",
-      "description": "The twin's influence (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's influence (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -767,7 +767,7 @@
     {
       "name": "delta",
       "env": "twin",
-      "description": "The twin's delta (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's delta (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],
@@ -793,7 +793,7 @@
     {
       "name": "card",
       "env": "twin",
-      "description": "The twin's card (docs/plans/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
+      "description": "The twin's card (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 61): answered from python/twin/blocks.json, the row of its case, job and attempt; it trains, converts and measures nothing.",
       "classes": [],
       "timeoutMs": 900000,
       "prefix": [],

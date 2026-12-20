@@ -1,4 +1,4 @@
-// What the teams launched onto a channel gave it, by launch (docs/plans/film-crew.md R32, R29a; the short review of
+// What the teams launched onto a channel gave it, by launch (docs/plans/archive/film-crew.md R32, R29a; the short review of
 // 80e54c15, R1-DESIGN-001): a failed launch gives back its own claim and nothing a later launch relies on.
 
 import { describe, expect, it } from 'vitest';

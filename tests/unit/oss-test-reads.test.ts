@@ -1,9 +1,11 @@
-// No shipped test reads a path the public export leaves out (tools/oss/manifest.json; docs/plans/oss-release.md R12;
+// No shipped test reads a path the public export leaves out (tools/oss/manifest.json; docs/plans/archive/oss-release.md R12;
 // PRINCIPLES §21): each shipped unit test's observed reads in tests/unit/tree-reads.json, the text of each that walks
 // the tree from its root, and the text of every shipped integration and agent test file are checked against the
 // manifest, so that a case reading an excluded path is moved to an internal `*-tree` twin before `npm run oss:check`'s
-// clone meets it; and every shipped source's relative imports (src/, tools/ and the tests alike) are resolved against
-// it, so that none imports an excluded file. Each exception is listed with its reason.
+// clone meets it; every shipped source's relative imports (src/, tools/ and the tests alike) are resolved against
+// it, so that none imports an excluded file; a shipped unit test that lists the tree with git names no tracked file the
+// export leaves out; and none gives test:affected's selection the real tree's inputs with an existence that holds every
+// path. Each exception is listed with its reason.
 
 // The detail (tests/helpers/export-reads.ts holds the readers): the clone of the export of 36f1385c1 failed 13 unit
 // files and that of 53a39eba3 the integration test cloud-relay-paths, each reading a path the manifest excludes, found
@@ -12,17 +14,30 @@
 // cloud-app-frames and model-training-twin-script by their rooted text, and cloud-relay-paths by its text; the others,
 // which list the tree and asserted an exact table holding an excluded entry, are still found by the clone alone (debt
 // D356). The integration and agent tiers are read by their text, not recorded: recording them would run a real daemon,
-// the portal's browsers and the agents' models.
+// the portal's browsers and the agents' models. The export of 398589f55 (release 0.2.14) failed three more, none named
+// here then: chat-eval-record read the run folders as `join(ROOT, RESULTS)` with its root imported from a helper, and its
+// record line `evals/chat` holds every read beneath it (`compact`); suite-app-chat asserted its placer and tree test among
+// git's tracked files; and test-affected told the selection that every path is there, so that it read the relay test the
+// export leaves out, a read the record's `tests` holds and that the selection makes here after a fixed case too. The text
+// reader now takes a root imported by name from another file of the tree, and two readers more name the other two forms.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { parseTreeReads } from '../../tools/affected/tree-reads.mjs';
+import { WHOLE_TREE, parseTreeReads } from '../../tools/affected/tree-reads.mjs';
 import { classify, parseManifest, readManifest } from '../../tools/oss/manifest.mjs';
-import { importLeaks, namedLeaks, recordedLeaks, walkers, type Leak } from '../helpers/export-reads.js';
+import {
+  existenceLeaks,
+  importLeaks,
+  listedLeaks,
+  namedLeaks,
+  recordedLeaks,
+  walkers,
+  type Leak,
+} from '../helpers/export-reads.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MANIFEST = readManifest(ROOT);
@@ -35,6 +50,13 @@ const LISTING_BYTES = 64 * MIB;
 const MIN_WALKERS = 50;
 /** A reason shorter than this says nothing. */
 const MIN_WHY = 20;
+/** Fewer shipped unit tests that read the whole tree than this means the record broke: 69 on 2026-12-19. */
+const MIN_GIT_WALKERS = 50;
+/**
+ * A unit test file's path: it matches "tests/unit/a.test.ts" and "tests/unit/x/b.dom.test.ts", and rejects
+ * "tests/unit/fixtures/a.ts". https://regex101.com/?regex=%5Etests%5C%2Funit%5C%2F.%2B%5C.test%5C.ts%24&testString=tests%2Funit%2Fa.test.ts%0Atests%2Funit%2Ffixtures%2Fa.ts
+ */
+const UNIT_TEST = /^tests\/unit\/.+\.test\.ts$/;
 /**
  * A TypeScript source's name: it matches "tests/agents/support.ts" and "x.mts", and rejects "tests/agents/run-1.json".
  * https://regex101.com/?regex=%5C.m%3Fts%24&testString=tests%2Fagents%2Fsupport.ts%0Ax.mts%0Atests%2Fagents%2Frun-1.json
@@ -51,12 +73,17 @@ interface Allowed {
   readonly file: string;
   readonly path: string;
   readonly why: string;
+  /**
+   * Met by a git listing alone (listedLeaks), which names only a file the tree tracks: in the published tree, which
+   * tracks none the export leaves out, it is not met, and need not be.
+   */
+  readonly listed?: true;
 }
 
 const ALLOWED: readonly Allowed[] = [
   {
     file: 'tests/unit/oss-files.test.ts',
-    path: 'docs/plans/oss-release.md',
+    path: 'docs/plans/archive/oss-release.md',
     why: 'read only when it exists (`existsSync(PLAN)`): gate G3 is asserted from the plan here and from the files a published clone holds there',
   },
   {
@@ -89,12 +116,111 @@ const ALLOWED: readonly Allowed[] = [
     path: 'tests/agents/video-generation-fixture.test.ts',
     why: 'named so that vitest.agents.config.mts leaves the video generation fixture out of test:agents; nothing reads it',
   },
+  // The files the export leaves out that a shipped test listing the tree names as data, not as a listing's entry (each
+  // holds in the published clone: the oss:check of 398589f55 passed them).
+  {
+    file: 'tests/unit/lint-format.test.ts',
+    path: 'tests/unit/docs-plans.test.ts',
+    listed: true,
+    why: "a key of the lint's own table of rules turned off by file, and a file allowed a TODO marker; neither expects it listed",
+  },
+  {
+    file: 'tests/unit/no-display-wake.test.ts',
+    path: 'evals/probes',
+    listed: true,
+    why: 'records of past runs given to the exemption filter, which is asked whether it leaves each out; none is expected listed',
+  },
+  {
+    file: 'tests/unit/no-display-wake.test.ts',
+    path: 'docs/plans',
+    listed: true,
+    why: 'a plan given to the exemption filter, which must not leave it out; it is not expected listed',
+  },
+  {
+    file: 'tests/unit/oss-manifest.test.ts',
+    path: 'decisions',
+    listed: true,
+    why: "a row of R2's table of what is kept private, each checked against the manifest and tracked only where it exists",
+  },
+  {
+    file: 'tests/unit/oss-manifest.test.ts',
+    path: 'tests/unit/decision-queue.test.ts',
+    listed: true,
+    why: "a row of R2's table of what is kept private, each checked against the manifest and tracked only where it exists",
+  },
+  {
+    file: 'tests/unit/oss-manifest.test.ts',
+    path: 'tests/integration/decision-queue-page.test.ts',
+    listed: true,
+    why: "a row of R2's table of what is kept private, each checked against the manifest and tracked only where it exists",
+  },
+  {
+    file: 'tests/unit/oss-manifest.test.ts',
+    path: 'tests/unit/agent-results-users.test.ts',
+    listed: true,
+    why: "a row of R2's table of what is kept private, each checked against the manifest and tracked only where it exists",
+  },
+  {
+    file: 'tests/unit/workflows.test.ts',
+    path: 'workflows/film-crew',
+    listed: true,
+    why: "classified by the manifest as excluded; the listing's own table is the shipped workflows",
+  },
+  {
+    file: 'tests/unit/workflows.test.ts',
+    path: 'workflows/film-crew-fx',
+    listed: true,
+    why: "classified by the manifest as excluded; the listing's own table is the shipped workflows",
+  },
 ];
+/** This file, whose table above names the paths it allows: its strings are the exceptions, never a listing's entries. */
+const SELF = 'tests/unit/oss-test-reads.test.ts';
 
+const text = (file: string): string => readFileSync(join(ROOT, file), 'utf8');
+/** A file of the tree by its path, or undefined when there is none: what a root imported from another file is read through. */
+const inTree = (file: string): string | undefined => (existsSync(join(ROOT, file)) ? text(file) : undefined);
+/** Every tracked path. */
+const trackedFiles = (): string[] =>
+  execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8', maxBuffer: LISTING_BYTES })
+    .split('\n')
+    .filter((f) => f.length > 0);
+/** The committed ladders the export leaves out (held back, tools/release/held-back.mts), by file name. */
+const LADDERS = join(ROOT, 'ladders');
+const HELD_LADDERS = (existsSync(LADDERS) ? readdirSync(LADDERS) : []).filter(
+  (f) => f.endsWith('.json') && classify(MANIFEST, `ladders/${f}`) !== 'ship',
+);
+/**
+ * The exact paths the daemon's load of a held ladder reads, as tree-reads records them: the ladder file, its eval folder
+ * and its `eval.json`, and the eval's recipes and inputs as `eval.json` names them. Exact, not what lies inside them: a read
+ * of a file inside an input folder that the ladder's load does not make is named (review M7).
+ */
+const HELD_LADDER_READS = new Set(
+  HELD_LADDERS.flatMap((f) => {
+    const ladder = JSON.parse(text(`ladders/${f}`)) as { readonly eval?: string };
+    if (ladder.eval === undefined) return [`ladders/${f}`];
+    const description = JSON.parse(text(`${ladder.eval}/eval.json`)) as {
+      readonly recipes: readonly string[];
+      readonly inputs?: readonly string[];
+    };
+    return [
+      `ladders/${f}`,
+      ladder.eval,
+      `${ladder.eval}/eval.json`,
+      ...description.recipes,
+      ...(description.inputs ?? []),
+    ];
+  }),
+);
+/**
+ * A recorded read by a test that reads the committed ladders (`ladders` among its reads), of a path a held ladder hashes:
+ * the test walks every committed ladder as the daemon does, and a published clone holds no held ladder, so it reads none of
+ * what one names there (Chat's, chat part 3, T25). A read of the same path by a test that reads no ladder is still named.
+ */
+const throughHeldLadder = (leak: Leak): boolean =>
+  (RECORD[leak.file] ?? []).includes('ladders') && HELD_LADDER_READS.has(leak.path);
 const allowed = (leak: Leak): boolean => ALLOWED.some((a) => a.file === leak.file && a.path === leak.path);
 const named = (leaks: readonly Leak[]): string[] =>
   leaks.filter((l) => !allowed(l)).map((l) => `${l.file}:${String(l.line)}: ${l.path}`);
-const text = (file: string): string => readFileSync(join(ROOT, file), 'utf8');
 
 /** The shipped integration and agent test files, helpers and support included. */
 function tierFiles(): string[] {
@@ -108,9 +234,16 @@ function tierFiles(): string[] {
 }
 
 describe('no shipped test reads a path the export leaves out (oss-release R12)', () => {
-  const recorded = recordedLeaks(RECORD, MANIFEST);
-  const rooted = walkers(RECORD, MANIFEST).flatMap((f) => namedLeaks(f, text(f), MANIFEST, 'rooted'));
-  const tiers = tierFiles().flatMap((f) => namedLeaks(f, text(f), MANIFEST, 'anywhere'));
+  const recorded = recordedLeaks(RECORD, MANIFEST).filter((leak) => !throughHeldLadder(leak));
+  const rooted = walkers(RECORD, MANIFEST).flatMap((f) => namedLeaks(f, text(f), MANIFEST, 'rooted', inTree));
+  const tiers = tierFiles().flatMap((f) => namedLeaks(f, text(f), MANIFEST, 'anywhere', inTree));
+  const tracked = new Set(trackedFiles());
+  const gitWalkers = Object.entries(RECORD)
+    .filter(([f, reads]) => reads.includes(WHOLE_TREE) && f !== SELF && classify(MANIFEST, f) === 'ship')
+    .map(([f]) => f);
+  const listed = gitWalkers.flatMap((f) => listedLeaks(f, text(f), MANIFEST, tracked));
+  const unitTests = [...tracked].filter((f) => UNIT_TEST.test(f));
+  const existence = unitTests.filter((f) => f !== SELF).flatMap((f) => existenceLeaks(f, text(f), MANIFEST));
 
   it('no shipped unit test reads one, by tests/unit/tree-reads.json, but the allowed', () => {
     expect(named(recorded)).toEqual([]);
@@ -121,6 +254,16 @@ describe('no shipped test reads a path the export leaves out (oss-release R12)',
     expect(named(rooted)).toEqual([]);
   });
 
+  it('no shipped unit test that lists the tree with git names a tracked file of one as a whole string, but the allowed', () => {
+    expect(gitWalkers.length).toBeGreaterThan(MIN_GIT_WALKERS);
+    expect(named(listed)).toEqual([]);
+  });
+
+  it('no shipped unit test gives the selection the real tree’s inputs and an existence that holds every path', () => {
+    expect(unitTests).toEqual(expect.arrayContaining(['tests/unit/test-affected.test.ts', SELF]));
+    expect(named(existence)).toEqual([]);
+  });
+
   it('no shipped integration or agent test file names one, but the allowed', () => {
     expect(tierFiles()).toEqual(
       expect.arrayContaining(['tests/integration/daemon.test.ts', 'tests/agents/support.ts']),
@@ -129,12 +272,9 @@ describe('no shipped test reads a path the export leaves out (oss-release R12)',
   });
 
   it('no shipped source imports a file the export leaves out (the release 0.2.11 oss:check of da68802db)', () => {
-    const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8', maxBuffer: LISTING_BYTES })
-      .split('\n')
-      .filter((f) => f.length > 0);
-    const sources = tracked.filter((f) => IMPORTER.test(f) && classify(MANIFEST, f) === 'ship');
+    const sources = [...tracked].filter((f) => IMPORTER.test(f) && classify(MANIFEST, f) === 'ship');
     expect(sources).toEqual(expect.arrayContaining(['tests/integration/daemon.test.ts', 'src/cli/main.ts']));
-    const all = new Set(tracked);
+    const all = tracked;
     expect(
       sources
         .flatMap((f) => importLeaks(f, text(f), MANIFEST, all))
@@ -143,8 +283,13 @@ describe('no shipped test reads a path the export leaves out (oss-release R12)',
   });
 
   it('every allowed entry is still met, and says why', () => {
-    const met = [...recorded, ...rooted, ...tiers];
-    expect(ALLOWED.filter((a) => !met.some((l) => l.file === a.file && l.path === a.path))).toEqual([]);
+    const met = [...recorded, ...rooted, ...tiers, ...listed, ...existence];
+    const published = ![...tracked].some((f) => classify(MANIFEST, f) === 'exclude');
+    expect(
+      ALLOWED.filter((a) => !(published && a.listed === true)).filter(
+        (a) => !met.some((l) => l.file === a.file && l.path === a.path),
+      ),
+    ).toEqual([]);
     expect(ALLOWED.filter((a) => a.why.length < MIN_WHY)).toEqual([]);
   });
 });
@@ -309,5 +454,76 @@ describe('the readers, on a manifest and files of their own', () => {
       'tests/unit/x.test.ts:3: evals/probes',
       'tests/unit/x.test.ts:4: modules/hidden',
     ]);
+  });
+
+  it('namedLeaks, rooted, takes a root that a file of the tree binds and this one imports by name, through `read` alone', () => {
+    const files: Readonly<Record<string, string>> = {
+      'tests/helpers/root.ts': "export const ROOT = join(import.meta.dirname, '..', '..');\nexport const OTHER = 'x';",
+    };
+    const source = [
+      "import { ROOT } from '../helpers/root.js';",
+      "import { ROOT as TOP, OTHER } from '../helpers/root.js';",
+      "import { GONE } from '../helpers/gone.js';",
+      "const RUN = 'evals/probes/run-1';",
+      'cpSync(join(ROOT, RUN), out);',
+      "read(join(TOP, 'docs', 'plans'));",
+      "read(join(GONE, 'docs', 'plans'));",
+      "read(join(OTHER, 'docs', 'plans'));",
+    ].join('\n');
+    expect(at(namedLeaks('tests/unit/x.test.ts', source, manifest, 'rooted', (p) => files[p]))).toEqual([
+      'tests/unit/x.test.ts:5: evals/probes',
+      'tests/unit/x.test.ts:6: docs/plans',
+    ]);
+    expect(at(namedLeaks('tests/unit/x.test.ts', source, manifest, 'rooted'))).toEqual([]);
+  });
+
+  it('namedLeaks names no path the manifest ships by an entry of its own, inside a folder it leaves out', () => {
+    const excepted = parseManifest(
+      JSON.stringify({ ship: ['evals/', 'evals/x/results/m.json'], exclude: ['evals/x/results/'] }),
+    );
+    const source = [
+      "const ROOT = join(import.meta.dirname, '..', '..');",
+      "read(join(ROOT, 'evals', 'x', 'results', 'm.json'));",
+      "read(join(ROOT, 'evals', 'x', 'results', 'run-1'));",
+    ].join('\n');
+    expect(at(namedLeaks('tests/unit/x.test.ts', source, excepted, 'rooted'))).toEqual([
+      'tests/unit/x.test.ts:3: evals/x/results',
+    ]);
+  });
+
+  it('listedLeaks names a tracked file the export leaves out written whole, and not a folder, a template, a comment or a twin’s', () => {
+    const tracked = new Set(['modules/hidden/a.ts', 'tests/unit/inner-tree.test.ts', 'modules/shown/b.ts']);
+    const source = [
+      "expect(files).toEqual(['modules/shown/b.ts', 'tests/unit/inner-tree.test.ts']);",
+      "expect(files).toContain('modules/hidden');",
+      'expect(files).toContain(`modules/hidden/${name}`);',
+      "// 'modules/hidden/a.ts' in a comment",
+      "const all = ['modules/hidden/a.ts'];",
+    ].join('\n');
+    expect([
+      at(listedLeaks('tests/unit/a.test.ts', source, manifest, tracked)),
+      listedLeaks('tests/unit/inner-tree.test.ts', source, manifest, tracked),
+    ]).toEqual([
+      ['tests/unit/a.test.ts:1: tests/unit/inner-tree.test.ts', 'tests/unit/a.test.ts:5: modules/hidden'],
+      [],
+    ]);
+  });
+
+  it('existenceLeaks names the selection given the real inputs and an existence holding every path, and no other', () => {
+    const source = [
+      'const all = (): boolean => true;',
+      'const some = (p: string): boolean => present.has(p);',
+      'const inputs = affectedInputs(ROOT);',
+      'selection([path], all, inputs);',
+      'selection([path], () => true, affectedInputs(ROOT));',
+      'selection([path], some, inputs);',
+      'selection([path], all, { treeReads: READS });',
+      "selection(['a'], () => false, affectedInputs(ROOT));",
+      'reselection([path], all, inputs);',
+    ].join('\n');
+    expect([
+      at(existenceLeaks('tests/unit/a.test.ts', source, manifest)),
+      existenceLeaks('tests/unit/inner-tree.test.ts', source, manifest),
+    ]).toEqual([['tests/unit/a.test.ts:4: selection', 'tests/unit/a.test.ts:5: selection'], []]);
   });
 });

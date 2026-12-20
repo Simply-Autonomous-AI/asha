@@ -1,4 +1,4 @@
-// The director's consults of its members (docs/plans/coding-team.md R12, R16, R19, R33; the lead's call, Answered 38):
+// The director's consults of its members (docs/plans/archive/coding-team.md R12, R16, R19, R33; the lead's call, Answered 38):
 // the run is one delivery, the task, held from the copy-in to the copy-out; each consult asks one member by its handle
 // from that delivery and is awaited until its gather arrives, which the SDK hands the director beside the delivery in
 // hand (serveAgent's `whileBusy`, coding-agent R21). One consult is in flight at a time, since the protocol asks one

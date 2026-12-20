@@ -57,7 +57,7 @@ describe('loopTools in image.json (coding-agent R7, R15, A7)', () => {
 
   it('refuses a container-command loop tool in an image that is not "folder": true, naming the class', () => {
     expect(manifestRefusal({ tools: [], loopTools: [{ name: 'bash', class: 'container-command' }] })).toBe(
-      `${FILE}: loopTools[0].class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/coding-team.md R12)`,
+      `${FILE}: loopTools[0].class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/archive/coding-team.md R12)`,
     );
   });
 
@@ -192,7 +192,7 @@ describe('the gateway and the selection (coding-agent R7, R15, A7)', () => {
       const refused = refusal(() => resolveTools({ recipe: 'coding', selected: ['run_tests'], image, granted: [] }));
       expect([refused.problem, refused.message]).toEqual([
         'class_forbidden',
-        'recipes/coding.json: selects tool "run_tests", which image "coding" (images/coding/image.json) declares with class "container-command": a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module (docs/plans/extension-modules.md R28–R33) and grant it',
+        'recipes/coding.json: selects tool "run_tests", which image "coding" (images/coding/image.json) declares with class "container-command": a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module (docs/plans/archive/extension-modules.md R28–R33) and grant it',
       ]);
     }
   });

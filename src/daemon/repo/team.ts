@@ -1,4 +1,4 @@
-// The coding team's additions to the copy-out (docs/plans/coding-team.md R5, R6, R7): the team's runs folder, the
+// The coding team's additions to the copy-out (docs/plans/archive/coding-team.md R5, R6, R7): the team's runs folder, the
 // install check and the team's flagged paths, each run on a result coding-agent R20's checks have passed, in its
 // temporary repository (copy-out.ts checkResult). The bundle is refused whole when a file of 256 bytes or more that
 // the tip adds has the sha256 of a file in the record's install manifest (R5), its sha256 read from git's own objects,

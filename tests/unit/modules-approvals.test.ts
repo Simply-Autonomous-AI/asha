@@ -1,4 +1,4 @@
-// Approval requests and the audit (docs/plans/extension-modules.md R12 (a), (b), (e), R14; A12, A14, A32):
+// Approval requests and the audit (docs/plans/archive/extension-modules.md R12 (a), (b), (e), R14; A12, A14, A32):
 // src/daemon/modules/approvals.ts and audit.ts, on an injected clock and an injected opening of the file.
 
 import { mkdtemp, readFile } from 'node:fs/promises';

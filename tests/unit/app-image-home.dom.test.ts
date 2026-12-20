@@ -1,4 +1,4 @@
-// The composer of the New view after the low-text round (docs/plans/low-text-round.md, package P3; A8): the small
+// The composer of the New view after the low-text round (docs/plans/archive/low-text-round.md, package P3; A8): the small
 // print behind a shield button in the field's box (R11), the plan's count as five dots in the members' colours (R12),
 // and New's "Past images" heading kept for a screen reader's outline alone (R9). The page is mounted on the apps' fake
 // DOM (tests/fixtures/apps/app-dom.ts), which bubbles no event: a key is dispatched on the control that hears it.
@@ -9,11 +9,17 @@ import { describe, expect, it } from 'vitest';
 
 import type { ApplicationHost, Done, RunState } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
-import { mount } from '../../modules/app_image_generation/src/app.js';
+import { mountImageGeneration } from '../../modules/app_image_generation/src/app.js';
 import { FakeEvent } from '../helpers/fake-dom.js';
 import { AppWindow, asHtml, type AppElement } from '../fixtures/apps/app-dom.js';
 import { ARTIST_RUN_UP } from '../fixtures/apps/generation-artist.js';
 import { RUN_DOWN, RUN_UP, USER } from '../fixtures/apps/generation.js';
+
+/**
+ * The page as the hosts mount it but for its start on opening (R285), which these cases of its other behaviours leave out:
+ * each begins from a team that is down and nothing under way. The start on opening has its own cases (app-image-page).
+ */
+const mount = mountImageGeneration({ startOnOpening: false });
 
 /** The sentence the shield keeps, whole. */
 const SMALL_PRINT = 'The team screens nothing it makes. You are responsible for what you ask for.';
@@ -172,7 +178,7 @@ describe('the small print behind a shield (low-text-round R11)', () => {
     const team = one(root, 'cmp-team');
     expect([team.hidden, team.textContent]).toEqual([
       false,
-      'This page may not start the team. Start it on the server.',
+      'This page may not start the team. Open it on the server, whose page may: asha --app image-generation.',
     ]);
     expect(buttonNamed(root, 'Generate').disabled).toBe(true);
     // Generate is off; the shield is not.

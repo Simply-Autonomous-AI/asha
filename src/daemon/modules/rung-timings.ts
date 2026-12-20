@@ -1,4 +1,4 @@
-// This host's own times of each ladder rung (docs/plans/image-generation.md R26): the wall time, in ms from a call's
+// This host's own times of each ladder rung (docs/plans/archive/image-generation.md R26): the wall time, in ms from a call's
 // tool_start to its result, of every call of a laddered command that ended ok, keyed by module, command and rung, the
 // last RUNG_TIMES_KEPT per key, in one file, `ASHA_HOME/rung-timings.json`, written only by the daemon, one write at a
 // time, each version in full to a run-unique temporary beside it and renamed over it (writePrivateFile, PRINCIPLES

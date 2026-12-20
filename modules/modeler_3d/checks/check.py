@@ -1,4 +1,4 @@
-"""The deterministic checker (docs/plans/nonneural-3d-modeler.md R17, B11).
+"""The deterministic checker (docs/plans/archive/nonneural-3d-modeler.md R17, B11).
 
 ``python -I check.py <candidate_dir> <spec_path>`` prints the JSON report and
 exits 0 when ``ok``, 1 otherwise; ``publish.py`` and ``prepare.py`` import

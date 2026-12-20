@@ -1,4 +1,4 @@
-// The checks of docs/plans/model-ladder.md R22 and R25 over a ladder's rungs and the measurement records committed for
+// The checks of docs/plans/archive/model-ladder.md R22 and R25 over a ladder's rungs and the measurement records committed for
 // them, pure, so tests/unit/model-ladder.test.ts runs them on fixtures and on the tree's own records.
 //
 // R22: every rung whose recorded peak is at most 35 GiB has a dev Mac record (evals/probes/model-ladder-devmac/

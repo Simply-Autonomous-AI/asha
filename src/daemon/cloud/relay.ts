@@ -22,6 +22,7 @@ import type { Logger } from '../log.js';
 import type { BoundHost } from './binding.js';
 import { HostSigner } from './client.js';
 import { MS_PER_SECOND } from './fields.js';
+import type { ApiSink } from './api-frames.js';
 import type { Grant, RelayGrant, RelayTokenAnswer, RequestRelayToken } from './relay-api.js';
 import { newHostSessionKey } from './relay-crypto.js';
 import type { Sample } from './relay-frames.js';
@@ -51,6 +52,8 @@ export const MAX_RECONNECT_MS = 300_000;
 export const RECONNECT_BEFORE_MS = 82_800_000;
 /** R42: a ring finding the token this close to its expiry renews it first. */
 const RENEW_WITHIN_MS = 60_000;
+/** A dropped notice's reason is logged at most once in this long; the rest are counted, and said in the next line. */
+const NOTICE_LOG_EVERY_MS = 60_000;
 /** R42: the renewal while a session is open, and at most 80% of a shorter life. */
 export const SESSION_RENEW_MS = 240_000;
 const RENEW_SHARE = 0.8;
@@ -83,6 +86,8 @@ export interface RelayDeps {
   readonly channels?: ChannelHook;
   /** Cloud Connect 6's remote inference: its relay, and the switch at the machine it reads. */
   readonly inference?: RelayInference;
+  /** The relay's calls in (docs/plans/chat.md, the Part 2 list S1): handed each console session's API calls and its close. */
+  readonly api?: ApiSink;
 }
 
 /** What the relay needs of Cloud Connect 6's remote inference (the web plan cloud-connect-inference, R38, R41). */
@@ -111,6 +116,8 @@ export class Relay {
   private host: BoundHost | undefined;
   private settings: RelaySettings | undefined;
   private grant: RelayGrant | undefined;
+  /** The grants list as the mint last gave it, before any `end` took a caller out of the held one (T9, R136). */
+  private minted: readonly Grant[] = [];
   /** When the last token answer arrived, by the monotonic clock (`elapsed`). */
   private tokenAt = 0;
   /** When the held grants list arrived, by the monotonic clock (CC5's R45). */
@@ -133,6 +140,8 @@ export class Relay {
   /** The last status write begun: the next waits for it (one at a time, in order). */
   private statusWritten: Promise<void> = Promise.resolve();
   readonly drops = new Map<DropReason | 'notice', number>();
+  /** Each reason a notice was dropped for: when it was last logged, and how many were dropped since. */
+  private readonly noticeLogged = new Map<string, { readonly at: number; skipped: number }>();
 
   /** What the last check-in said, `undefined` until one has asked. */
   private lastReported: 'listening' | 'off' | undefined;
@@ -198,6 +207,14 @@ export class Relay {
     return this.grant?.grants ?? [];
   }
 
+  /**
+   * The grants list as the mint last gave it (T9, R136): an `end` of a caller takes them out of `grants` at once, and
+   * not out of this, since an `end` also comes for a sign-out where the share stands; only the mint's next answer does.
+   */
+  get mintedGrants(): readonly Grant[] {
+    return this.minted;
+  }
+
   /** The number of sessions open now. */
   get openSessions(): number {
     return this.sessions?.size ?? 0;
@@ -234,7 +251,9 @@ export class Relay {
       cancel();
     });
     this.timers.clear();
-    this.closeAll('closed');
+    // Each open page is told, so it does not go on showing a server that has gone (the web plan live-resilience R25).
+    this.closeAll('stopping');
+    await this.sessions?.byesSaid();
     this.closeDoorbell();
     await this.writeStatus();
   }
@@ -314,7 +333,7 @@ export class Relay {
     void this.writeStatus();
   }
 
-  private closeAll(reason: 'closed'): void {
+  private closeAll(reason: 'closed' | 'stopping'): void {
     this.sessions?.closeAll(reason);
   }
 
@@ -360,6 +379,7 @@ export class Relay {
   private took(answer: RelayTokenAnswer, askedAt: number): boolean {
     if (answer.kind === 'ok') {
       this.grant = answer.grant;
+      this.minted = answer.grant.grants;
       // Monotonic: R45's 60 s and the near-expiry renewal are durations (the security review's M2).
       this.tokenAt = this.deps.clock.elapsed();
       this.grantsAt = this.tokenAt;
@@ -400,6 +420,10 @@ export class Relay {
 
   private unbound(code: 'unbound' | 'expired'): void {
     this.deps.logger.warn('cloud.relay_unbound', { reason: code });
+    // T9 (R183): an unbound host holds no grant. The website's access reads `off` at its next tick, which ends every
+    // session key, and the shared people the mint listed have left, whose held prompts go.
+    this.grant = undefined;
+    this.minted = [];
     this.apply('token_refused');
     this.stopped = true;
     this.timers.forEach((cancel) => {
@@ -518,8 +542,8 @@ export class Relay {
       own: () => this.held(),
       hostToken: () => this.grant?.token ?? '',
       subscribe: (channel, onEvent) => connection.subscribe(channel, this.grant?.token ?? '', onEvent),
-      unsubscribe: (channel) => {
-        connection.unsubscribe(channel);
+      unsubscribe: (channel, late) => {
+        connection.unsubscribe(channel, late);
       },
       lane: (lane) => scheduler.add(lane),
       renewForGrants: () => this.renewForGrants(),
@@ -536,6 +560,7 @@ export class Relay {
       ...(this.deps.usage === undefined ? {} : { usage: this.deps.usage }),
       ...(this.deps.channels === undefined ? {} : { channels: this.deps.channels }),
       ...(this.deps.inference === undefined ? {} : { inference: this.deps.inference.hook }),
+      ...(this.deps.api === undefined ? {} : { api: this.deps.api }),
     });
   }
 
@@ -607,6 +632,23 @@ export class Relay {
     this.drops.set(reason, (this.drops.get(reason) ?? 0) + 1);
   }
 
+  /**
+   * A doorbell notice dropped: counted `notice`, and logged with why (the check's word, or `capped`), never the notice;
+   * the first of each reason, then at most one a minute with `skipped`, those dropped since (the stage run
+   * stg-mxsuaig2-0c3319: every drop the daemon only counted is also logged).
+   */
+  private noticeDropped(reason: string): void {
+    this.count('notice');
+    const now = this.deps.clock.elapsed();
+    const last = this.noticeLogged.get(reason);
+    if (last !== undefined && now - last.at < NOTICE_LOG_EVERY_MS) {
+      last.skipped += 1;
+      return;
+    }
+    this.noticeLogged.set(reason, { at: now, skipped: 0 });
+    this.deps.logger.warn('cloud.notice_dropped', { reason, skipped: last?.skipped ?? 0 });
+  }
+
   /** One event on the doorbell subscription (R38): a ring or an end, checked; anything else dropped and counted. */
   private async notice(event: unknown): Promise<void> {
     const grant = this.grant;
@@ -614,7 +656,7 @@ export class Relay {
     if (grant === undefined || sessions === undefined || !this.wantsDoorbell()) return;
     const notice = checkNotice(event, grant.keys, this.held(), this.deps.clock.now());
     if ('problem' in notice) {
-      this.count('notice');
+      this.noticeDropped(notice.problem);
       return;
     }
     if (notice.knd === 'end') {
@@ -623,7 +665,7 @@ export class Relay {
       return;
     }
     if (this.capped !== undefined) {
-      this.count('notice');
+      this.noticeDropped('capped');
       return;
     }
     if (this.deps.clock.elapsed() >= this.tokenAt + grant.lifetimeSeconds * MS_PER_SECOND - RENEW_WITHIN_MS) {
@@ -658,8 +700,10 @@ export class Relay {
       await this.renewForGrants();
       return;
     }
+    // Asked again, not renewed: a timer may fire a moment short of its time by the monotonic clock (Node's is libuv's
+    // cached loop time), and the floor would then refuse it with nothing left to ask once more (T9, R136).
     this.later('confirm-grants', wait, () => {
-      void this.renewForGrants();
+      void this.confirmGrants();
     });
   }
 

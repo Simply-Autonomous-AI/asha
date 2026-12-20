@@ -3,6 +3,7 @@
 // the same messages and the same channel; text from agents reaches it only as text; and attaching files from it checks
 // what a browser lets a page check, then leaves the bytes to the daemon (R8a, R8b).
 
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import type { AddressInfo } from 'node:net';
 import type { Browser } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { HELD_MAX_UPLOADS } from '../../src/daemon/files/held.js';
 import { STOPPING_LINE, UNAUTHORIZED_LINE } from '../../src/portal/messages.js';
 import { present } from '../../src/shared/assert-present.js';
 import { Routes, UPLOAD_REFUSALS } from '../../src/shared/protocol.js';
@@ -323,7 +325,6 @@ for (const name of BROWSERS) {
         const folder = (text: string) => text.replace(/upload-[0-9a-f]{16}/g, 'upload-…');
         expect(folder(pagePrompt)).toBe(folder(cliPrompt));
         expect(pagePrompt).toContain('notes.txt');
-        const { createHash } = await import('node:crypto');
         const manifest = `${JSON.stringify([{ name: 'notes.txt', size: notes.length, sha256: createHash('sha256').update(notes).digest('hex') }])}\n`;
         expect(
           captured.body === null ? null : captured.body.equals(Buffer.concat([Buffer.from(manifest), notes])),
@@ -361,9 +362,13 @@ for (const name of BROWSERS) {
           files: [join(dir, '.docker', 'config.json')],
         });
         expect(block.state).toBe('done');
-        expect(block.details).toMatch(
-          /attached config\.json as \/channel\/upload-[0-9a-f]{16}\/config\.json \(13 bytes\)/,
-        );
+        expect(block.details.split('\n')[0]).toBe('attached config.json (13 bytes)');
+        // Its message put it in lab's space, in a folder of its own, whole (applications R81a).
+        const volume = present([...h.runtime.volumes.values()][0], 'lab volume');
+        const copied = [...volume.entries].filter(([path]) => path.endsWith('/config.json'));
+        expect(copied.map(([path]) => path.replace(/[0-9a-f]{16}/, '<id>'))).toEqual(['upload-<id>/config.json']);
+        const copy = present(copied[0], 'the copied file')[1];
+        expect(copy.type === 'file' ? String(copy.content) : copy.type).toBe('{"auths":{}}\n');
       });
 
       // No size is refused on the page since 2026-12-07 (the owner: "it should not have any such limit"); the daemon
@@ -626,23 +631,18 @@ for (const name of BROWSERS) {
           .toEqual([['info', 400, 'ended']]);
       });
 
-      it('a refusal the daemon answers before the body (space_entries) with 25,000,000 bytes still unsent: the page shows it within 5,000 ms', async () => {
-        // lab's space, made ready; then filled to 999 entries, which the page is told are 0.
-        await (
-          await fetch(`${h.base}${Routes.channelSpace}`, {
+      it('a refusal the daemon answers before the body (too_many_uploads) with 25,000,000 bytes still unsent: the page shows it within 5,000 ms', async () => {
+        // Every upload a channel may keep (applications R81a), none sent with a message: the next is refused as its
+        // manifest is read. No space can refuse it: the daemon keeps the file itself until a message takes it there.
+        const empty = `${JSON.stringify([{ name: 'a', size: 0, sha256: createHash('sha256').digest('hex') }])}\n`;
+        for (let i = 0; i < HELD_MAX_UPLOADS; i += 1) {
+          const kept = await fetch(`${h.base}${Routes.channelFiles}?channel=lab&user=alice`, {
             method: 'POST',
-            headers: { authorization: `Bearer ${h.credential}`, 'content-type': 'application/json' },
-            body: JSON.stringify({ channel: 'lab', recipe: 'hello-world' }),
-          })
-        ).text();
-        const volume = present([...h.runtime.volumes.values()][0], 'lab volume');
-        for (let i = 0; i < 999; i += 1)
-          volume.entries.set(`e${String(i)}`, {
-            type: 'file',
-            content: Buffer.from('e'),
-            owner: '1000:1000',
-            mode: 0o644,
+            headers: { authorization: `Bearer ${h.credential}`, 'content-type': 'application/octet-stream' },
+            body: empty,
           });
+          expect([kept.status, (await kept.text()).slice(0, 10)]).toEqual([200, '{"upload":']);
+        }
         p = await h.open(browser, 'alice', {
           before: async (page) => {
             await page.route(`**${Routes.channelSpace}`, (route) =>
@@ -662,7 +662,7 @@ for (const name of BROWSERS) {
         expect(Date.now() - present(p.sentAt.get(`POST ${Routes.channelFiles}`), 'sent-at time')).toBeLessThan(5_000);
         expect([block.state, block.errors]).toEqual([
           'failed',
-          '✗ upload to channel lab: 413 space_entries: the space would hold 1001 entries, over its bound of 1000\n',
+          '✗ upload to channel lab: 429 too_many_uploads: 100 files sent to channel lab wait for a message: send or wait a day for one to go\n',
         ]);
       });
     });

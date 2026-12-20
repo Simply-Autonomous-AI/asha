@@ -9,18 +9,20 @@ completion review, F3, 2026-12-01). On the studio that is asha's own verified No
 `.local/nodejs/node-v24.22.3-darwin-arm64/bin` in the home folder (the shared `/opt/homebrew/bin/node` is another project's 22.13.1);
 on the dev Mac, nvm's default since 2026-12-01.
 
-The gate is `npm run check`, thirteen steps (lint → unused code → format check → typecheck → secret scan →
-unit → integration → build → demo selection → agents → the film crew team → eval → routing). **It runs whole
+The gate is `npm run check`, fourteen steps (lint → unused code → format check → typecheck → secret scan →
+API check → unit → integration → build → demo selection → agents → the film crew team → eval → routing). **It runs whole
 only before a release or publish, and may be run selectively once after several plans are completed together; a
 change is otherwise done when the tests it affects are green** (the owner, 2026-11-28: *"You should run full gate only
 before a release or publish, and you may selectively do it after completing multiple plans together."*, record
 `gate-affected-tests-default`). The affected tests are the unit tests related to the changed files
-(`vitest related <files>`), the static checks on those files, and the secret scan of those files (no model or browser):
+(`vitest related <files>`), each changed integration test file itself, the static checks on those files, and the secret scan of those files (no model, and no browser test started; what stops a launch reached another way, and what does not, is below):
 `npm run test:affected` runs the unit tests, ESLint, knip, Prettier, the typecheck and the scan (knip whole-project
 when code, `package.json`, knip's config or a tsconfig changed; the typecheck whole-project when a TypeScript file, a
 tsconfig, `package.json` or `package-lock.json` changed, since types come from the dependencies too; and, whenever
 anything changed, the guards: each unit test whose recorded reads of the tree hold a changed path, present or deleted
-(`tests/unit/tree-reads.json`, `tools/affected/tree-reads.mts`). The unit config's setup file watches each test file's
+(`tests/unit/tree-reads.json`, `tools/affected/tree-reads.mts`), given the files git does not track yet too, since a
+guard that lists the tree with `git ls-files` or `git grep` passed a new file and went red once it was added (2026-12-11, `687f33907`;
+`tools/affected/new-files.mts`; git run by a shell line that does not begin with it, or by a child program, is not seen). The unit config's setup file watches each test file's
 reads (a file read, stat'd or listed, git run in the checkout, a program given a path in it, `util.promisify`'s forms
 included; tests/unit/tree-reads-watch.test.ts proves the watch itself) and fails the file when it
 read a path its line does not hold, so the record is never behind a test that ran (`npm run tree-reads -- <files>`
@@ -45,7 +47,18 @@ as `npm run scan:secrets` given the changed paths (`tools/oss/scan-secrets.mts`)
 containers have none) and sees a file not yet added, which the scan of the tracked files, the gate's step, does not
 (about 20 s; a test fixture is never a key-shaped literal, it is computed, as `docs/project/workflows.md#testing` says:
 2026-11-30, `6a7f76998`, and the scan joined `test:affected` the same day), and any integration, agent or eval suite whose own
-code, recipe or image changed, on the studio when it loads a model. A plan's whole-gate step is met by the one
+code, recipe or image changed, on the studio when it loads a model: of these `test:affected` runs a changed integration test
+file alone, and its last lines name each other changed test file, and a helper or fixture only integration tests use
+(`NOT RUN: …`, then `passed, but for 1 file not run`). An integration test that drives a browser is named too, never started: no
+browser runs on the Mac outside asha's VM, headless included (the owner), so the gate on the studio runs it (the VM cannot
+yet: `tests/helpers/browser.ts` knows macOS's browsers alone). It is known by its imports (`tools/affected/test-graph.mts`),
+and every step is given an empty browsers folder besides (`tools/affected/run-steps.mts`). The folder stops a launch that
+finds its executable through `PLAYWRIGHT_BROWSERS_PATH`, as `requireBrowser` (`tests/helpers/browser.ts`) does, in a
+process that inherits the step's environment; it does not stop a `channel:` or an executable given by another path. A
+guard holds those (`tests/unit/portal-guards.test.ts`, 2026-12-11): every launch site under `tests/` and `tools/` passes
+`executablePath: requireBrowser(` and names no channel. A child started with an environment that drops the variable is
+held by neither. One that signs code is named off macOS; until 2026-12-11
+a changed integration test was passed over without a word (`0d2f0c807`). A plan's whole-gate step is met by the one
 shared gate run after the plans finished with it. The film crew team's step, `test:film-crew-team` after `test:agents`, runs its two
 fixture suites (`film-crew-fixture`, `video-generation-fixture`) under a 310 min bound, three times their 103 min in
 studio run 24, and `test:agents` leaves them out (the owner's answer of 2026-11-26, record `crew-suites-gate-bound`, option (a)). An agent runs it as `npm run -s check:quiet` (`-s` leaves out npm's banner): a line
@@ -53,7 +66,7 @@ per step and, for a failure, its digest and the path of its log. A person runs `
 step and times it, with a table of times at the end, or `npm run check:report`, which also opens a live page; all
 three are one runner, `tools/gate/` (docs/testing/index.html#gate). The film crew's default check is
 `npm run -s check:quick` — lanes 1 and 2, the unit and contract lane and the mock integration lane, with the
-static checks, finishing within 20 minutes and naming the lanes it runs (docs/plans/film-crew-v2.md R3); it is not
+static checks, finishing within 20 minutes and naming the lanes it runs (docs/plans/archive/film-crew-v2.md R3); it is not
 the gate and proves no rung's end-to-end run, so `npm run check` still runs at each rung's completion. Its steps'
 bounds guard a hang, so they add to 34 minutes, not 20: lint's is 20 minutes, 2.4 times the 499 s `npm run lint`
 alone took on the dev Mac at a load of 25 to 107 (209 s at 11 to 14, 260 s at 14 to 25, 2026-11-27; the studio's
@@ -101,7 +114,7 @@ which the marker scan finds only with the private markers file.
 
 The linter and the formatter, `npm run lint` and `npm run format:check`
 (docs/quality/index.html#lint), are the gate's first links (since
-2026-10-14, plan docs/plans/lint-format.md), with the unused-code check between
+2026-10-14, plan docs/plans/archive/lint-format.md), with the unused-code check between
 them, `npm run lint:unused` (knip, docs/quality/index.html#unused; since
 2026-10-17). Check each file you write or
 rewrite with `npx eslint <file>` and `npx prettier --check <file>` before the
@@ -242,7 +255,7 @@ measured cost, at `9bbe8bac` on 2026-11-03: an agent-suite chat call of
 871 s against 331 s at `239a0d08` without the tenant (debt D147).
 
 **The studio's DeepSeek tenant and the video runs** *(the owner, 2026-11-07,
-for `docs/plans/video-generation.md` R22; written 2026-11-15)*. A second
+for `docs/plans/archive/video-generation.md` R22; written 2026-11-15)*. A second
 llama-server on the studio, serving DeepSeek 4.1 (`llama.cpp-deepseek41`,
 201–228 GiB resident when up), is not asha's either: no harness code, test or
 agent stops, signals, restarts or reconfigures it. The video team's launch

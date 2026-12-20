@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 
-import type { ChatModelEntry, Engine, ServedEntry } from '../definitions/index.js';
+import { CHAT_SLOTS, type ChatModelEntry, type Engine, type ServedEntry } from '../definitions/index.js';
 import { EngineFailed, type EngineStore } from '../engine-store/index.js';
 import { ensureHostTool } from '../host-tools/index.js';
 import type { Logger } from '../log.js';
@@ -27,9 +27,6 @@ import type { Admission, AdmitRequest, HolderHandle } from '../resources/schedul
 import { boundedSignal } from '../../shared/abort.js';
 import { present } from '../../shared/assert-present.js';
 import { byCodeUnit } from '../../shared/order.js';
-
-/** Slots of a chat model's llama-server: requests served at once, each with the catalogue's `serve.contextSize` (D17). */
-const CHAT_SLOTS = 4;
 
 /**
  * The host-memory prompt cache of a chat model's llama-server, in MiB (`--cache-ram`): where a slot's prompt is
@@ -430,7 +427,7 @@ const STOP_GRACE_MS = 10_000;
 const STOP_KILL_MS = 5_000;
 
 /**
- * A run model's server's arguments after the harness's own (docs/plans/model-training-team.md R37), in this order,
+ * A run model's server's arguments after the harness's own (docs/plans/archive/model-training-team.md R37), in this order,
  * each read in `llama-server --help` at 0.5.0 and 0.7.0 on 2026-11-25: one slot of the base entry's context, no prompt
  * cache, no prefill, a pure content parser, and a sampler chain of top_k 1 alone, so that a reply depends on its own
  * request alone.
@@ -490,6 +487,14 @@ function runFileArgs(entry: ServedEntry, cached: CachedModel, keyFile: string, a
   return [...common, '--api-key-file', keyFile, ...measurementArgs(entry.serve.contextSize)];
 }
 
+/** `--parallel` and the whole pool `--ctx-size`: `slots` slots of `contextSize` each (D17, R261). */
+const chatSlotArgs = (slots: number, contextSize: number): string[] => [
+  '--parallel',
+  String(slots),
+  '--ctx-size',
+  String(slots * contextSize),
+];
+
 /**
  * A server's arguments (ensureServing's): the harness's own for the entry's kind, a projector's, and for an engine's
  * server (`engineArgs`, the entry's serve.args) `--offline --no-ui` and those (model-builds R11, R12).
@@ -516,7 +521,7 @@ function serverArgs(
     // "Context size has been exceeded" (measured 2026-09-27, debt D17; resident memory 6.2 → 9.8 GB for
     // qwen3-8b-q4_k_m). An embedding model keeps one context of contextSize.
     ...(entry.kind === 'chat'
-      ? ['--parallel', String(CHAT_SLOTS), '--ctx-size', String(CHAT_SLOTS * entry.serve.contextSize)]
+      ? chatSlotArgs(entry.serve.slots ?? CHAT_SLOTS, entry.serve.contextSize)
       : ['--ctx-size', String(entry.serve.contextSize)]),
     // Every route that reaches the model requires the key; /health stays open, for the readiness poll.
     '--api-key-file',
@@ -528,7 +533,7 @@ function serverArgs(
     ...(entry.kind === 'chat'
       ? ['--jinja', '--prefill-assistant', ...CHAT_CACHE_ARGS]
       : ['--embeddings', '--pooling', entry.serve.pooling, '--ubatch-size', String(entry.serve.contextSize)]),
-    // A chat entry with a projector serves images with it (docs/plans/nonneural-3d-modeler.md R9): the cap halves anything
+    // A chat entry with a projector serves images with it (docs/plans/archive/nonneural-3d-modeler.md R9): the cap halves anything
     // larger than a 512×512 preview, which is 256 tokens by the encoder's geometry.
     ...(entry.kind === 'chat' && entry.mmproj !== undefined
       ? ['--mmproj', join(cached.dir, entry.mmproj), '--image-max-tokens', '512']

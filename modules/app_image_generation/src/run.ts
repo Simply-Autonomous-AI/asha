@@ -1,4 +1,4 @@
-// The Running view (docs/plans/applications.md, Version 1, "The page", R71; docs/plans/low-text-round.md R1, R2, the
+// The Running view (docs/plans/archive/applications.md, Version 1, "The page", R71; docs/plans/archive/low-text-round.md R1, R2, the
 // owner's pick of 2026-12-06, "Timeline only"): the headline with the newest request's title, its state as a pill, its
 // progress as a bar of one segment a step (image-generation R43 (a), (g): no state sentence, no count in words), the
 // time it was sent as a pill and, once a request is done, "See the result"; the timeline, the one progress picture, a

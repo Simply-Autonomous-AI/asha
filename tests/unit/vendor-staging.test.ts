@@ -1,7 +1,9 @@
 // docs/plans/archive/coding-agent.md R5, A5: an image's vendored files are downloaded into asha's download cache, checked by
 // their pinned sha256 (and npm's sha512 for an npm package) before docker build, and staged into the build context's
 // vendor/, so each sha256 enters the image's tag. A file that fails its check stops staging, naming it; a machine that
-// is not arm64 is refused, naming its architecture; an image vendoring files staged with no cache is refused.
+// is not arm64 is refused, naming its architecture; an image vendoring files staged with no cache is refused. The
+// daemon's stop reaches a staging in hand: a download is given up, nothing of it kept in the cache, and the next launch
+// downloads again.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -18,6 +20,7 @@ import {
   removeStagedTree,
   StagedContexts,
   stageAgentImage,
+  streamFile,
 } from '../../src/daemon/images/index.js';
 import { productionDependencies } from '../../src/daemon/compose.js';
 import {
@@ -180,6 +183,180 @@ describe('staging vendored files (coding-agent R5, A5)', () => {
     ]);
   });
 
+  describe("the daemon's stop reaches the staging of vendored files (chat plan, leftover 17; review of the Part 1 fix wave, Important 1)", () => {
+    const stopping = new Error('the daemon is stopping');
+
+    /** A file read as `chunks`: `before` runs as each is asked for, `after` once the last has been taken. */
+    async function* chunksOf(
+      chunks: readonly Buffer[],
+      hooks: { readonly before?: () => void; readonly after?: () => void },
+    ): AsyncGenerator<Buffer> {
+      for (const chunk of chunks) {
+        // A read gives the event loop its turn before each chunk.
+        await Promise.resolve();
+        hooks.before?.();
+        yield chunk;
+      }
+      hooks.after?.();
+    }
+
+    /** The files an unfinished staging left under the cache, the staging parent's entries, and the staging's end. */
+    const left = async (): Promise<{ cached: string[]; staged: string[] }> => ({
+      cached: (await readdir(cacheDir, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name),
+      staged: await readdir(stagingParent),
+    });
+
+    it('a download held open ends with the stop, the reason thrown, nothing of it kept, and the next staging downloads again', async () => {
+      const stop = new AbortController();
+      const opened = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      const holding: VendorStaging = {
+        cacheDir,
+        architecture: 'aarch64',
+        // The held download writes a part of the archive to dest, then waits to be told to give up or to go on (a
+        // downloader that is not given the signal can only be let go, as here, and writes the whole archive then).
+        download: async (url, dest, signal) => {
+          downloads.push(url);
+          await writeFile(dest, ARCHIVE.subarray(0, 4));
+          opened.resolve(undefined);
+          await new Promise<void>((resolve, reject) => {
+            signal?.addEventListener(
+              'abort',
+              () => {
+                reject(signal.reason as Error);
+              },
+              { once: true },
+            );
+            void release.promise.then(() => {
+              resolve();
+            });
+          });
+          await writeFile(dest, ARCHIVE);
+        },
+      };
+      let outcome: { readonly error: unknown } | { readonly staged: true } | undefined;
+      const running = stageAgentImage({
+        root,
+        image: image([ARCHIVE_PIN, APK_PIN]),
+        stagingParent,
+        contexts: new StagedContexts(),
+        vendor: holding,
+        signal: stop.signal,
+      }).then(
+        () => {
+          outcome = { staged: true };
+        },
+        (error: unknown) => {
+          outcome = { error };
+        },
+      );
+      await opened.promise;
+      stop.abort(stopping);
+      try {
+        // A few turns, not the download's end: a stop that waits for the whole archive has not reached it.
+        await vi.waitFor(
+          () => {
+            expect(outcome).toBeDefined();
+          },
+          { timeout: 2_000, interval: 5 },
+        );
+      } finally {
+        release.resolve(undefined);
+        await running;
+      }
+      expect(outcome).toEqual({ error: stopping });
+      expect((outcome as { readonly error: unknown }).error).toBe(stopping);
+      // The second file was never asked for, and nothing of the first is left: no part, no archive, no context.
+      expect(downloads).toEqual([ARCHIVE_URL]);
+      expect(await left()).toEqual({ cached: [], staged: [] });
+      // The next launch downloads again, both files, and stages them.
+      const again = await stage([ARCHIVE_PIN, APK_PIN]);
+      expect(downloads).toEqual([ARCHIVE_URL, ARCHIVE_URL, APK_URL]);
+      expect(await readFile(join(again.spec.contextDir, 'vendor', ARCHIVE_PIN.file))).toEqual(ARCHIVE);
+      await again.cleanup();
+    });
+
+    it('a stop that comes as one file is checked and copied asks for no more of them', async () => {
+      const stop = new AbortController();
+      const cachedFolder = join(cacheDir, ARCHIVE_PIN.sha256);
+      await mkdir(cachedFolder, { recursive: true });
+      await writeFile(join(cachedFolder, ARCHIVE_PIN.file), ARCHIVE);
+      const error = await stageAgentImage({
+        root,
+        image: image([ARCHIVE_PIN, APK_PIN]),
+        stagingParent,
+        contexts: new StagedContexts(),
+        vendor: staging(),
+        signal: stop.signal,
+        // The first file's last chunk is read whole and the stop comes after it, so no chunk of it is the one to see
+        // the stop: only the check before the second file can, and that file is not downloaded.
+        read: (path) =>
+          path.startsWith(cachedFolder)
+            ? chunksOf([ARCHIVE], {
+                after: () => {
+                  stop.abort(stopping);
+                },
+              })
+            : streamFile(path),
+      }).catch((e: unknown) => e);
+      expect(error).toBe(stopping);
+      expect(downloads).toEqual([]);
+      expect((await left()).staged).toEqual([]);
+    });
+
+    it('a stop while a vendored file is being checked reads no further chunk of it', async () => {
+      const stop = new AbortController();
+      const cachedFolder = join(cacheDir, ARCHIVE_PIN.sha256);
+      await mkdir(cachedFolder, { recursive: true });
+      await writeFile(join(cachedFolder, ARCHIVE_PIN.file), ARCHIVE);
+      let chunks = 0;
+      const error = await stageAgentImage({
+        root,
+        image: image([ARCHIVE_PIN]),
+        stagingParent,
+        contexts: new StagedContexts(),
+        vendor: staging(),
+        signal: stop.signal,
+        // The cached copy is read as three chunks, the stop coming with the first.
+        read: (path) =>
+          path.startsWith(cachedFolder)
+            ? chunksOf([ARCHIVE.subarray(0, 7), ARCHIVE.subarray(7, 14), ARCHIVE.subarray(14)], {
+                before: () => {
+                  chunks += 1;
+                  stop.abort(stopping);
+                },
+              })
+            : streamFile(path),
+      }).catch((e: unknown) => e);
+      expect(error).toBe(stopping);
+      expect(chunks).toBe(1);
+      expect((await left()).staged).toEqual([]);
+    });
+
+    it('a stop while the sources are being hashed reads no further file of them', async () => {
+      const stop = new AbortController();
+      const reads: string[] = [];
+      const error = await stageAgentImage({
+        root,
+        image: image([]),
+        stagingParent,
+        contexts: new StagedContexts(),
+        signal: stop.signal,
+        read: (path) => {
+          reads.push(path);
+          // The stop comes with the first file read: no other source file is read for the digest.
+          stop.abort(stopping);
+          return streamFile(path);
+        },
+      }).catch((e: unknown) => e);
+      expect(error).toBe(stopping);
+      expect(reads).toHaveLength(1);
+      expect((await left()).staged).toEqual([]);
+    });
+  });
+
   it('gives two pins differing only in a sha256 different image tags', async () => {
     const other = Buffer.from('another apk package\n');
     const a = await stage([APK_PIN]);
@@ -301,6 +478,42 @@ describe("the daemon's download cache and downloader (coding-agent R5, the lead'
     expect(await readFile(join(dir, 'f'))).toEqual(APK);
     expect(calls.map(([url, init]) => [url, init?.redirect])).toEqual([[APK_URL, 'follow']]);
   });
+
+  it("is stopped by the caller's signal, which reaches the fetch, and throws the stop's reason, not a stall", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asha-vendor-dl-'));
+    const dest = join(dir, 'f');
+    const stop = new AbortController();
+    const reason = new Error('the daemon is stopping');
+    const download = fetchDownloader({
+      fetch: (_url, init) => {
+        const signal = present(init?.signal ?? undefined, 'the signal');
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(APK.subarray(0, 4));
+                // Whatever aborts the fetch ends its body with the signal's own reason, as fetch does.
+                signal.addEventListener('abort', () => {
+                  controller.error(signal.reason);
+                });
+              },
+            }),
+          ),
+        );
+      },
+      // Short enough that a download not given the signal ends in its stall within the test, and fails the assertion;
+      // long enough that a loaded machine's wait for the first bytes on disk does not reach it first (300 ms did, on 17 December).
+      stallTimeoutMs: 3_000,
+      maxBytes: 1_000,
+    });
+    const result = download(APK_URL, dest, stop.signal).catch((e: unknown) => e);
+    await vi.waitFor(async () => {
+      expect(await readFile(dest)).toEqual(APK.subarray(0, 4));
+    });
+    stop.abort(reason);
+    expect(await result).toBe(reason);
+    expect(await readFile(dest)).toEqual(APK.subarray(0, 4));
+  }, 15_000);
 
   describe('its refusals, each naming the URL', () => {
     let dir: string;

@@ -595,8 +595,11 @@ describe("every image's model-call bound (decision record chat-margin-default-im
   // image whose client waits longer would let a call pass its bound's margin unseen. Every image's HarnessClient takes
   // the shared bound (what every agent's calls normally take is well inside it: D191).
   // The images the public export leaves out, the film crew's, are tests/unit/images-tree.test.ts's (the owner's answer
-  // to oss-0-2-8-film-crew; docs/plans/oss-release.md R12).
-  it('every image the public export ships sets chatTimeoutMs once in its main.ts, to AGENT_CHAT_TIMEOUT_MS', async () => {
+  // to oss-0-2-8-film-crew; docs/plans/archive/oss-release.md R12).
+  it('every image the public export ships sets chatTimeoutMs once in its entry, to AGENT_CHAT_TIMEOUT_MS', async () => {
+    // Chat's main.ts is one call of runChat, and run.ts holds what its main.ts held (R172); its scripted twin's is one
+    // call of runTwin, and twin.ts holds what its main.ts held (T20). Every other image's entry is its main.ts.
+    const entries: Readonly<Record<string, string>> = { chat: 'run.ts', 'suite-app-chat': 'twin.ts' };
     const root = resolve(import.meta.dirname, '../../images');
     const found: [string, string][] = [];
     const names = (await readdir(root, { withFileTypes: true }))
@@ -605,7 +608,7 @@ describe("every image's model-call bound (decision record chat-margin-default-im
       .filter((e) => e.isDirectory() && shipsPublicly(`images/${e.name}/`) && e.name !== 'thumbnailer')
       .map((e) => e.name);
     for (const name of names.toSorted(byCodeUnit)) {
-      const main = join(root, name, 'src', 'main.ts');
+      const main = join(root, name, 'src', entries[name] ?? 'main.ts');
       const text = await readFile(main, 'utf8').catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
         throw error;
@@ -614,23 +617,9 @@ describe("every image's model-call bound (decision record chat-margin-default-im
         found.push([name, present(match[1], 'the value')]);
     }
     // Every image's client must be given a bound (HarnessClient's chatTimeoutMs is required), so every image
-    // directory sets it once in its main.ts: one that sets it elsewhere, or not at all, is missing here.
+    // directory sets it once in its entry: one that sets it elsewhere, or not at all, is missing here.
     expect(found.map(([name]) => name)).toEqual(names.toSorted(byCodeUnit));
-    expect(found).toEqual([
-      ['coding', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['coding-team-director', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['coding-team-member', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['default-image', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['image-generation-director', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['memory', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['model-training-director', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-app-stage', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-coding', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-coding-team-member', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-erase-fails', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-files', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-jobs', 'AGENT_CHAT_TIMEOUT_MS'],
-      ['suite-model-training-members', 'AGENT_CHAT_TIMEOUT_MS'],
-    ]);
+    // ... and sets it to the one constant, whatever the image: the list above is the directory's, so a new image needs no line.
+    expect(found.filter(([, value]) => value !== 'AGENT_CHAT_TIMEOUT_MS')).toEqual([]);
   });
 });

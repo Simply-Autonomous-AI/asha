@@ -9,9 +9,9 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { AGREEMENT_NUMBER, storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import { channelLines } from '../../src/cli/cloud-channels.js';
 import {
-  AGREEMENT_NUMBER,
   ChannelFiles,
   channelReporter,
   type ChannelSettings,
@@ -35,7 +35,7 @@ const OLD_LINES = 3;
 const SETTINGS: ChannelSettings = {
   hostId: HOST,
   mode: 'on',
-  agreement: { number: AGREEMENT_NUMBER, at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
+  agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
   user: 'user-a',
 };
 const REPORT: WebsiteReport = {

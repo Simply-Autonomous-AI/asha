@@ -1,7 +1,7 @@
-// Starting tests/agents/disk-reading-daemon.ts, the test-only daemon entry, on an agent suite's home (docs/plans/film-crew.md
-// R52's fx-k, decision 63; docs/plans/model-training-team.md A31's preparation, D307): shared by the film crew's
+// Starting tests/agents/disk-reading-daemon.ts, the test-only daemon entry, on an agent suite's home (docs/plans/archive/film-crew.md
+// R52's fx-k, decision 63; docs/plans/archive/model-training-team.md A31's preparation, D307): shared by the film crew's
 // fixture suite and the model training twin's, apart from the crew's support so that the twin's ships with the public
-// export, which leaves the crew out (docs/plans/oss-release.md R2, R12). Every wait is bounded and fails naming what it
+// export, which leaves the crew out (docs/plans/archive/oss-release.md R2, R12). Every wait is bounded and fails naming what it
 // waited for (PRINCIPLES §9, §11).
 
 import { spawn } from 'node:child_process';

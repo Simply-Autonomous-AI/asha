@@ -1,4 +1,4 @@
-// The model training team's scripted director (docs/plans/model-training-team.md R4, R12, R25): this file is only the
+// The model training team's scripted director (docs/plans/archive/model-training-team.md R4, R12, R25): this file is only the
 // SDK wiring (the client, the log, the serve). Each delivery is read by `wiring.ts` — a hand-off, a gather, or a user's
 // message — and reaches the turns (`turns.ts`), built for it over its ports and the run's facts (`facts.ts`, read from
 // the recipe's `run-facts.md` with its `chatTimeoutMs`; Answered 55 and 79).
@@ -32,7 +32,8 @@ const RUN_MODEL_DELETE_TIMEOUT_MS = 60_000;
 
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
-const harnessFetch = createHarnessFetch(harnessHttpAgent());
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(`${line}\n`), clock: () => new Date() });
+const harnessFetch = createHarnessFetch(harnessHttpAgent(), log);
 const client = new HarnessClient({
   environment,
   chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
@@ -72,7 +73,7 @@ await exitOnFailure(
       workspace: '/workspace',
       // The channel's file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
       channelSpace: '/channel',
-      log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(`${line}\n`), clock: () => new Date() }),
+      log,
       // The director's own drain, not AGENT_DRAIN_MS: a daemon's stop ends its delivery, never its run (R4; wiring.ts).
       drainMs: DIRECTOR_DRAIN_MS,
     });

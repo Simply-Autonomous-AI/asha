@@ -1,5 +1,5 @@
 // The Image Generation team's scripted director, driven at unit speed (docs/plans/archive/text-to-image.md R7, A7;
-// docs/plans/image-generation.md R12–R15, R23, R24, R27–R31, A11, A18, A19, A22–A25) with the fakes of
+// docs/plans/archive/image-generation.md R12–R15, R23, R24, R27–R31, A11, A18, A19, A22–A25) with the fakes of
 // modeler-designer-protocol.test.ts: the analyst consulted first for every message (R27), with its attachments, the
 // channel's newest eight build records as history lines (each with its request) and past them every record of each
 // build the message names (R23 as amended 2026-12-07 and 2026-12-08), and its uploaded images; the
@@ -109,15 +109,18 @@ import type {
   Delivery,
   GatherAnswer,
   ModuleToolOffer,
+  NotesWriteRequest,
   OfferedLadder,
   ToolCall,
 } from '../../src/shared/protocol.js';
+import type { ReadNote } from '../../images/image-generation-director/src/team-notes.js';
 import {
   analystConsult,
   analystLines,
   criticConsult,
   verdictWord,
   expectedReply,
+  expectWriterAsks,
   historyLineOf,
   readAs,
   switchedLine,
@@ -238,10 +241,18 @@ function fakeContext(
     run?: (call: ToolCall) => string | Promise<string>;
     /** The build's `size` call refused with this body (HarnessRequestError, a 400). */
     size?: string;
+    /** The team's notes the store holds, newest first (docs/plans/archive/image-team-decides.md): none by default. */
+    notes?: readonly ReadNote[];
   } = {},
 ) {
   /** The build's `size` calls, in order: kept beside the record, which the tests that size nothing spread whole. */
   const sizes: { readonly units: Readonly<Record<string, number>> }[] = [];
+  /** The team notes written and the kinds read, in order, beside the record as `sizes` is: what each look writes and
+   * each consult reads is asserted by tests/unit/image-team-notes.test.ts. */
+  const notes: { readonly written: Omit<NotesWriteRequest, 'conversation'>[]; readonly read: string[] } = {
+    written: [],
+    read: [],
+  };
   const record: Interactions = {
     calls: [],
     consults: [],
@@ -287,6 +298,17 @@ function fakeContext(
         ? Promise.resolve({ posts: BUILD_POSTS_MAX })
         : Promise.reject(new HarnessRequestError('/agent/v1/channel/size', 400, options.size));
     },
+    notes: {
+      read: (request: { readonly kinds: readonly string[] }) => {
+        notes.read.push(...request.kinds);
+        const held = (options.notes ?? []).filter((n) => request.kinds.includes(n.kind));
+        return Promise.resolve({ ok: true as const, value: { notes: held } });
+      },
+      write: (request: Omit<NotesWriteRequest, 'conversation'>) => {
+        notes.written.push(request);
+        return Promise.resolve({ ok: true as const, value: { note: request, evicted: 0 } });
+      },
+    },
     roster: () =>
       Promise.resolve(
         (options.roster ?? TEAM).map((h) => ({ handle: h, recipe: h.replace(/-\d+$/, ''), description: '' })),
@@ -314,6 +336,7 @@ function fakeContext(
     artist: artist as unknown as HandlerContext,
     record,
     sizes,
+    notes,
   };
 }
 
@@ -555,7 +578,7 @@ const writerText = (
   step: string,
   analysis: readonly string[],
   message: string,
-  extra: { image?: string; earlier?: readonly string[] } = {},
+  extra: { image?: string; earlier?: readonly string[]; again?: string } = {},
 ): string =>
   [
     step,
@@ -563,12 +586,21 @@ const writerText = (
     ANALYST_HEADER,
     ...analysis,
     ...(extra.earlier ?? []),
+    ...(extra.again === undefined ? [] : [`Asked again: ${extra.again}`]),
     `${step.startsWith('caption') ? 'Write the caption for this request: ' : 'Write the edit instruction for this request: '}${message}`,
   ].join('\n');
 const captionAsk = (message: string, analysis: readonly string[] = NEW): string =>
   writerText('caption', analysis, message);
-const instructAsk = (path: string, message: string, analysis = editOf(path, message)): string =>
-  writerText('instruct', analysis, message, { image: path });
+const instructAsk = (path: string, message: string, analysis = editOf(path, message), again?: string): string =>
+  writerText('instruct', analysis, message, { image: path, ...(again === undefined ? {} : { again }) });
+/** A new picture's caption consult asked again (image-team-decides R10), saying why its answer could not be used. */
+const captionAgain = (why: string): string => writerText('caption', NEW, MUG, { again: why });
+/** The log line of a consult asked again: `none` for a build not yet numbered. */
+const askedAgain = (build: string, step: 'caption' | 'instruct' | 'correct', why: string) => ({
+  event: 'director.asked_again',
+  fields: { build, step, why },
+});
+const NO_SHAPE = 'it gives no shape line (SHAPE: square, portrait or landscape)';
 
 /** Two builds' records as the engine writes them (modules/image_generation/python/images/engine.py), and b2's
  * critic's edit's: every field, two-space indented, a newline at the end; b1's and b2's with the request that started
@@ -794,7 +826,7 @@ describe('the director: a user message, the analyst consulted first (R27; A22)',
   });
 
   it(`sizes the build's conversation to ${String(BUILD_POSTS_MAX)} agent posts, one build unit, before the analyst is consulted`, async () => {
-    expect(BUILD_POSTS_MAX).toBe(41);
+    expect(BUILD_POSTS_MAX).toBe(53);
     const f = fakeContext([listing()]);
     await relay(delivery(MUG), f);
     expect(f.sizes).toEqual([{ units: { build: 1 } }]);
@@ -2749,11 +2781,15 @@ describe('the director: the writer’s caption', () => {
     ['the shape after the caption', `${CAPTION}\nSHAPE: landscape`],
     ['a longer word that starts with a shape', `SHAPE: landscapes\n${CAPTION}`],
     ['a shape run into other words', `SHAPE: landscape, wide\n${CAPTION}`],
-  ])('says a writer answer with %s, and runs no command', async (_case, answer) => {
+  ])('asks again for a writer answer with %s, then says it, and runs no command', async (_case, answer) => {
     const f = fakeContext();
-    await relay(writerReply(answer), f);
+    const d = writerReply(answer);
+    await relay(d, f);
+    await relay(writerReply(answer, 'c1', MUG, captionAgain(NO_SHAPE)), f);
     expect(f.record).toEqual({
       ...NOTHING,
+      consults: [{ delivery: d.deliveryId, to: 'writer-1', text: captionAgain(NO_SHAPE) }],
+      warnings: [askedAgain('none', 'caption', NO_SHAPE)],
       posts: [
         output(reply('the writer gave no shape line (SHAPE: square, portrait or landscape) — send your message again')),
       ],
@@ -2777,20 +2813,19 @@ describe('the director: the writer’s caption', () => {
     });
   });
 
-  it('says a shape line with no caption after it as no caption, and runs no command', async () => {
+  it.each([
+    ['a shape line with no caption after it', 'SHAPE: portrait\nQUALITY: higher\n'],
+    ['a caption of dashes alone', 'SHAPE: square\nQUALITY: default\n --- '],
+  ])('asks again for %s, then says it as no caption, and runs no command', async (_case, answer) => {
+    const why = 'it gives no caption';
     const f = fakeContext();
-    await relay(writerReply('SHAPE: portrait\nQUALITY: higher\n'), f);
+    const d = writerReply(answer);
+    await relay(d, f);
+    await relay(writerReply(answer, 'c1', MUG, captionAgain(why)), f);
     expect(f.record).toEqual({
       ...NOTHING,
-      posts: [output(reply('the writer gave no caption — send your message again'))],
-    });
-  });
-
-  it('says a writer that gave nothing usable, and runs no command', async () => {
-    const f = fakeContext();
-    await relay(writerGather(' --- '), f);
-    expect(f.record).toEqual({
-      ...NOTHING,
+      consults: [{ delivery: d.deliveryId, to: 'writer-1', text: captionAgain(why) }],
+      warnings: [askedAgain('none', 'caption', why)],
       posts: [output(reply('the writer gave no caption — send your message again'))],
     });
   });
@@ -3118,11 +3153,17 @@ describe('the director: the writer’s instruction for an edit (R12, R13)', () =
     });
   });
 
-  it('says a writer that gave no instruction, and runs nothing', async () => {
+  it('asks a writer that gave no instruction again, then says it, and runs nothing', async () => {
+    const why = 'it gives no instruction';
+    const again = instructAsk(UPLOAD, 'make it brighter', undefined, why);
     const f = fakeContext();
-    await relay(instructGather(UPLOAD, 'make it brighter', 'QUALITY: faster\n  -  '), f);
+    const d = instructGather(UPLOAD, 'make it brighter', 'QUALITY: faster\n  -  ');
+    await relay(d, f);
+    await relay(instructGather(UPLOAD, 'make it brighter', 'QUALITY: faster\n  -  ', again), f);
     expect(f.record).toEqual({
       ...NOTHING,
+      consults: [{ delivery: d.deliveryId, to: 'writer-1', text: again }],
+      warnings: [askedAgain('none', 'instruct', why)],
       posts: [output(readUpload('the writer gave no edit instruction — send your message again'))],
     });
   });
@@ -3412,7 +3453,8 @@ describe('the correction loop: the critic looks after every correction, the writ
               : { error: refused },
           );
         at += 1;
-        return results[at - 1] ?? commandResult(0, 'EDITED 2048x2048 800s');
+        const verb = call.name.endsWith('__generate') ? 'GENERATED' : 'EDITED';
+        return results[at - 1] ?? commandResult(0, `${verb} 2048x2048 800s`);
       },
     });
   };
@@ -3427,8 +3469,8 @@ describe('the correction loop: the critic looks after every correction, the writ
   /** The last consult to `to` on record. */
   const lastTo = (f: ReturnType<typeof fakeContext>, to: string): string =>
     f.record.consults.filter((c) => c.to === to).at(-1)?.text ?? '';
-  /** The writer's correct consult for b3, written out. */
-  const correctText = (tries: readonly string[]): string =>
+  /** The writer's correct consult for b3, written out; asked again when `again` says why. */
+  const correctText = (tries: readonly string[], again?: string): string =>
     [
       `correct b3 ${DEFAULT_RUNGS}`,
       `Basis: {"caption":"${CAPTION}","aspect":"square","pipeline":"hidream-i1-fast"}`,
@@ -3436,11 +3478,14 @@ describe('the correction loop: the critic looks after every correction, the writ
       `Rungs: ${RUNG_NOTES}`,
       ANALYST_HEADER,
       ...READING,
+      ...(again === undefined ? [] : [`Asked again: ${again}`]),
       `Correct the picture for this request: ${MUG}`,
     ].join('\n');
   /** The critic's look at b3's correction `picture`, written out: its preview, its source's beside it for an edit. */
   const lookAtText = (picture: string, source: string | undefined, tries: readonly string[]): string =>
     [`look b3 ${DEFAULT_RUNGS}`, `${lookLead(picture, source)}${MUG}`, ANALYST_HEADER, ...READING, ...tries].join('\n');
+  /** Why a correct answer with no MOVE line is asked again. */
+  const NO_MOVE = 'its MOVE line, none, is neither edit nor redraw';
   /** b3's first look, REVISE with both items not met. */
   const firstLook = () => gatherOf('critic-1', lookText(3, DEFAULT_RUNGS, MUG, READING), REVISE_B3);
 
@@ -3664,13 +3709,14 @@ describe('the correction loop: the critic looks after every correction, the writ
     );
     expect([f.record.posts, f.record.filePosts, f.record.warnings, f.record.errors]).toEqual([[], [], [], []]);
 
+    const UNMADE = 'it chose to edit b3e4, which is no correction of b3 made so far';
     const unmade = loopChannel();
     const d1 = firstLook();
     await relay(d1, unmade);
-    const exchange = await relay(
-      gatherOf('writer-1', lastTo(unmade, 'writer-1'), 'MOVE: edit\nBASE: b3e4\nMove the mug left.'),
-      unmade,
-    );
+    const baseless = 'MOVE: edit\nBASE: b3e4\nMove the mug left.';
+    const d2 = gatherOf('writer-1', lastTo(unmade, 'writer-1'), baseless);
+    await relay(d2, unmade);
+    const exchange = await relay(gatherOf('writer-1', lastTo(unmade, 'writer-1'), baseless), unmade);
     expect(exchange?.consult.text).toBe(
       [
         `finish b3 ${DEFAULT_RUNGS}`,
@@ -3687,7 +3733,11 @@ describe('the correction loop: the critic looks after every correction, the writ
     expect(unmade.record).toEqual({
       ...NOTHING,
       calls: [readCall('b3.json'), noted('b3')],
-      consults: [{ delivery: d1.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3]) }],
+      consults: [
+        { delivery: d1.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3]) },
+        { delivery: d2.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3], UNMADE) },
+      ],
+      warnings: [askedAgain('b3', 'correct', UNMADE)],
       filePosts: [
         {
           conversation: 'c1',
@@ -3711,8 +3761,11 @@ describe('the correction loop: the critic looks after every correction, the writ
     await relay(firstLook(), f);
     const still = (k: number, met: boolean) =>
       `SEEN: attempt ${String(k)}, the mug still centred${met ? ' on a saucer' : ''}.\nITEM 1: not met — centred\nITEM 2: ${met ? 'met' : 'not met'}\nREVISE: move the mug to the left edge`;
+    // Each in its own words: the same move twice is asked again (image-team-decides R11), tested below.
+    const instruction = (k: number): string =>
+      `Move the mug ${String(k)} cm nearer the left edge; keep everything else the same.`;
     const correctOnce = async (k: number): Promise<void> => {
-      const move = `KIND: placement\nMOVE: edit\nRUNG: ${k === 1 ? 'same' : 'best'}\nWHY: try ${String(k)}\nMove the mug to the left edge; keep everything else the same.`;
+      const move = `KIND: placement\nMOVE: edit\nRUNG: ${k === 1 ? 'same' : 'best'}\nWHY: try ${String(k)}\n${instruction(k)}`;
       await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), move), f);
       await relay(gatherOf('critic-1', lastTo(f, 'critic-1'), still(k, k === 3)), f);
     };
@@ -3726,7 +3779,7 @@ describe('the correction loop: the critic looks after every correction, the writ
       name: 'image_generation__edit',
       args: {
         image: '/channel/b3.png',
-        instruction: 'Move the mug to the left edge; keep everything else the same.',
+        instruction: instruction(k),
         seed: 30 + k,
         out: '/channel/',
         name: correctionName(3, k),
@@ -3880,11 +3933,17 @@ describe('the correction loop: the critic looks after every correction, the writ
     const unreadable = loopChannel();
     const u1 = firstLook();
     await relay(u1, unreadable);
+    const u2 = gatherOf('writer-1', lastTo(unreadable, 'writer-1'), 'I would move the mug.');
+    await relay(u2, unreadable);
     await relay(gatherOf('writer-1', lastTo(unreadable, 'writer-1'), 'I would move the mug.'), unreadable);
     expect(unreadable.record).toEqual({
       ...NOTHING,
       calls: [readCall('b3.json'), noted('b3')],
-      consults: [{ delivery: u1.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3]) }],
+      consults: [
+        { delivery: u1.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3]) },
+        { delivery: u2.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3], NO_MOVE) },
+      ],
+      warnings: [askedAgain('b3', 'correct', NO_MOVE)],
       filePosts: [
         stoppedReply("the writer's correction could not be read: its MOVE line, none, is neither edit nor redraw"),
       ],
@@ -4040,7 +4099,7 @@ describe('the correction loop: the critic looks after every correction, the writ
     await relay(firstLook(), f);
     const exchange = await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), EDIT_BETTER), f);
     expect(exchange?.answer.text).toBe(
-      'edited b3e edit=qwen-image-edit-2511-lightning s=63 seed=31\nrefused qwen-image-edit-2511 insufficient_resources',
+      'edited b3e edit=qwen-image-edit-2511-lightning s=63 seed=31 better=qwen-image-edit-2511 best=qwen-image-edit-2511\nrefused qwen-image-edit-2511 insufficient_resources',
     );
     // The writer's better rung, qwen-image-edit-2511, refused for memory; the same correction, b3e on seed 31, on the
     // next rung down.
@@ -4055,7 +4114,7 @@ describe('the correction loop: the critic looks after every correction, the writ
       },
     ]);
     expect(lastTo(f, 'critic-1').split('\n').at(-1)).toBe(
-      `Tried: {"name":"b3e","approach":"edit","rung":"qwen-image-edit-2511-lightning","s":"63","seed":31,"base":"/channel/b3.png","text":"${MOVE_TEXT}","kind":"placement","why":"${WHY}","refused":["qwen-image-edit-2511:insufficient_resources"]}`,
+      `Tried: {"name":"b3e","approach":"edit","rung":"qwen-image-edit-2511-lightning","better":"qwen-image-edit-2511","best":"qwen-image-edit-2511","s":"63","seed":31,"base":"/channel/b3.png","text":"${MOVE_TEXT}","kind":"placement","why":"${WHY}","refused":["qwen-image-edit-2511:insufficient_resources"]}`,
     );
   });
 
@@ -4164,6 +4223,7 @@ describe('the correction loop: the critic looks after every correction, the writ
     await relay(gatherOf('writer-1', lastTo(g, 'writer-1'), `MOVE: edit\nWHY: try\nMove the mug to the left edge.`), g);
     await relay(gatherOf('critic-1', lastTo(g, 'critic-1'), 'SEEN: a mug, centred.\nREVISE: move the mug left'), g);
     await relay(gatherOf('writer-1', lastTo(g, 'writer-1'), 'I would move it.'), g);
+    await relay(gatherOf('writer-1', lastTo(g, 'writer-1'), 'I would move it.'), g);
     expect(g.record.calls.at(-1)).toEqual(noted('b3'));
     expect(g.record.filePosts).toEqual([
       {
@@ -4188,7 +4248,9 @@ describe('the correction loop: the critic looks after every correction, the writ
     const f = loopChannel([], 'no_channel_space');
     await relay(firstLook(), f);
     await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), 'I would move the mug.'), f);
+    await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), 'I would move the mug.'), f);
     expect(f.record.warnings).toEqual([
+      askedAgain('b3', 'correct', NO_MOVE),
       { event: 'director.shown_unwritten', fields: { build: 'b3', reason: 'no_channel_space' } },
     ]);
     expect(f.record.filePosts.map((p) => p.files)).toEqual([['/channel/b3.png', '/channel/b3.json']]);
@@ -4197,6 +4259,7 @@ describe('the correction loop: the critic looks after every correction, the writ
       run: (call) => (call.name === 'read_file' ? readPage(B3_RECORD) : 'written'),
     });
     await relay(firstLook(), g);
+    await relay(gatherOf('writer-1', lastTo(g, 'writer-1'), 'I would move the mug.'), g);
     await expect(relay(gatherOf('writer-1', lastTo(g, 'writer-1'), 'I would move the mug.'), g)).rejects.toThrow(
       'write_file answered no JSON: written',
     );
@@ -4266,7 +4329,7 @@ describe('the correction loop: the critic looks after every correction, the writ
     ]);
   });
 
-  it('the team-notes seam: a correct consult carries each note on its Note line and reads it back; the director passes none yet', () => {
+  it('a correct consult carries the team’s Note lines before its Rungs line and reads them back; a line of any other form is refused (image-team-decides R5)', () => {
     const ask = {
       look: lookOf([{ text: lookText(3, DEFAULT_RUNGS) }]),
       body: {
@@ -4278,13 +4341,614 @@ describe('the correction loop: the critic looks after every correction, the writ
         },
       },
       basis: { caption: CAPTION },
-      notes: ['placement misses: qwen-image-edit-2511 moved a centred object twice in three tries'],
+      notes: ['Note: edit qwen-image-edit-2511 placement: made it in 1 builds, missed in 2'],
     };
     const text = correctAsk(ask);
-    expect(text.split('\n')[3]).toBe(
-      'Note: placement misses: qwen-image-edit-2511 moved a centred object twice in three tries',
-    );
+    expect(text.split('\n').slice(3, 5)).toEqual([
+      'Note: edit qwen-image-edit-2511 placement: made it in 1 builds, missed in 2',
+      `Rungs: ${RUNG_NOTES}`,
+    ]);
     expect(correctAskOf(text)).toEqual(ask);
+    expect(() => correctAskOf(correctAsk({ ...ask, notes: ['Note: free words'] }))).toThrow(
+      "the writer's correct consult is not the director's",
+    );
+  });
+
+  describe('asked again: an answer the director cannot use, once (docs/plans/archive/image-team-decides.md R10; A8)', () => {
+    it('a correction with no MOVE line, then a readable one: one consult more, the first but for its why, and the correction runs', async () => {
+      const f = loopChannel();
+      const d1 = firstLook();
+      await relay(d1, f);
+      const d2 = gatherOf('writer-1', lastTo(f, 'writer-1'), 'I would move the mug.');
+      await relay(d2, f);
+      const d3 = gatherOf('writer-1', lastTo(f, 'writer-1'), EDIT_BETTER);
+      const exchange = await relay(d3, f);
+      expect(exchange?.answer.text).toBe('edited b3e edit=qwen-image-edit-2511 s=800 seed=31');
+      expect(f.record.consults).toEqual([
+        { delivery: d1.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3]) },
+        { delivery: d2.deliveryId, to: 'writer-1', text: correctText([LOOKED_B3], NO_MOVE) },
+        criticAfter(d3, lookAtText('b3e', 'b3', [LOOKED_B3, TRIED_B3E])),
+      ]);
+      // b3's record is read for the first consult's basis alone: the second carries it.
+      expect(f.record.calls.map((c) => c.name)).toEqual(['read_file', 'image_generation__edit']);
+      expect(f.record.warnings).toEqual([askedAgain('b3', 'correct', NO_MOVE)]);
+      expect([f.record.posts, f.record.filePosts, f.record.errors]).toEqual([[], [], []]);
+    });
+
+    it('a second answer that cannot be read stops the corrections in the words of before, and nobody is asked a third time', async () => {
+      const f = loopChannel();
+      await relay(firstLook(), f);
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), 'I would move the mug.'), f);
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), 'MOVE: edit\nRUNG: a better one\nMove it.'), f);
+      expect(f.record.consults.map((c) => c.to)).toEqual(['writer-1', 'writer-1']);
+      expect(f.record.warnings).toEqual([askedAgain('b3', 'correct', NO_MOVE)]);
+      expect(f.record.filePosts.map((p) => p.text.split('\n')[3])).toEqual([
+        "Corrections stopped: the writer's correction could not be read: its RUNG line, a better one, is no rung.",
+      ]);
+    });
+
+    it('a writer that does not answer the second time stops the corrections, said', async () => {
+      const f = loopChannel();
+      await relay(firstLook(), f);
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), 'I would move the mug.'), f);
+      await relay(
+        delivery('', {
+          requests: [{ to: 'writer-1', text: lastTo(f, 'writer-1') }],
+          answers: [{ from: 'writer-1', outcome: 'timed_out' }],
+        }),
+        f,
+      );
+      expect(f.record.filePosts.map((p) => p.text.split('\n')[3])).toEqual([
+        'Corrections stopped: the writer did not answer.',
+      ]);
+    });
+
+    it('an edit of a correction never made, then of the original: the second is made', async () => {
+      const f = loopChannel();
+      await relay(firstLook(), f);
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), `MOVE: edit\nBASE: b3e2\n${MOVE_TEXT}`), f);
+      expect(lastTo(f, 'writer-1')).toBe(
+        correctText([LOOKED_B3], 'it chose to edit b3e2, which is no correction of b3 made so far'),
+      );
+      const exchange = await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), EDIT_BETTER), f);
+      expect(exchange?.answer.text).toBe('edited b3e edit=qwen-image-edit-2511 s=800 seed=31');
+    });
+
+    it('a caption with no shape line, then one with it: the picture is drawn from the second', async () => {
+      const f = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')]);
+      const d1 = writerReply(CAPTION);
+      await relay(d1, f);
+      const d2 = writerReply(`SHAPE: square\nQUALITY: default\n${CAPTION}`, 'c1', MUG, lastTo(f, 'writer-1'));
+      await relay(d2, f);
+      expect(f.record).toEqual({
+        ...NOTHING,
+        calls: [LIST, generateCall(1)],
+        consults: [
+          { delivery: d1.deliveryId, to: 'writer-1', text: captionAgain(NO_SHAPE) },
+          criticAfter(d2, lookText(1, DEFAULT_RUNGS)),
+        ],
+        warnings: [askedAgain('none', 'caption', NO_SHAPE)],
+      });
+    });
+
+    it.each(['**Kind:** placement', 'MOVE: redraw', '  base: original'])(
+      'a caption answer holding a correction’s line, %j, is told so',
+      async (line) => {
+        const f = fakeContext();
+        await relay(writerReply(`SHAPE: square\n${line}\n${CAPTION}`), f);
+        const why = 'it answers a correction, and this consult asks for a caption';
+        expect([f.record.consults.map((c) => c.text), f.record.warnings]).toEqual([
+          [captionAgain(why)],
+          [askedAgain('none', 'caption', why)],
+        ]);
+      },
+    );
+
+    // The gate of release 0.2.12 (the studio, 2026-12-10, at e809ee290), scenario t2i-fx-j: the writer answered an
+    // instruct consult with a correction, and the director sent it all to the image model as the edit.
+    const FX_J = {
+      message: 'redo the edit made in b4, the one that made the background blue, but make it green instead',
+      reading: [
+        'CASE: redo-edit',
+        'BASE: b4',
+        'CHANGE: a green background instead of blue',
+        'ITEM 1: a green background instead of blue',
+      ],
+      earlier: 'Earlier instruction: Make the background of the image blue; keep everything else as it is.',
+      answer:
+        'KIND: colour\nMOVE: redraw\nRUNG: best\nBASE: b4\nSHAPE: square\nWHY: The previous edit used blue; now it must be green to match the change.\nMake the background green, keeping all other elements unchanged.',
+    };
+    const fxJAsk = (again?: string): string =>
+      writerText('instruct seed=4 pipeline=fixture-default', FX_J.reading, FX_J.message, {
+        image: '/channel/b1.png',
+        earlier: [FX_J.earlier],
+        ...(again === undefined ? {} : { again }),
+      });
+    const FX_J_WHY = 'it answers a correction, and this consult asks for an instruction';
+
+    it('the gate’s instruction in the form of a correction is asked again, never sent to edit', async () => {
+      const f = fakeContext();
+      const d = instructGather('/channel/b1.png', FX_J.message, FX_J.answer, fxJAsk());
+      await relay(d, f);
+      expect(f.record).toEqual({
+        ...NOTHING,
+        consults: [{ delivery: d.deliveryId, to: 'writer-1', text: fxJAsk(FX_J_WHY) }],
+        warnings: [askedAgain('none', 'instruct', FX_J_WHY)],
+      });
+    });
+
+    it('and given again in that form, it is said as no instruction: the artist is not asked, nothing is drawn', async () => {
+      const f = fakeContext();
+      await relay(instructGather('/channel/b1.png', FX_J.message, FX_J.answer, fxJAsk(FX_J_WHY)), f);
+      expect(f.record).toEqual({
+        ...NOTHING,
+        posts: [
+          output(
+            lines(
+              'Read as: the edit b4 made again with a change: a green background instead of blue, on b1.png.',
+              'the writer gave no edit instruction — send your message again',
+            ),
+          ),
+        ],
+      });
+    });
+
+    it.each(['SHAPE: square\nMOVE: redraw', 'KIND: placement\nMOVE: redraw\nSHAPE: square'])(
+      'a caption given again in the form of a correction, %j, is said as no caption, and nothing is drawn',
+      async (head) => {
+        const f = fakeContext();
+        const why = 'it answers a correction, and this consult asks for a caption';
+        await relay(writerReply(`${head}\n${CAPTION}`, 'c1', MUG, captionAgain(why)), f);
+        expect(f.record).toEqual({
+          ...NOTHING,
+          posts: [output(reply('the writer gave no caption — send your message again'))],
+        });
+      },
+    );
+
+    it('a consult asked again reads back as the one it repeats, with its why', () => {
+      const ask = writerAskOf(fxJAsk());
+      expect(writerAskOf(fxJAsk(FX_J_WHY))).toEqual({ ...ask, again: FX_J_WHY });
+      expect(writerAsk({ ...ask, again: FX_J_WHY })).toBe(fxJAsk(FX_J_WHY));
+      const correct = correctAskOf(correctText([LOOKED_B3]));
+      expect(correctAskOf(correctText([LOOKED_B3], NO_MOVE))).toEqual({ ...correct, again: NO_MOVE });
+      // A line of the form anywhere but last before the request is not the director's.
+      expect(() => writerAskOf(fxJAsk().replace(`\n${ANALYST_HEADER}`, `\nAsked again: x\n${ANALYST_HEADER}`))).toThrow(
+        "the writer's gather is not the director's consult",
+      );
+    });
+
+    it('sizes the build: asked again at the first consult and at each of five corrections, it makes 53 posts and its reply is delivered (R12; A10)', async () => {
+      const f = fakeContext([], {
+        run: (call) => {
+          if (call.name === 'list_files') return listing();
+          if (call.name === 'read_file') return readPage(B1_RECORD);
+          if (call.name === 'write_file') return JSON.stringify({ path: call.arguments['path'], size: 1 });
+          return commandResult(
+            0,
+            'EDITED 2048x2048 800s'.replace('EDITED', call.name.endsWith('edit') ? 'EDITED' : 'GENERATED'),
+          );
+        },
+      });
+      // Every post an agent makes, counted as the channel counts them: past BUILD_POSTS_MAX each is refused.
+      let posts = 0;
+      const counted = <A, R>(make: (a: A) => Promise<R>) => {
+        return async (a: A): Promise<R | { ok: false; reason: string }> => {
+          posts += 1;
+          return posts > BUILD_POSTS_MAX ? { ok: false, reason: 'budget_exceeded' } : make(a);
+        };
+      };
+      const { consult, replyWithFiles } = f.context;
+      Object.assign(f.context, { consult: counted(consult), replyWithFiles: counted(replyWithFiles) });
+      Object.assign(f.artist, { answerCall: counted(f.artist.answerCall) });
+      const ANSWERS: Readonly<Record<string, (ask: string) => string>> = {
+        'analyst-1': () => READING.join('\n'),
+        'critic-1': () => 'SEEN: a mug.\nITEM 1: not met\nITEM 2: not met\nREVISE: move it',
+        // Nothing usable until asked again; then a caption, or a correction in words of its own.
+        'writer-1': (ask) => {
+          if (!ask.includes('\nAsked again: ')) return 'I would draw a mug.';
+          const tried = ask.split('\n').filter((l) => l.startsWith('Tried: ')).length;
+          return ask.startsWith('caption') ? `SHAPE: square\n${CAPTION}` : `MOVE: edit\nMove it ${String(tried)} cm.`;
+        },
+      };
+      await relay(delivery(MUG), f);
+      const answerNext = async (from: number): Promise<void> => {
+        const asked = f.record.consults[from];
+        if (asked === undefined) return;
+        posts += 1;
+        await relay(gatherOf(asked.to, asked.text, ANSWERS[asked.to]?.(asked.text) ?? ''), f);
+        await answerNext(from + 1);
+      };
+      await answerNext(0);
+      expect(f.sizes).toEqual([{ units: { build: 1 } }]);
+      expect(f.record.consults.map((c) => c.to)).toEqual([
+        'analyst-1',
+        'writer-1',
+        'writer-1',
+        'critic-1',
+        ...Array.from({ length: CORRECTIONS_MAX }, () => ['writer-1', 'writer-1', 'critic-1']).flat(),
+      ]);
+      expect(posts).toBe(53);
+      expect(f.record.filePosts.map((p) => p.files)).toEqual([
+        [
+          '/channel/b1e.png',
+          '/channel/b1e2.png',
+          '/channel/b1e3.png',
+          '/channel/b1e4.png',
+          '/channel/b1e5.png',
+          '/channel/b1.png',
+          '/channel/b1.json',
+        ],
+      ]);
+      expect(f.record.posts).toEqual([]);
+    });
+  });
+
+  describe("the writer's base and the same move (docs/plans/archive/image-team-decides.md R11; A9)", () => {
+    /** The suite pack's ladder (modules/suite_image_generation), as the gate's launch offered it. */
+    const FIXTURE: OfferedLadder = {
+      argument: 'pipeline',
+      default: 'fixture-default',
+      budgetGiB: 1,
+      rungs: [
+        rung('fixture-small', 0.5, 1, 1, true),
+        rung('fixture-default', 0.5, 2, 2, true),
+        rung('fixture-big', 2, 3, 3, false),
+      ],
+    };
+    // Two answers of the gate of release 0.2.12 (the studio, 2026-12-10, at e809ee290), as recorded: each a redraw whose
+    // BASE line named the redo's base, and each stopped its build's corrections.
+    const SAILBOAT =
+      "A small red toy sailboat rests gently on calm, reflective water under the warm glow of a setting sun. The sky transitions from soft orange to deep purple, casting a golden hue over the water. The boat's bright color contrasts with the rich tones of the sunset, creating a serene and tranquil scene framed by a clear horizon with subtle ripples.";
+    const DUCK =
+      'A bright yellow rubber duck floats peacefully in a white porcelain bathtub, its smooth plastic surface catching soft light. The water is calm and clear, reflecting gentle ripples around the duck. The background is softly blurred, with warm tones of beige tiles framing the scene, creating a cozy, clean atmosphere.';
+    const GATE = [
+      {
+        n: 9,
+        rungs: 'generate=fixture-default edit=fixture-default s=0 quality=default',
+        looked:
+          'Looked: {"name":"b9","verdict":"redraw","instruction":"A red toy sailboat floating on water under a warm sunset sky (orange/pink gradient with a low sun), matching the b2 sailboat picture but at sunset.","seen":"SEEN: The picture shows a blue mug on a brown surface against a plain light-grey background — no sailboat and no sunset.","met":[],"unmet":[1]}',
+        reading: ['CASE: redo-generate', 'BASE: b2', 'CHANGE: at sunset', 'ITEM 1: the red toy sailboat at sunset'],
+        message: 'draw the red toy sailboat of b2 again, the same picture but at sunset',
+        caption: SAILBOAT,
+        answer: `KIND: placement\nMOVE: redraw\nRUNG: best\nBASE: b2\nSHAPE: square\nWHY: The previous attempt failed to place the sailboat correctly at sunset; a fresh redraw ensures accuracy.\n${SAILBOAT}`,
+      },
+      {
+        n: 13,
+        rungs: 'generate=fixture-default edit=fixture-default s=0 quality=higher instead=fixture-small',
+        looked:
+          'Looked: {"name":"b13","verdict":"revise","instruction":"Re-render the mug with realistic detail: smooth shading, a visible highlight on the ceramic, a soft contact shadow on the table, and a clean higher-resolution finish.","seen":"SEEN: A flat, low-detail blue mug with a handle sits on a brown surface against a plain light-grey background.","met":[],"unmet":[]}',
+        reading: ['CASE: redo-generate', 'BASE: b12', 'CHANGE: a better, higher-quality picture', 'MODEL: other'],
+        message: 'try it again with a better model',
+        caption: DUCK,
+        answer: `KIND: quality\nMOVE: redraw\nRUNG: better\nBASE: b12\nSHAPE: square\nWHY: The previous attempt used a lower-quality model; this correction uses a better model for higher detail and realism.\n${DUCK}`,
+      },
+    ] as const;
+    type Recorded = {
+      readonly [K in keyof (typeof GATE)[number]]: K extends 'n'
+        ? number
+        : K extends 'reading'
+          ? readonly string[]
+          : string;
+    };
+    const recordedAsk = (g: Recorded, again?: string): string =>
+      [
+        `correct b${String(g.n)} ${g.rungs}`,
+        `Basis: ${JSON.stringify({ caption: g.caption, aspect: 'square', pipeline: 'fixture-default' })}`,
+        g.looked,
+        `Rungs: ${RUNG_NOTES}`,
+        ANALYST_HEADER,
+        ...g.reading,
+        ...(again === undefined ? [] : [`Asked again: ${again}`]),
+        `Correct the picture for this request: ${g.message}`,
+      ].join('\n');
+    const fixtureChannel = () =>
+      fakeContext([], {
+        modules: [offer('image_generation__generate', FIXTURE), offer('image_generation__edit', FIXTURE)],
+        run: (call) =>
+          call.name === 'write_file'
+            ? JSON.stringify({ path: call.arguments['path'], size: 1 })
+            : commandResult(0, 'GENERATED 1024x1024 0s'),
+      });
+
+    it.each(GATE)('the gate’s redraw on b$n whose BASE names the redo’s base runs, asked once', async (g) => {
+      const f = fixtureChannel();
+      const exchange = await relay(gatherOf('writer-1', recordedAsk(g), g.answer), f);
+      const name = `b${String(g.n)}e`;
+      expect(exchange?.answer.text).toBe(`redrew ${name} generate=fixture-default s=0 seed=${String(g.n * 10 + 1)}`);
+      expect(
+        f.record.calls.map((c) => [c.name, c.args['name'], c.args['prompt'], c.args['pipeline'], c.args['seed']]),
+      ).toEqual([['image_generation__generate', name, g.caption, 'fixture-default', g.n * 10 + 1]]);
+      expect([f.record.consults.map((c) => c.to), f.record.warnings, f.record.filePosts]).toEqual([
+        ['critic-1'],
+        [],
+        [],
+      ]);
+    });
+
+    // The gate's fixture suite run on the studio at bc5c5f277 (2026-12-11), its redo of b12 as recorded: the writer
+    // answered the RUNG line with a Note line's word for a kind, and the corrections stopped with none made.
+    const BATH =
+      'A bright yellow rubber duck floats gently in a white bathtub filled with clear water, lit by soft, warm light from above, framed by clean white tiles and a simple wooden edge. The scene is crisp and detailed, with realistic textures and gentle lighting enhancing the calm, playful atmosphere.';
+    const FX_M = {
+      ...GATE[1],
+      caption: BATH,
+      answer: `KIND: other\nMOVE: redraw\nRUNG: other\nBASE: original\nSHAPE: square\nWHY: The previous attempt missed the request for a higher-quality picture, so a new render with a better model is needed.\n${BATH}`,
+    };
+    const FX_M_NOTES = [
+      'Note: generate fixture-default other: made it in 0 builds, missed in 7',
+      'Note: edit fixture-default other: made it in 1 builds, missed in 4',
+      'Note: generate fixture-small other: made it in 1 builds, missed in 0',
+    ];
+    const NO_MODEL = 'its RUNG line, other, names no model this consult shows';
+    const fxMAsk = (again?: string): string =>
+      recordedAsk(FX_M, again).replace('\nRungs: ', `\n${FX_M_NOTES.join('\n')}\nRungs: `);
+
+    it('the gate’s RUNG: other, no model its consult shows, is asked again; given again the artist stops the corrections (image-team-decides R10; A8)', async () => {
+      const f = fixtureChannel();
+      const d = gatherOf('writer-1', fxMAsk(), FX_M.answer);
+      await relay(d, f);
+      expect(f.record).toEqual({
+        ...NOTHING,
+        consults: [{ delivery: d.deliveryId, to: 'writer-1', text: fxMAsk(NO_MODEL) }],
+        warnings: [askedAgain('b13', 'correct', NO_MODEL)],
+      });
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), FX_M.answer), f);
+      expect([f.record.consults.length, f.record.warnings.length]).toEqual([1, 1]);
+      expect(f.record.calls.map((c) => c.name)).toEqual(['write_file']);
+      expect(
+        f.record.filePosts.map((p) => p.text.split('\n').filter((l) => l.startsWith('Corrections stopped'))),
+      ).toEqual([['Corrections stopped: correction 1 (b13e) asked for other, which is no generate pipeline here.']]);
+    });
+
+    it('a model only a Note line shows, fixture-small, goes to the artist and is not asked again', async () => {
+      const f = fixtureChannel();
+      // The look line's own instead=fixture-small taken off, so the Note line alone shows it.
+      const ask = fxMAsk().replace(' instead=fixture-small', '');
+      const answer = FX_M.answer.replace('RUNG: other', 'RUNG: fixture-small');
+      const exchange = await relay(gatherOf('writer-1', ask, answer), f);
+      expect(exchange?.answer.text).toBe(
+        'redrew b13e generate=fixture-small s=0 seed=131 better=fixture-default best=fixture-default',
+      );
+      expect([f.record.consults.map((c) => c.to), f.record.warnings]).toEqual([['critic-1'], []]);
+    });
+
+    it.each([
+      ['the look line’s generate', 'fixture-a', 'critic-1'],
+      ['its edit', 'fixture-b', 'critic-1'],
+      ['its asked', 'fixture-c', 'critic-1'],
+      ['its other', 'fixture-d', 'critic-1'],
+      ['its instead', 'fixture-e', 'critic-1'],
+      ['its refused', 'fixture-f', 'critic-1'],
+      ['the Basis line', 'fixture-g', 'critic-1'],
+      ['a Tried line', 'fixture-h', 'critic-1'],
+      ['its better', 'fixture-i', 'critic-1'],
+      ['its best', 'fixture-j', 'critic-1'],
+      ['its refused', 'fixture-k', 'critic-1'],
+      ['the Rungs line', 'hidream-o1', 'critic-1'],
+      ['a word of the Rungs line, no model', 'default', 'writer-1'],
+      ['a word of the caption', 'duck', 'writer-1'],
+      ['no line', 'fixture-l', 'writer-1'],
+    ])('a model shown by %s, %s: the next consult is %s’s', async (_case, id, next) => {
+      const ids = ['hidream-o1', 'default', 'duck', ...'a b c d e f g h i j k l'.split(' ').map((c) => `fixture-${c}`)];
+      const all = { ...FIXTURE, rungs: ids.map((value) => rung(value, 0.5, 1, 1, true)), default: 'fixture-a' };
+      const f = fakeContext([], {
+        modules: [offer('image_generation__generate', all), offer('image_generation__edit', all)],
+        run: () => commandResult(0, 'GENERATED 1x1 0s'),
+      });
+      const tried =
+        'Tried: {"name":"b13e","approach":"edit","rung":"fixture-h","better":"fixture-i","best":"fixture-j","s":"1","seed":131,"base":"/channel/b13.png","text":"x","kind":"other","why":"","refused":["fixture-k:module_unavailable"]}';
+      const ask = recordedAsk({ ...FX_M, n: 13 })
+        .replace(
+          GATE[1].rungs,
+          'generate=fixture-a edit=fixture-b s=0 quality=higher asked=fixture-c other=fixture-d instead=fixture-e refused=fixture-f:module_unavailable',
+        )
+        .replace('"pipeline":"fixture-default"', '"pipeline":"fixture-g"')
+        .replace(
+          '\nRungs: ',
+          `\nLooked: {"name":"b13e","verdict":"redraw","instruction":"x","met":[],"unmet":[]}\n${tried}\nRungs: `,
+        );
+      await relay(gatherOf('writer-1', ask, FX_M.answer.replace('RUNG: other', `RUNG: ${id}`)), f);
+      expect(f.record.consults.map((c) => c.to)).toEqual([next]);
+    });
+
+    /** b9 as an edit of `image`: its consult, with the Image line (docs/plans/archive/image-team-decides.md R11). */
+    const editAsk = (image: string, n = 9, again?: string): string =>
+      [
+        `correct b${String(n)} edit=fixture-default s=0 quality=default`,
+        `Image: ${image}`,
+        'Basis: {"instruction":"Make the sky a sunset."}',
+        `Looked: {"name":"b${String(n)}","verdict":"revise","instruction":"x","met":[],"unmet":[]}`,
+        `Rungs: ${RUNG_NOTES}`,
+        ANALYST_HEADER,
+        ...editOf(image, 'a sunset'),
+        ...(again === undefined ? [] : [`Asked again: ${again}`]),
+        'Correct the picture for this request: make it a sunset',
+      ].join('\n');
+    const EDIT_FROM = (base: string): string => `MOVE: edit\nBASE: ${base}\nMake the sky a sunset.`;
+    /** The image the artist is asked to edit, or the consults and warnings when it is not asked. */
+    const edits = async (ask: string, base: string): Promise<unknown> => {
+      const f = fixtureChannel();
+      const exchange = await relay(gatherOf('writer-1', ask, EDIT_FROM(base)), f);
+      const order = exchange?.consult.text.split('\n')[1] ?? '';
+      return order.startsWith('Order: ') && f.record.warnings.length === 0
+        ? (JSON.parse(order.slice('Order: '.length)) as { image?: string }).image
+        : f.record.warnings;
+    };
+
+    it('an edit whose BASE names its build’s own b<n> is asked again when that build is an edit, then stops the corrections in the words of before', async () => {
+      const why = 'its BASE line, b9, is neither original nor a correction';
+      const image = '/channel/b4.png';
+      const f = fixtureChannel();
+      const d = gatherOf('writer-1', editAsk(image), EDIT_FROM('b9'));
+      await relay(d, f);
+      expect(f.record).toEqual({
+        ...NOTHING,
+        consults: [{ delivery: d.deliveryId, to: 'writer-1', text: editAsk(image, 9, why) }],
+        warnings: [askedAgain('b9', 'correct', why)],
+      });
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), EDIT_FROM('b9')), f);
+      expect(f.record.consults).toHaveLength(1);
+      expect(f.record.filePosts.map((p) => p.text.split('\n')[3])).toEqual([
+        `Corrections stopped: the writer's correction could not be read: ${why}.`,
+      ]);
+    });
+
+    // A12's first try on the studio (2026-12-11, at 78fbbf5e3): BASE: /channel/b4.png, exactly the consult's Image line.
+    it.each([
+      ['/channel/b4.png', '/channel/b4.png'],
+      ['/channel/b4.png', 'b4.png'],
+      ['/channel/b4.png', 'b4'],
+      ['/channel/b4.png', '/channel/b4'],
+      ['/channel/b4.png', 'original'],
+      // An earlier build's correction, which this build edited, is its original too.
+      ['/channel/b4e2.png', 'b4e2'],
+      [UPLOAD, UPLOAD],
+      [UPLOAD, 'photo.JPG'],
+      [UPLOAD, 'upload-0123456789abcdef/photo.JPG'],
+    ])('an edit of %s whose BASE is %s edits it, asked once', async (image, base) => {
+      expect(await edits(editAsk(image), base)).toBe(image);
+    });
+
+    it('a drawn build’s own b<n> is its original', async () => {
+      const ask = recordedAsk({ ...GATE[0], n: 7, looked: GATE[0].looked.replace('"b9"', '"b7"') });
+      expect(await Promise.all(['b7', 'b7.png', '/channel/b7.png'].map((base) => edits(ask, base)))).toEqual(
+        Array.from({ length: 3 }, () => '/channel/b7.png'),
+      );
+    });
+
+    it.each(['b3', 'b4.jpg', '/channel/x/b4.png', 'the picture b4', 'b40'])(
+      'an edit of b4.png whose BASE is %s, another picture or none, is asked again',
+      async (base) => {
+        expect(await edits(editAsk('/channel/b4.png'), base)).toEqual([
+          askedAgain('b9', 'correct', `its BASE line, ${base}, is neither original nor a correction`),
+        ]);
+      },
+    );
+
+    it('a redraw’s BASE line is not read, whatever it says and however often; an edit’s is', () => {
+      const read = {
+        ok: true,
+        move: { approach: 'redraw', rung: 'same', base: 'original', kind: 'other', why: '', text: 'A mug.' },
+      };
+      expect([
+        moveOf('MOVE: redraw\nBASE: b2\nA mug.'),
+        moveOf('BASE: the first one\nMOVE: redraw\nBASE: b2\nA mug.'),
+        moveOf('MOVE: edit\nBASE: original\nBASE: b3e\nx'),
+        moveOf('MOVE: redraw\nKIND: a\nKIND: b\nx'),
+      ]).toEqual([
+        read,
+        read,
+        { ok: false, why: 'its BASE line is given twice' },
+        { ok: false, why: 'its KIND line is given twice' },
+      ]);
+    });
+
+    const WORDS = 'Move the mug to the left edge; keep everything else the same.';
+    const STILL = 'SEEN: a centred mug.\nITEM 1: not met\nITEM 2: not met\nREVISE: move it';
+    const move = (props: { move?: string; rung: string; base?: string; words?: string }): string =>
+      `MOVE: ${props.move ?? 'edit'}\nRUNG: ${props.rung}\nBASE: ${props.base ?? 'original'}\n${props.words ?? WORDS}`;
+    /** b3 after the corrections `answers` made, each judged still wrong: the writer asked for the next. */
+    const after = async (...answers: readonly string[]): Promise<ReturnType<typeof fakeContext>> => {
+      const f = loopChannel(
+        answers.map((a) => commandResult(0, `${a.includes('redraw') ? 'GENERATED' : 'EDITED'} 1x1 9s`)),
+      );
+      await relay(firstLook(), f);
+      await answers.reduce(async (done, answer) => {
+        await done;
+        await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), answer), f);
+        await relay(gatherOf('critic-1', lastTo(f, 'critic-1'), STILL), f);
+      }, Promise.resolve());
+      expect(f.record.warnings).toEqual([]);
+      return f;
+    };
+    const sameAsOf = (k: number): string =>
+      `the same words on the same model from the same picture as correction ${String(k)}`;
+
+    it('a correction repeated, asked again and run is the same as the earliest of the two', async () => {
+      const f = loopChannel();
+      await relay(firstLook(), f);
+      const same = move({ rung: 'best' });
+      const judged = async (): Promise<void> => {
+        await relay(gatherOf('critic-1', lastTo(f, 'critic-1'), STILL), f);
+      };
+      const say = async (): Promise<void> => {
+        await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), same), f);
+      };
+      await say();
+      await judged();
+      await say();
+      await say();
+      await judged();
+      await say();
+      expect(f.record.warnings).toEqual([
+        askedAgain('b3', 'correct', sameAsOf(1)),
+        { event: 'director.same_move', fields: { build: 'b3', correction: 2, same: 1 } },
+        askedAgain('b3', 'correct', sameAsOf(1)),
+      ]);
+    });
+
+    it('a Tried line that names one of better and best alone is not the director’s', () => {
+      const text = correctText([LOOKED_B3, 'Looked: {"name":"b3e","verdict":"none","met":[],"unmet":[]}', TRIED_B3E]);
+      expect(correctAskOf(text).body.tries.tried).toHaveLength(1);
+      for (const half of ['"better":"x"', '"best":"x"'])
+        expect(() =>
+          correctAskOf(text.replace('"rung":"qwen-image-edit-2511"', `"rung":"qwen-image-edit-2511",${half}`)),
+        ).toThrow("the writer's correct consult is not the director's");
+    });
+
+    it('a move equal to correction 1 but for case and spacing is asked again; given again it runs on its own seed, logged director.same_move', async () => {
+      const f = await after(move({ rung: 'same' }));
+      const ask = lastTo(f, 'writer-1');
+      const repeat = move({ rung: 'same', words: `  ${WORDS.toUpperCase().replace(' THE ', '   the ')}` });
+      await relay(gatherOf('writer-1', ask, repeat), f);
+      expect(lastTo(f, 'writer-1')).toBe(
+        ask.replace(
+          '\nCorrect the picture for this request: ',
+          `\nAsked again: ${sameAsOf(1)}\nCorrect the picture for this request: `,
+        ),
+      );
+      expect(f.record.warnings).toEqual([askedAgain('b3', 'correct', sameAsOf(1))]);
+      const exchange = await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), repeat), f);
+      expect(exchange?.answer.text).toBe(
+        'edited b3e2 edit=qwen-image-edit-2511-lightning s=800 seed=32 better=qwen-image-edit-2511 best=qwen-image-edit-2511',
+      );
+      expect(f.record.warnings).toEqual([
+        askedAgain('b3', 'correct', sameAsOf(1)),
+        { event: 'director.same_move', fields: { build: 'b3', correction: 2, same: 1 } },
+      ]);
+    });
+
+    const ON_DEFAULT = [move({ rung: 'qwen-image-edit-2511-lightning' })];
+    const ON_TOP = [move({ rung: 'best' })];
+    const TOP_THEN_LOW = [move({ rung: 'best' }), move({ rung: 'omnigen-v1', words: 'Move it.' })];
+    const DRAWN = [move({ move: 'redraw', rung: 'same', words: CAPTION })];
+    /** An edit on the highest fitting rung, then a redraw on another ladder's rung. */
+    const EDIT_THEN_DRAWN = [...ON_TOP, ...DRAWN];
+    const TWICE_EARLIER = [move({ rung: 'omnigen-v1' }), move({ rung: 'best', words: 'Move it.' })];
+    it.each([
+      ['the last rung by "same"', ON_DEFAULT, move({ rung: 'same' }), 1],
+      ['the last rung by its id', ON_DEFAULT, move({ rung: 'qwen-image-edit-2511-lightning' }), 1],
+      ['"better" than a rung with one above', ON_DEFAULT, move({ rung: 'better' }), undefined],
+      ['"best" from a rung with one above', ON_DEFAULT, move({ rung: 'best' }), undefined],
+      ['from another picture', ON_DEFAULT, move({ rung: 'same', base: 'b3e' }), undefined],
+      ['other words', ON_DEFAULT, move({ rung: 'same', words: 'Move the mug left.' }), undefined],
+      ['a redraw of the same words', ON_DEFAULT, move({ move: 'redraw', rung: 'same' }), undefined],
+      ['"better" from the highest fitting rung', ON_TOP, move({ rung: 'better' }), 1],
+      ['"best" on the highest fitting rung', ON_TOP, move({ rung: 'best' }), 1],
+      ['"best" from a lower rung, as correction 1 ran', TOP_THEN_LOW, move({ rung: 'best' }), 1],
+      ['"better" from a lower rung, not as high as correction 1', TOP_THEN_LOW, move({ rung: 'better' }), undefined],
+      ['the last edit’s rung, a redraw made since', EDIT_THEN_DRAWN, move({ rung: 'same' }), 1],
+      ['"best" for an edit, a redraw made since', EDIT_THEN_DRAWN, move({ rung: 'best' }), 1],
+      ['an earlier correction than the last', TWICE_EARLIER, move({ rung: 'omnigen-v1' }), 1],
+      ['a redraw of the same caption', DRAWN, move({ move: 'redraw', rung: 'same', words: CAPTION }), 1],
+      ['a redraw on a better rung', DRAWN, move({ move: 'redraw', rung: 'better', words: CAPTION }), undefined],
+    ])('%s', async (_case, made, next, same) => {
+      const f = await after(...made);
+      await relay(gatherOf('writer-1', lastTo(f, 'writer-1'), next), f);
+      expect(f.record.warnings).toEqual(same === undefined ? [] : [askedAgain('b3', 'correct', sameAsOf(same))]);
+      expect(f.record.consults.at(-1)?.to).toBe(same === undefined ? 'critic-1' : 'writer-1');
+    });
   });
 });
 
@@ -4561,6 +5225,40 @@ describe('the artist draws; the director only directs (R37; A35)', () => {
       calls: [LIST, generateCall(1)],
       answers: [artistAnswer(w, 'failed: generate failed for b1: RuntimeError: out of memory')],
     });
+  });
+
+  it('the artist names, on the look line, the models the team’s notes favour and its ladders lack (image-team-decides R5)', async () => {
+    const held = (key: string, text: string, picture: string, kind = 'rung-placement'): ReadNote => ({
+      kind,
+      key,
+      text,
+      evidence: [picture],
+      origin: { channel: 'c' },
+    });
+    const notes = [
+      held('edit:retired-a', 'outcome=met', 'b1'),
+      held('generate:retired-b', 'outcome=met', 'b2'),
+      held('generate:retired-b', 'outcome=met', 'b3'),
+      held('generate:retired-b', 'outcome=met', 'b3', 'rung-other'),
+      // Missed more than made, and a rung each ladder holds, or only the other does.
+      held('edit:retired-c', 'outcome=missed', 'b4'),
+      held('edit:omnigen-v1', 'outcome=met', 'b5'),
+      held('edit:z-image', 'outcome=met', 'b6'),
+    ];
+    const gone = 'gone=generate:retired-b gone=edit:retired-a gone=edit:z-image';
+    const drew = fakeContext([listing(), commandResult(0, 'GENERATED 2048x2048 583s')], { notes });
+    const d = writerGather();
+    await relay(d, drew);
+    expect(drew.record.consults).toEqual([criticAfter(d, lookText(1, `${DEFAULT_RUNGS} ${gone}`))]);
+    const edited = fakeContext([listing(), commandResult(0, 'EDITED 1x1 63s')], { notes });
+    await relay(instructGather(UPLOAD, 'make it brighter', 'QUALITY: default\nBrighten it.'), edited);
+    expect(edited.record.consults[0]?.text.split('\n')[0]).toBe(
+      `look b1 edit=qwen-image-edit-2511-lightning s=63 quality=default ${gone}`,
+    );
+    // Read back, and written again, as it stands.
+    const look = lookOf([{ text: `look b1 ${DEFAULT_RUNGS} ${gone}` }]);
+    expect(look.gone).toEqual(['generate:retired-b', 'edit:retired-a', 'edit:z-image']);
+    expect(rungTokens(look)).toBe(`${DEFAULT_RUNGS} ${gone}`);
   });
 
   it('the director: the artist’s drew answer consults the critic with its rungs; its failed answer is said under Read as', async () => {
@@ -5060,6 +5758,32 @@ describe('the consult texts the agent and studio suites expect are the director�
         }),
       ).toBe(writerAsk({ ...plan, message: 'a mug\non a desk' }));
     }
+  });
+
+  it('the writer’s consults of a build as a suite counts them: its own and each correction’s, each asked again at most once, the same but for its why (image-team-decides R10)', () => {
+    const first = { step: 'caption' as const, lines: NEW, earlier: [], message: MUG };
+    const own = captionAsk(MUG);
+    const again = (text: string, request: string): string =>
+      text.replace(`\n${request}`, `\nAsked again: it gives no caption\n${request}`);
+    const ownAgain = captionAgain('it gives no caption');
+    expect(writerConsult({ ...first, again: 'it gives no caption' })).toBe(ownAgain);
+    const correct = `correct b1 ${DEFAULT_RUNGS}\nCorrect the picture for this request: ${MUG}`;
+    const correctAgain = again(correct, 'Correct the picture');
+    const asks = (texts: readonly string[], corrections: number, expected: typeof first | undefined = first) =>
+      expectWriterAsks('x', texts, expected, corrections);
+    expect([
+      asks([own], 0),
+      asks([own, ownAgain], 0),
+      asks([own, correct, correctAgain, correct], 2),
+      asks([own, ownAgain, correct, correctAgain], 0),
+      expectWriterAsks('x', [correct], undefined, 1),
+    ]).toEqual([1, 2, 1, 2, 0]);
+    // Asked a third time, again with other words, a consult too many, and a writer asked where a job was kept.
+    expect(() => asks([own, ownAgain, ownAgain], 0)).toThrow('x: asked again, the consult before it but for its why');
+    expect(() => asks([own, ownAgain.replace('mug', 'cup')], 0)).toThrow('x: asked again');
+    expect(() => asks([own, correct, correct, correct], 1)).toThrow("x: the writer's correct consults, 3 for 1");
+    expect(() => asks([own, own], 0)).toThrow("x: the writer had the analyst's reading");
+    expect(() => expectWriterAsks('x', [own], undefined, 0)).toThrow("x: the writer had the analyst's reading");
   });
 
   it('the analyst’s lines as a suite carries them on, its items after the rest, are the director’s (R28 as amended 2026-12-07; R1-DESIGN-004)', () => {
@@ -6224,14 +6948,139 @@ describe('a word on the model (R36)', () => {
     ['low', 'highest', 'top'],
     // The default quality keeps the nearest, the lower of two as near.
     ['high', 'default', 'mid'],
-    // No such rung: the nearest other, which the reply names (D165).
-    ['top', 'higher', 'high'],
-    ['low', 'faster', 'mid'],
+    // No such rung: none, never a lesser one (image-team-decides R13; D165).
+    ['top', 'higher', undefined],
+    ['top', 'highest', undefined],
+    ['low', 'faster', undefined],
   ] as const)('aims a base on %s with %s at %s', (from, quality, rung) => {
     expect(aimOf(ladder, 'x', quality, redoOn(from)).target).toBe(rung);
   });
 
   it('aims from the default when the ladder no longer holds the base’s rung', () => {
     expect(aimOf(ladder, 'x', 'higher', redoOn('gone')).target).toBe('high');
+  });
+
+  describe('no better model: nothing lesser is run (docs/plans/archive/image-team-decides.md R13; A11)', () => {
+    const MESSAGE = 'try it again with a better model';
+    /** `ladder` with only the rungs `fit` names fitting. */
+    const fitting = (...fit: readonly string[]): OfferedLadder => ({
+      ...ladder,
+      argument: 'pipeline',
+      rungs: ladder.rungs.map((rung) => ({ ...rung, fits: fit.includes(rung.value) })),
+    });
+    /** The redo of b1, which ran on `from`, asked of the artist with the writer's `quality` over `on`. */
+    const redo = async (
+      from: string,
+      quality: Quality,
+      on: OfferedLadder,
+      props: { message?: string; command?: 'generate' | 'edit'; results?: readonly string[] } = {},
+    ) => {
+      const { message = MESSAGE, command = 'generate', results = [] } = props;
+      const f = fakeContext([listing('b1.png'), ...results], {
+        modules: [offer('image_generation__generate', on), offer('image_generation__edit', on)],
+      });
+      const tokens = ` seed=1 pipeline=${from} from=${from}`;
+      const d =
+        command === 'generate'
+          ? writerReply(
+              `SHAPE: square\nQUALITY: ${quality}\n${CAPTION}`,
+              'c1',
+              message,
+              writerText(`caption${tokens}`, [...redoGenerate('b1', 'a better picture'), 'MODEL: other'], message),
+            )
+          : instructGather(
+              '/channel/b0.png',
+              message,
+              `QUALITY: ${quality}\nMake it red.`,
+              writerText(`instruct${tokens}`, [...redoEdit('b1', 'a better picture'), 'MODEL: other'], message, {
+                image: '/channel/b0.png',
+              }),
+            );
+      await relay(d, f);
+      return f.record;
+    };
+    const ran = (record: Interactions): unknown[] =>
+      record.calls.filter((c) => c.name !== 'list_files').map((c) => c.args['pipeline']);
+    const ALL = fitting('low', 'mid', 'high', 'top');
+
+    it.each([
+      ['higher', 'top', ALL, 'better'],
+      ['highest', 'top', ALL, 'better'],
+      ['faster', 'low', ALL, 'faster'],
+      ['higher', 'high', fitting('low', 'mid', 'high'), 'better'],
+      ['highest', 'high', fitting('low', 'mid', 'high'), 'better'],
+      ['faster', 'mid', fitting('mid', 'high', 'top'), 'faster'],
+      // A base above every rung that fits: the rungs below it are no better.
+      ['highest', 'top', fitting('low', 'mid'), 'better'],
+    ] as const)('%s from %s with none beyond it calls no command and says so', async (quality, from, on, asked) => {
+      const why = `no ${asked} generate pipeline than ${from}, which b1 ran on, fits this machine, so nothing was run — name a model to try it on another`;
+      expect(await redo(from, quality, on)).toEqual({
+        ...NOTHING,
+        posts: [output(`Read as: b1 drawn again on another model with a change: a better picture.\n${why}`)],
+        infos: [{ event: 'artist.no_better_rung', fields: { base: 'b1', why } }],
+      });
+    });
+
+    it('an edit made again says it of the edit ladder', async () => {
+      const record = await redo('top', 'higher', ALL, { command: 'edit' });
+      expect([record.calls, record.posts]).toEqual([
+        [],
+        [
+          output(
+            'Read as: the edit b1 made again on another model with a change: a better picture, on b0.png.\nno better edit pipeline than top, which b1 ran on, fits this machine, so nothing was run — name a model to try it on another',
+          ),
+        ],
+      ]);
+    });
+
+    it.each([
+      ['one rank below the top, the rung above', 'high', 'higher', ALL, 'top'],
+      ['the rung above not fitting, the one above that', 'low', 'higher', fitting('low', 'high', 'top'), 'high'],
+      ['the highest that fits', 'low', 'highest', fitting('low', 'mid', 'high'), 'high'],
+      ['the highest-ranked that is faster and fits', 'top', 'faster', fitting('low', 'mid', 'top'), 'mid'],
+    ] as const)('%s runs', async (_case, from, quality, on, rung) => {
+      const record = await redo(from, quality, on, { results: [commandResult(0, 'GENERATED 1x1 9s')] });
+      expect(ran(record)).toEqual([rung]);
+      expect(record.consults[0]?.text.split('\n')[0]).toBe(
+        `look b2 generate=${rung} edit=${lookOf([{ text: record.consults[0]?.text ?? '' }]).edit} s=9 quality=${quality} instead=${from}`,
+      );
+      expect(record.infos).toEqual([]);
+    });
+
+    it('a better rung refused for memory steps to another better one, never below the base’s, and says none is left', async () => {
+      const refused = refusal('insufficient_resources');
+      expect(
+        ran(await redo('mid', 'higher', ALL, { results: [refused, commandResult(0, 'GENERATED 1x1 9s')] })),
+      ).toEqual(['high', 'top']);
+      const record = await redo('mid', 'higher', ALL, { results: [refused, refused] });
+      expect(ran(record)).toEqual(['high', 'top']);
+      expect(record.posts.map((p) => p.text.split('\n')[1])).toEqual([
+        'generate failed for b2: no generate pipeline is left to run (refused: high insufficient_resources, top insufficient_resources)',
+      ]);
+    });
+
+    it('a faster redo that runs the default does not say no rung is faster', async () => {
+      const rungs4 = ALL.rungs.map((r) => ({ ...r, steps: 4, peakGiB: 10 }));
+      const on = { ...ALL, default: 'mid', rungs: rungs4 };
+      const f = fakeContext([], {
+        modules: [offer('image_generation__generate', on), offer('image_generation__edit', on)],
+      });
+      const rungs = 'generate=mid edit=mid s=9 quality=faster instead=high';
+      const reading = [...redoGenerate('b1', 'a quick picture'), 'MODEL: other'];
+      await relay(criticGather(2, 'SEEN: a mug.\nACCEPT', rungs, reading), f);
+      const said = f.record.filePosts[0]?.text.split('\n') ?? [];
+      expect(said.slice(1, 5)).toEqual([
+        'Drawn again on mid instead of high, same seed, with the change.',
+        'SEEN: a mug.',
+        'Made with mid (4 steps) in 9 s; it holds about 10 GiB of memory.',
+        ALSO,
+      ]);
+    });
+
+    it('a model the message names still runs, a lesser one too, and the default quality keeps the nearest', async () => {
+      const results = [commandResult(0, 'GENERATED 1x1 9s')];
+      expect(ran(await redo('top', 'higher', ALL, { results, message: `${MESSAGE}, low` }))).toEqual(['low']);
+      expect(ran(await redo('top', 'default', ALL, { results }))).toEqual(['high']);
+    });
   });
 });

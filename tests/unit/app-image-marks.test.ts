@@ -1,4 +1,4 @@
-// The Image Generation stylesheet's marks for the low-text round (docs/plans/low-text-round.md R14, R15, A9): a
+// The Image Generation stylesheet's marks for the low-text round (docs/plans/archive/low-text-round.md R14, R15, A9): a
 // drawing for each new icon and each step's icon, the shared marks the three views use, every animation named
 // `asha-…`, the universal reduced-motion rule still the file's last block with the three packages' regions before it,
 // and the sizes a finger needs. It reads `static/app.css` as text: no test sees a shape, which is looked at in the VM

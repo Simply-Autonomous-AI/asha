@@ -48,18 +48,22 @@ export interface Transition {
 
 type Table = Readonly<Record<HostState, Partial<Readonly<Record<HostEvent, Transition>>>>>;
 
-const REFUSED_IN_SESSION: Transition = { state: 'unbound', actions: ['close_sessions', 'close_doorbell'] };
+// A refusal checks in once at once: the scheduler's check-in, refused in turn, removes the key, token and binding and logs
+// `cloud.unbound` (R24). Without it a relay that learns of the unbind first stops, `asha --cloud live off` (whose
+// check-in would find it) is never read, and the binding stays on disk until the hourly check-in (the stage run of
+// 2026-12-18, S12). It is the unbinding's last request, the host's own, made with the token just refused.
+const REFUSED_IN_SESSION: Transition = { state: 'unbound', actions: ['close_sessions', 'close_doorbell', 'checkin'] };
 
 const TABLE: Table = {
   unbound: { bound: { state: 'standing_by', actions: ['open_doorbell', 'checkin'] } },
   off: {
     live_on: { state: 'standing_by', actions: ['open_doorbell', 'checkin'] },
-    token_refused: { state: 'unbound', actions: [] },
+    token_refused: { state: 'unbound', actions: ['checkin'] },
   },
   standing_by: {
     ring: { state: 'in_session', actions: ['open_session'] },
     live_off: { state: 'off', actions: ['close_doorbell', 'checkin'] },
-    token_refused: { state: 'unbound', actions: ['close_doorbell'] },
+    token_refused: { state: 'unbound', actions: ['close_doorbell', 'checkin'] },
   },
   in_session: {
     ring: { state: 'in_session', actions: ['open_session'] },

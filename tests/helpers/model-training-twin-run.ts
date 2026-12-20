@@ -1,4 +1,4 @@
-// A twin case run in one process (docs/plans/model-training-team.md, its build notes "Tests and the twin"; the plan's
+// A twin case run in one process (docs/plans/archive/model-training-team.md, its build notes "Tests and the twin"; the plan's
 // Answered 83): the director's real turns over its real ports (`wiring.ts` `turnPorts`), its jobs answered by the
 // twin's real blocks (python/twin/blocks.py and blocks.json, run by the host's Python 3.14 as resource-scheduler R17
 // runs a job), its consults by the members' real table (`answers.md`, read by `answers.ts`), so a case's rows and

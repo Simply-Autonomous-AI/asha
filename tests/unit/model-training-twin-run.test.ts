@@ -1,4 +1,4 @@
-// The model training twin's cases run in one process (docs/plans/model-training-team.md, its build notes "Tests and the
+// The model training twin's cases run in one process (docs/plans/archive/model-training-team.md, its build notes "Tests and the
 // twin"; Answered 83): the director's real turns and ports, the twin's real blocks and the members' real answers
 // table, so each case's rows (python/twin/blocks.json) and answers (answers.md) are seen to drive the run to its
 // criterion's result before the agent suite, tests/agents/model-training-twin.test.ts, runs them through ./asha on the

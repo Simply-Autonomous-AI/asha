@@ -1,4 +1,4 @@
-// The coding team's run record (docs/plans/coding-team.md R21, A21's module half): the record's archive, out of the
+// The coding team's run record (docs/plans/archive/coding-team.md R21, A21's module half): the record's archive, out of the
 // director's container through copyOut as one regular-file entry, read as a stream and refused whole unless every
 // entry is a regular file or a folder with an anchored name, there are at most 10,000 entries and the sizes counted as
 // they are read stay within 64 MiB; written with exclusive create under a run-unique temporary folder and renamed to

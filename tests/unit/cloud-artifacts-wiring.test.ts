@@ -1,4 +1,4 @@
-// The uploader's HEAD on the daemon's own file route (docs/plans/applications.md R121; the website's
+// The uploader's HEAD on the daemon's own file route (docs/plans/archive/applications.md R121; the website's
 // files-tab-redesign R4, Q8, R35): 200 is held, 404 is not, and anything else, or no answer within 10 s, is a failure,
 // never a `gone` (review U1). Run against a real server on loopback.
 

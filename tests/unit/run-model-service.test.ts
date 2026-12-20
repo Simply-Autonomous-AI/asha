@@ -1,4 +1,4 @@
-// The run-model routes' service (docs/plans/model-training-team.md R33; A36's route half): the caller check, the five
+// The run-model routes' service (docs/plans/archive/model-training-team.md R33; A36's route half): the caller check, the five
 // checks through checkRunModelRequest, the lease that holds a run model in use from the POST's answer until its
 // DELETE, the channel's bound of two, and the removal of a channel's run models.
 

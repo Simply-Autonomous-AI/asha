@@ -1,4 +1,4 @@
-// The director's job-calling half (docs/plans/model-training-team.md R3, R3b, R4, R5, R6, R7; A2, A7, A9 and A24's
+// The director's job-calling half (docs/plans/archive/model-training-team.md R3, R3b, R4, R5, R6, R7; A2, A7, A9 and A24's
 // job lines), against a fake job client that answers as resource-scheduler's JobService does (R24, R25, R30) and a
 // fake clock. No container, no daemon.
 

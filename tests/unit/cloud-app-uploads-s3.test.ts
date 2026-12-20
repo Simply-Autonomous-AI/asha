@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DirectUploads, fetchBoundMs, readUpS3, type UpS3 } from '../../src/daemon/cloud/app-uploads-s3.js';
-import type { UploadsControl } from '../../src/daemon/cloud/app-uploads.js';
+import type { DaemonRefused, UploadsControl } from '../../src/daemon/cloud/app-uploads.js';
 import type { AppAnswer } from '../../src/daemon/cloud/app-requests.js';
 import type { FetchAnswer, GetOutcome, ObjectGet, UploadsCloud } from '../../src/daemon/cloud/uploads-cloud.js';
 import type { Spool, SpoolFile } from '../../src/daemon/cloud/spool.js';
@@ -30,16 +30,15 @@ const NAME = 'family-photo.png';
 
 /**
  * The daemon over loopback: one application in `state` (or `slug`), and each call and posted file kept; `fault` makes a
- * call throw, and `spaceAnswer` and `uploadAnswer` are what the space and the upload routes answer.
+ * call throw, and `uploadAnswer` is what the upload route answers.
  */
 class FakeControl implements UploadsControl {
   readonly calls: string[] = [];
   readonly bytes: Buffer[] = [];
   state: AppState = 'ready';
   slug = APP;
-  fault: 'apps' | 'space' | 'upload' | undefined;
-  spaceAnswer: { readonly ok: true } | { readonly ok: false; readonly reason: string } = { ok: true };
-  uploadAnswer: { readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string } = {
+  fault: 'apps' | 'upload' | undefined;
+  uploadAnswer: { readonly ok: true; readonly upload: string } | DaemonRefused = {
     ok: true,
     upload: DAEMON_ID,
   };
@@ -67,15 +66,6 @@ class FakeControl implements UploadsControl {
     });
   }
 
-  space(
-    channel: string,
-    boundMs: number,
-  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
-    this.calls.push(`space ${channel} ${String(boundMs)}`);
-    if (this.fault === 'space') return Promise.reject(new Error('the space route answered no event within 30 s'));
-    return Promise.resolve(this.spaceAnswer);
-  }
-
   async upload(
     channel: string,
     user: string,
@@ -86,7 +76,7 @@ class FakeControl implements UploadsControl {
       readonly bytes: () => AsyncIterable<Uint8Array>;
     },
     boundMs: number,
-  ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }> {
+  ): Promise<{ readonly ok: true; readonly upload: string } | DaemonRefused> {
     this.calls.push(`upload ${channel} ${user} ${file.name} ${String(file.size)} ${file.sha256} ${String(boundMs)}`);
     if (this.fault === 'upload') throw new Error('the upload route closed the connection');
     const chunks: Buffer[] = [];
@@ -219,7 +209,7 @@ interface Rig {
   taken: boolean;
   /** Every log line but the answers' own `cloud.upload_answered`, pinned apart. */
   lines: () => RecordingLogger['entries'];
-  send: (value: Record<string, unknown>, sid?: string, role?: 'owner' | 'operator') => Promise<UpS3>;
+  send: (value: Record<string, unknown>, sid?: string, role?: 'owner' | 'operator', cal?: string) => Promise<UpS3>;
 }
 
 function rig(): Rig {
@@ -246,18 +236,14 @@ function rig(): Rig {
     answerThrows: false,
     taken: true,
     lines: () => logger.entries.filter((each) => each.event !== 'cloud.upload_answered'),
-    send: async (value, sid = 's1', role = 'owner') => {
+    send: async (value, sid = 's1', role = 'owner', cal = `cal-${sid}`) => {
       const frame = readUpS3(value);
       if (frame === undefined) throw new Error(`the frame did not read: ${JSON.stringify(value)}`);
-      r.up.frame(
-        { sid, cal: `cal-${sid}`, role, user: 'local-user', relayOn: r.relayOn },
-        frame,
-        (answer: AppAnswer) => {
-          answers.push({ sid, ...answer });
-          if (r.answerThrows) throw new Error('the session could not take the answer');
-          return r.taken;
-        },
-      );
+      r.up.frame({ sid, cal, role, user: 'local-user', relayOn: r.relayOn }, frame, (answer: AppAnswer) => {
+        answers.push({ sid, ...answer });
+        if (r.answerThrows) throw new Error('the session could not take the answer');
+        return r.taken;
+      });
       await w.clock.advance(0);
       return frame;
     },
@@ -454,7 +440,6 @@ describe('a ready (R5, R14, R15)', () => {
     expect(r.control.calls).toEqual([
       'apps 3000',
       'apps 3000',
-      'space app-image-generation 30000',
       `upload app-image-generation local-user ${NAME} 200000 ${sha256Of(file)} 30000`,
     ]);
     expect(r.control.bytes).toEqual([file]);
@@ -537,7 +522,7 @@ describe('a ready (R5, R14, R15)', () => {
 });
 
 describe('one action an upload (R25)', () => {
-  it('joins a ready from a new session to the fetch, answers a later one the same id, and lets the id be spent once', async () => {
+  it('joins a ready from a new session to the fetch, and answers a later one the same id, one fetch and one post in all', async () => {
     const r = rig();
     let open = (): void => undefined;
     r.get.gate = new Promise((resolve) => {
@@ -547,22 +532,16 @@ describe('one action an upload (R25)', () => {
     await r.send(readyFor(r, file));
     await turnsUntil(() => r.get.calls.length === 1);
     // The tab reconnected: a new session sends the same ready while the first fetch runs.
-    await r.send({ ...readyFor(r, file) }, 's2');
+    await r.send({ ...readyFor(r, file) }, 's2', 'owner', 'cal-s1');
     r.up.closed('s1');
     open();
     await turnsUntil(() => r.answers.length === 1);
-    await r.send({ ...readyFor(r, file) }, 's3');
+    await r.send({ ...readyFor(r, file) }, 's3', 'owner', 'cal-other');
     expect(r.answers).toEqual([
       { sid: 's2', rid: UID, ok: true, upload: DAEMON_ID, name: NAME },
       { sid: 's3', rid: UID, ok: true, upload: DAEMON_ID, name: NAME },
     ]);
     expect([r.cloud.calls, r.get.calls.length, r.control.bytes.length]).toEqual([[`fetch ${S3_ID} @0`], 1, 1]);
-    expect([r.up.spend('s1', DAEMON_ID), r.up.spend('s2', 'f'.repeat(32))]).toEqual([false, false]);
-    expect([r.up.spend('s2', DAEMON_ID), r.up.spend('s3', DAEMON_ID), r.up.spend('s2', DAEMON_ID)]).toEqual([
-      true,
-      false,
-      false,
-    ]);
   });
 
   it('answers busy to a ready of another upload while the session has a fetch running', async () => {
@@ -933,47 +912,25 @@ describe('a ready refused or answered without a fetch (R4, R25)', () => {
       [],
     ],
     [
-      'the daemon refuses the space',
-      (r: Rig): void => {
-        r.control.spaceAnswer = { ok: false, reason: 'no_agent' };
-      },
-      { reason: 'failed', detail: 'no_agent' },
-      ['apps 3000', 'space app-image-generation 30000'],
-      [],
-    ],
-    [
       'the daemon refuses the file',
       (r: Rig): void => {
-        r.control.uploadAnswer = { ok: false, reason: 'too_many_files' };
+        r.control.uploadAnswer = {
+          ok: false,
+          reason: 'copy_failed',
+          detail: 'the server could not write the file: EIO',
+        };
       },
-      { reason: 'failed', detail: 'too_many_files' },
-      [
-        'apps 3000',
-        'space app-image-generation 30000',
-        `upload app-image-generation local-user ${NAME} 1000 ${sha256Of(pngOf(1_000))} 30000`,
-      ],
+      { reason: 'failed', detail: 'The server could not take the image (copy_failed). Its log says why.' },
+      ['apps 3000', `upload app-image-generation local-user ${NAME} 1000 ${sha256Of(pngOf(1_000))} 30000`],
       [],
-    ],
-    [
-      'the space call fails',
-      (r: Rig): void => {
-        r.control.fault = 'space';
-      },
-      { reason: 'failed', detail: 'the server could not take the image' },
-      ['apps 3000', 'space app-image-generation 30000'],
-      [['post', 'the space route answered no event within 30 s']],
     ],
     [
       'the upload call fails',
       (r: Rig): void => {
         r.control.fault = 'upload';
       },
-      { reason: 'failed', detail: 'the server could not take the image' },
-      [
-        'apps 3000',
-        'space app-image-generation 30000',
-        `upload app-image-generation local-user ${NAME} 1000 ${sha256Of(pngOf(1_000))} 30000`,
-      ],
+      { reason: 'failed', detail: 'The server could not take the image. Its log says why.' },
+      ['apps 3000', `upload app-image-generation local-user ${NAME} 1000 ${sha256Of(pngOf(1_000))} 30000`],
       [['post', 'the upload route closed the connection']],
     ],
   ])(

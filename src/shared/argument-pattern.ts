@@ -1,4 +1,4 @@
-// A command argument's pattern (docs/plans/extension-modules.md R31), held to what V8 matches in time linear in the
+// A command argument's pattern (docs/plans/archive/extension-modules.md R31), held to what V8 matches in time linear in the
 // value (the cleanup review's R2-SECURITY-006). The daemon runs a manifest's pattern on every string an agent gives the
 // argument, synchronously, as `new RegExp(pattern, 'u')`. V8's engine, Irregexp, backtracks, and "for some patterns,
 // however, Irregexp's runtime can blow up exponentially in the size of the input string"

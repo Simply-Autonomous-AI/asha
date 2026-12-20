@@ -1,0 +1,220 @@
+{
+  "note": "The record of vendor/a2ui.js: what it was built from, how, and the sha256 of each file. Made by the command below; a test rebuilds it and compares bytes.",
+  "command": "npm run vendor:a2ui",
+  "esbuild": "0.28.2",
+  "options": {
+    "stdin": {
+      "contents": "export { html, nothing } from 'lit';\nexport { repeat } from 'lit/directives/repeat.js';\nexport { A2uiSurface } from '@a2ui/lit';\nexport { MessageProcessor, sanitizeMediaUrl, createFunctionImplementation } from '@a2ui/web_core';\nexport { basicCatalog, BASIC_FUNCTIONS, OpenUrlApi } from '@a2ui/web_core/catalogs/basic/v1';\n",
+      "sourcefile": "a2ui-entry.js",
+      "loader": "js"
+    },
+    "banner": {
+      "js": "/* @a2ui/lit 0.17.1 and @a2ui/web_core 0.18.0 with their dependencies, built by `npm run vendor:a2ui`; licences in a2ui.LICENSES.txt. Do not edit by hand. */"
+    },
+    "outfile": "a2ui.js",
+    "bundle": true,
+    "format": "esm",
+    "platform": "browser",
+    "target": "es2022",
+    "minify": true,
+    "charset": "ascii",
+    "legalComments": "none",
+    "define": {
+      "process.env.NODE_ENV": "\"production\""
+    },
+    "tsconfigRaw": "{}",
+    "metafile": true,
+    "write": false,
+    "logLevel": "silent"
+  },
+  "exports": [
+    "A2uiSurface",
+    "BASIC_FUNCTIONS",
+    "MessageProcessor",
+    "OpenUrlApi",
+    "basicCatalog",
+    "createFunctionImplementation",
+    "html",
+    "nothing",
+    "repeat",
+    "sanitizeMediaUrl"
+  ],
+  "packages": [
+    {
+      "name": "@a2ui/lit",
+      "version": "0.17.1",
+      "license": "Apache-2.0",
+      "integrity": "sha512-igJcHrAcEDjgVe0AmBjd0h0qHZfiIr3pqg4ZkKctiUMLVFBewEx1YSYObyhGz+2JE7338Q12P0mhpJ7Gp1ulWg==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 10,
+      "sourcesSha256": "59d8b41c830103908365d46bb0b0a1c2c7bf16e88d4389c6785c4da34f308374",
+      "bytesInOutput": 2992
+    },
+    {
+      "name": "@a2ui/web_core",
+      "version": "0.18.0",
+      "license": "Apache-2.0",
+      "integrity": "sha512-XI8RDE73v3y2PrIlJBbpwWEoi2tlqgrlsJpK0vt/OkK3YTnymerp42N/N47sXLU9S1nDWO/m02UK8npnr91ibQ==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 148,
+      "sourcesSha256": "9d4b8df79243441f048db52757a70736b37b00f46241365b7dfb8a7921d59517",
+      "bytesInOutput": 398349
+    },
+    {
+      "name": "@lit/context",
+      "version": "1.1.6",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-M26qDE6UkQbZA2mQ3RjJ3Gzd8TxP+/0obMgE5HfkfLhEEyYE3Bui4A5XHiGPjy0MUGAyxB3QgVuw2ciS0kHn6A==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 9,
+      "sourcesSha256": "d17ecded4c8b7b9b27a43e2c16a1cda84bc55e22f6732d37aed861a3208390f3",
+      "bytesInOutput": 1227
+    },
+    {
+      "name": "@lit/reactive-element",
+      "version": "2.1.2",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 12,
+      "sourcesSha256": "a16528806d68c6ae815df43b6cb029ed57c0348e3e4853a3612b8063a97c984e",
+      "bytesInOutput": 8207
+    },
+    {
+      "name": "@preact/signals-core",
+      "version": "1.15.0",
+      "license": "MIT",
+      "integrity": "sha512-iYhZ8rLdxFjzrBhQol4fKeSgYUJzjVEqeYeIJdT6EbcFSOpbMtA6org/SdJ2mBxVqvRJVdRD67SH+kKGpNTlMg==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 1,
+      "sourcesSha256": "05ab034b34d5691ca92be63e1384102515a20abf94077a21c5d4e0da309ea6cd",
+      "bytesInOutput": 4776
+    },
+    {
+      "name": "lit",
+      "version": "3.3.3",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 9,
+      "sourcesSha256": "82366630553f336dc382b1fedc6a4bf956446f96c30150f1b4721bd4b7898524",
+      "bytesInOutput": 0
+    },
+    {
+      "name": "lit-element",
+      "version": "4.2.2",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-aFKhNToWxoyhkNDmWZwEva2SlQia+jfG0fjIWV//YeTaWrVnOxD89dPKfigCUspXFmjzOEUQpOkejH5Ly6sG0w==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 1,
+      "sourcesSha256": "e4f156347b3655a5de1d0bb3048a812f862b906eb6daf43f86d62a5c6d11dd84",
+      "bytesInOutput": 749
+    },
+    {
+      "name": "lit-html",
+      "version": "3.3.3",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-el8M6jK2o3RXBnrSHX3ZKrsN8zEV63pSExTO1wYJz7QndGYZ8353e2a5PPX+qHe2aGayfnchQmkAojaWAREOIA==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 10,
+      "sourcesSha256": "411f3ff2352fe451d4ef7c61698df96b14cb7dc7ff65f6a0c7c07d2d5dc64e0b",
+      "bytesInOutput": 13126
+    },
+    {
+      "name": "signal-polyfill",
+      "version": "0.2.3",
+      "license": "Apache-2.0",
+      "integrity": "sha512-9lnybFqkhtuH5xJ0IoRMs+k0HhiNEHAqcedRL2gKGI9bLyPWqlhrNSXTi8PRTwx5XiMktQh954gR5q3dBimwXA==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 1,
+      "sourcesSha256": "aba9cc30f4ac16d58defdbc4e1b4fd64f8e19203c4ecc2100b488a034a901fbd",
+      "bytesInOutput": 7617
+    },
+    {
+      "name": "signal-utils",
+      "version": "0.21.1",
+      "license": "MIT",
+      "integrity": "sha512-i9cdLSvVH4j8ql8mz2lyrA93xL499P8wEbIev3ldSriXeUwqh+wM4Q5VPhIZ19gPtIS4BOopJuKB8l1+wH9LCg==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 5,
+      "sourcesSha256": "9bf89bd5086b3524362c18030c5f0942abfe87b2d7991beb862a2ff9fa3711b0",
+      "bytesInOutput": 3290
+    },
+    {
+      "name": "validate-color",
+      "version": "2.2.4",
+      "license": "MIT",
+      "integrity": "sha512-Znolz+b6CwW6eBXYld7MFM3O7funcdyRfjKC/X9hqYV/0VcC5LB/L45mff7m3dIn9wdGdNOAQ/fybNuD5P/HDw==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 1,
+      "sourcesSha256": "e132435b5314d01ba456998ec97d15249187663c4e58ba76012ceca04328a0fd",
+      "bytesInOutput": 5461
+    },
+    {
+      "name": "zod",
+      "version": "3.25.76",
+      "license": "MIT",
+      "integrity": "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 11,
+      "sourcesSha256": "a1e73c5f38a63ed156529ce443ea79d9924e7a1a6723b6e3f6f1c6c29002697a",
+      "bytesInOutput": 59692
+    },
+    {
+      "name": "zod-to-json-schema",
+      "version": "3.25.2",
+      "license": "ISC",
+      "integrity": "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA==",
+      "licenceFiles": [
+        "LICENSE"
+      ],
+      "inputs": 39,
+      "sourcesSha256": "5b1b2763be02a374e9f5b2ad6e52eb78bc1d10c44c758fd692e9a0c3596dfa3d",
+      "bytesInOutput": 20366
+    }
+  ],
+  "catalog": {
+    "file": "a2ui-catalog.json",
+    "source": "node_modules/@a2ui/web_core/src/v1_0/schemas/catalogs/basic/catalog.json",
+    "package": "@a2ui/web_core",
+    "version": "0.18.0"
+  },
+  "files": {
+    "a2ui.js": {
+      "bytes": 526839,
+      "sha256": "edd27249aa2a0fe14988125354ef381fdd56eca29df926f474cd5db689ef4f54"
+    },
+    "a2ui.LICENSES.txt": {
+      "bytes": 52097,
+      "sha256": "02b7c869cd6c2b1acab831383e61995ad69314353e529841ae32677e851c7f9f"
+    },
+    "a2ui-catalog.json": {
+      "bytes": 54335,
+      "sha256": "6db6dcb0e21403c996db708023960d14c5c114c82763c3a1dcedc16adb79269e"
+    }
+  }
+}

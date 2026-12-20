@@ -1,4 +1,4 @@
-// The egress proxy (docs/plans/extension-modules.md R6 (b)–(e)): the one way a module's container reaches the
+// The egress proxy (docs/plans/archive/extension-modules.md R6 (b)–(e)): the one way a module's container reaches the
 // internet. An HTTP CONNECT proxy listening once on each module network's own address, applying that network's
 // module's allowlist only. A CONNECT is allowed only to port 443 of a host on the list; the TLS ClientHello that
 // follows must name that same host (no domain fronting); the host is resolved once, IPv4 only, and every address it

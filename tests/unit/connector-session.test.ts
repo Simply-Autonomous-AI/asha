@@ -401,6 +401,11 @@ class World {
     return host;
   }
 
+  /** Delivers the last `hello` again, the same event, as a host whose page said nothing does. */
+  helloAgain: () => void = () => {
+    throw new Error('no hello yet');
+  };
+
   private sayHello(token: string, tabKey: Buffer): void {
     const claims = readTabClaims(token, HOST_ID);
     if (claims === undefined || this.hello === 'none') return;
@@ -419,7 +424,11 @@ class World {
       counter: 0,
       frames: [],
     });
-    this.socket.deliver(`/out/${claims.acct}/${claims.hst}/${claims.sid}`, event);
+    const channel = `/out/${claims.acct}/${claims.hst}/${claims.sid}`;
+    this.socket.deliver(channel, event);
+    this.helloAgain = () => {
+      this.socket.deliver(channel, event);
+    };
     if (this.dropAfterHello) {
       this.dropAfterHello = false;
       const socket = this.socket;
@@ -550,6 +559,23 @@ describe('a session, whole (R35, R46, R49, R50; A17)', () => {
       bytesOut: Buffer.byteLength(`data: ${MARKER}\n\n`),
     });
     expect(JSON.stringify(world.log.entries)).not.toContain(MARKER);
+  });
+
+  it('takes a hello its server publishes again once: the session goes on with its first keys (the web plan live-resilience R16)', async () => {
+    const world = new World();
+    const asked = ask(world);
+    await world.clock.advance(0);
+    world.helloAgain();
+    await world.clock.advance(SECOND);
+    world.helloAgain();
+    expect(world.calls).toEqual(['start', 'ring']);
+    const id = requestId(world);
+    world.send({ kind: 'inf_state', on: true, models: ['gemma-4b'], max: 2 });
+    const head = { id, n: 0, head: { status: 200, stream: true } };
+    world.send({ kind: 'inf_out', items: [head, { id, n: 1, text: 'hi' }, { id, n: 2, end: {} }] });
+    await world.clock.advance(SECOND);
+    expect(asked.written).toMatchObject({ text: 'hi', ended: true });
+    expect(world.session.counts).toEqual({ badHellos: 0, badFrames: 2, replayed: 0, authFailures: 0 });
   });
 
   it('drops a hello with a changed signature and waits out its 6 s; three such starts answer 503 at once', async () => {

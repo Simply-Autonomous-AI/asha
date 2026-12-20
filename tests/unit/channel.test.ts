@@ -4,7 +4,7 @@
 // `, never a status like `passing it to b-1`; agents listed in the order they got the message; an agent holding two
 // deliveries working on after acking one; a refused address or post leaving inbox, log and spans as they were and using
 // no id; `publishTool` to the conversation's watchers and the channel's, no agent and no log
-// (`docs/plans/portal-agent-activity.md` A3); the transcript given every event the watchers get and the conversation
+// (`docs/plans/archive/portal-agent-activity.md` A3); the transcript given every event the watchers get and the conversation
 // the harness ended (inspectable-logs R1; A1). `postResume` (film-crew R29a): the message, its one delivery, its log
 // record and watcher event, the default budget, no user claimed; the head of a held persisted member's queue;
 // `UnknownHandle`
@@ -38,7 +38,7 @@ import { MemoryUserLedger, RecordingLogger, type LogEntry } from '../helpers/fak
 const AT = '2026-09-26T12:00:00.000Z';
 /** The sending agent's post span, as its traceparent names it. */
 const POST_SPAN = 'feedfeedfeedfeed';
-/** The rule a refused self-address names (docs/plans/film-crew.md R3a). */
+/** The rule a refused self-address names (docs/plans/archive/film-crew.md R3a). */
 const SELF_RULE =
   'only an internal message from an agent whose recipe names selfDelivery: true, in a conversation it holds a delivery in, hands its next unit to itself';
 /** NAME_PATTERN as an agent-name or channel-name refusal prints it. */
@@ -376,7 +376,7 @@ describe('Channel', () => {
     ]);
   });
 
-  // docs/plans/film-crew.md R32: an allowance's `size` call is the one thing that lifts a conversation's posts budget.
+  // docs/plans/archive/film-crew.md R32: an allowance's `size` call is the one thing that lifts a conversation's posts budget.
   it("raisePosts lifts a conversation's posts budget past the 32 its input may name, and only that conversation's: the post past the old budget is posted, the one past the new ends it", () => {
     const { channel, join } = setup();
     join('a');
@@ -430,7 +430,7 @@ describe('Channel', () => {
     expect([channel.postsUsed('nope'), channel.budgetOfConversation('nope')]).toEqual([undefined, undefined]);
   });
 
-  // docs/plans/film-crew.md R29a; the short unit-test review of 80e54c15, R1-SEM-005.
+  // docs/plans/archive/film-crew.md R29a; the short unit-test review of 80e54c15, R1-SEM-005.
   it("postResume posts one input from the record's user to the one member, in a new conversation with the default budget, carrying redelivered; it is logged, shown to the channel's watchers, and claims no user", () => {
     const { channel, inbox, join, logger } = setup();
     join('lead');
@@ -690,6 +690,25 @@ describe('Channel', () => {
     expect(channel.openTools()).toEqual([start('c1'), progress('c1', 2), start('c2')]);
     channel.publishTool({ type: 'tool_done', ...ids, call: 'c1', at: AT, durationMs: 1_500, outcome: 'ok' });
     expect(channel.openTools()).toEqual([start('c2')]);
+  });
+
+  it('gives a watcher that comes in the middle of a model call none of its earlier words, only what is written from then on: the daemon keeps no replay buffer (a page reloaded in the middle of a reply)', () => {
+    const { channel, join } = setup();
+    const a = join('a');
+    const user = channel.postToConversation({ from: 'user-1', kind: 'input', text: 'go' });
+    const ids = { handle: a, conversation: user.conversation, call: '0123456789abcdef' };
+    channel.publishModelStart({ type: 'model_start', ...ids, model: 'm' });
+    channel.publishModel({ type: 'model_delta', ...ids, seq: 0, part: 'text', text: 'Plants need ' });
+    // A watcher of the channel and one of the conversation come now, as a page that was loaded again does.
+    const channelWatcher: WatchEvent[] = [];
+    const conversationWatcher: { readonly type: string }[] = [];
+    channel.watchAll((e) => channelWatcher.push(e));
+    channel.watch(user.conversation, (e) => conversationWatcher.push(e));
+    // The channel keeps the tool calls open now for such a watcher (live-reconnect R7), and no word of a model call.
+    expect([channelWatcher, conversationWatcher, channel.openTools()]).toEqual([[], [], []]);
+    channel.publishModel({ type: 'model_delta', ...ids, seq: 1, part: 'text', text: 'light.' });
+    expect(channelWatcher.map((e) => (e.type === 'model_delta' ? e.text : e.type))).toEqual(['light.']);
+    expect(conversationWatcher.map((e) => e.type)).toEqual(['model_delta']);
   });
 
   it("carries an agent's status to watchers without delivering it to agents or counting toward the bound", () => {
@@ -2568,7 +2587,7 @@ describe('Channel spans (docs/plans/archive/otel-traces.md R5, A8)', () => {
   });
 });
 
-describe('a scripted agent hands its next unit to itself (docs/plans/film-crew.md R3a)', () => {
+describe('a scripted agent hands its next unit to itself (docs/plans/archive/film-crew.md R3a)', () => {
   /** setup() with `lead-1`, whose recipe names selfDelivery or not, holding the user's input (delivery id2) on a 1 s bound. */
   function withLead(selfDelivery: boolean) {
     const t = setup();
@@ -2870,7 +2889,7 @@ describe('a scripted agent hands its next unit to itself (docs/plans/film-crew.m
   });
 });
 
-describe('a member whose recipe names progressBound: its bound restarts at each status it posts (docs/plans/coding-team.md R27)', () => {
+describe('a member whose recipe names progressBound: its bound restarts at each status it posts (docs/plans/archive/coding-team.md R27)', () => {
   /** setup() with `lead-1`, progressBound or not, holding the user's input (delivery id2) on a 1 s bound. */
   function withLead(progressBound: boolean) {
     const t = setup();
@@ -2948,5 +2967,225 @@ describe('a member whose recipe names progressBound: its bound restarts at each 
     t.status('late');
     expect(vi.getTimerCount()).toBe(0);
     expect(t.logger.entries.filter((e) => e.event === 'channel.delivery_progress')).toEqual([]);
+  });
+});
+
+// docs/plans/chat.md step 9 (R15, R17, R42): a conversation's `thread`, a label its application chose, and a user's input's
+// `key`, which a repeat of a send is told by. The thread is on every message of the conversation and on the events of its
+// calls; the key is on the input the agent is given and on nothing else: not on what the watchers, the transcript or the
+// post's own return carry, and not in a log record.
+describe("a conversation's thread, and the key of the input that began it (chat step 9)", () => {
+  const THREAD = 'week-42';
+  const KEY = 'send-7';
+
+  /** a-1 and b-1 on a channel, and a user's input to a-1 with a thread and a key, the watchers listening. */
+  function threaded(options: { readonly thread?: string; readonly key?: string } = { thread: THREAD, key: KEY }) {
+    const transcript = recordingTranscript();
+    const t = setup('main', undefined, transcript.sink);
+    t.join('a');
+    t.join('b');
+    const seen: WatchEvent[] = [];
+    t.channel.watchAll((e) => seen.push(e));
+    const input = t.channel.postToConversation({ from: 'user-1', kind: 'input', text: 'ask b', to: 'a-1', ...options });
+    return { ...t, seen, input, transcript };
+  }
+
+  it('puts the thread on the input, on each later message in its conversation of every kind, and on the harness’s own', () => {
+    const { channel, join, input } = threaded();
+    join('c');
+    const status = channel.post({ from: 'a-1', kind: 'status', text: 'ok', conversation: input.conversation });
+    const task = channel.post({
+      from: 'a-1',
+      kind: 'internal',
+      text: 'Say: hi',
+      conversation: input.conversation,
+      to: 'b-1',
+      parentSpanId: POST_SPAN,
+    });
+    const reply = channel.post({
+      from: 'b-1',
+      kind: 'output',
+      text: 'hi',
+      conversation: input.conversation,
+      parentSpanId: POST_SPAN,
+    });
+    const messages = [input, status, task, reply];
+    expect(messages.map((m) => ('thread' in m ? m.thread : undefined))).toEqual([THREAD, THREAD, THREAD, THREAD]);
+    // The harness's notice in the conversation, and its reply when no agent answered, say the thread too.
+    const notices: WatchEvent[] = [];
+    channel.watchAll((e) => notices.push(e));
+    channel.notice('⚠ something', input.conversation);
+    const other = channel.postToConversation({
+      from: 'user-1',
+      kind: 'input',
+      text: 'nobody home',
+      to: 'c-1',
+      thread: 'other',
+    });
+    channel.leave('c-1', 'gone');
+    const harnessMessages = notices.flatMap((e) =>
+      e.type === 'message' && e.message.conversation !== null && e.message.from === 'asha' ? [e.message] : [],
+    );
+    expect(harnessMessages.map((m) => [m.conversation, m.from, m.thread])).toEqual([
+      [input.conversation, 'asha', THREAD],
+      [other.conversation, 'asha', 'other'],
+    ]);
+  });
+
+  it('puts no thread where none was given: a message, an event and a transcript line are exactly what they were', () => {
+    const { channel, input, seen, transcript } = threaded({});
+    const ids = { handle: 'a-1', conversation: input.conversation, call: '0123456789abcdef' };
+    channel.publishModelStart({ type: 'model_start', ...ids, model: 'm' });
+    channel.publishModel({ type: 'model_delta', ...ids, seq: 0, part: 'text', text: 'hi' });
+    expect('thread' in input || 'key' in input).toBe(false);
+    for (const e of seen) expect('thread' in e || ('message' in e && 'thread' in e.message)).toBe(false);
+    expect(JSON.stringify(transcript.calls)).not.toContain('thread');
+  });
+
+  /** Posts agent messages in `conversation` until the harness ends it (the channel's budget is 3 agent posts). */
+  function overBudget(channel: Channel, conversation: string): void {
+    const post = () =>
+      channel.post({ from: 'a-1', kind: 'internal', text: 'x', conversation, parentSpanId: POST_SPAN });
+    for (let i = 0; i < 3; i += 1) post();
+    expect(() => {
+      post();
+    }).toThrow(CallRefused);
+  }
+
+  it('puts the thread on the transcript line of the end the harness made of its conversation, and none on one without a thread (chat step 11, R53)', () => {
+    const threadedEnd = threaded();
+    overBudget(threadedEnd.channel, threadedEnd.input.conversation);
+    const plain = threaded({});
+    overBudget(plain.channel, plain.input.conversation);
+    const ended = (t: { readonly transcript: ReturnType<typeof recordingTranscript> }) =>
+      t.transcript.calls.filter((c) => c[0] === 'conversationEnded').map((c) => c[1]);
+    expect(ended(threadedEnd)).toEqual([
+      expect.objectContaining({ conversation: threadedEnd.input.conversation, user: 'user-1', thread: THREAD }),
+    ]);
+    expect(ended(plain).map((e) => 'thread' in (e as object))).toEqual([false]);
+  });
+
+  it('lists the conversations of a user in a thread, ended or not, and says whether an agent holds a delivery of a user (chat step 11, R53, R55)', () => {
+    const { channel, input, inbox } = threaded();
+    const second = channel.postToConversation({
+      from: 'user-1',
+      kind: 'input',
+      text: 'again',
+      to: 'a-1',
+      thread: THREAD,
+    });
+    const other = channel.postToConversation({
+      from: 'user-1',
+      kind: 'input',
+      text: 'else',
+      to: 'b-1',
+      thread: 'other',
+    });
+    const none = channel.postToConversation({ from: 'user-1', kind: 'input', text: 'bare', to: 'b-1' });
+    overBudget(channel, input.conversation);
+    expect(channel.conversationsOf('user-1', THREAD)).toEqual([input.conversation, second.conversation]);
+    expect(channel.conversationsOf('user-1', 'other')).toEqual([other.conversation]);
+    expect(channel.conversationsOf('user-2', THREAD)).toEqual([]);
+    expect(channel.conversationsOf('user-1', 'absent')).toEqual([]);
+    expect(none.conversation).not.toBe(other.conversation);
+    // a-1 holds the deliveries of user-1's inputs, and b-1 those of the other two; neither holds one of anyone else.
+    expect([channel.holdsDeliveryOf('a-1', 'user-1'), channel.holdsDeliveryOf('b-1', 'user-1')]).toEqual([true, true]);
+    expect([channel.holdsDeliveryOf('a-1', 'user-2'), channel.holdsDeliveryOf('c-9', 'user-1')]).toEqual([
+      false,
+      false,
+    ]);
+    // Acknowledged, a delivery is no longer held: once a-1 has acknowledged both of its inputs it holds nothing of user-1.
+    for (const delivery of box(inbox, 'a-1')) channel.ack('a-1', delivery.deliveryId);
+    expect(channel.holdsDeliveryOf('a-1', 'user-1')).toBe(false);
+    expect(channel.holdsDeliveryOf('b-1', 'user-1')).toBe(true);
+    expect(channel.threadOf(input.conversation)).toEqual({ thread: THREAD });
+    expect(channel.threadOf(none.conversation)).toEqual({});
+    expect(channel.threadOf(null)).toEqual({});
+  });
+
+  it('puts the thread on the events of its conversation’s calls, to the conversation’s watchers and the channel’s, and keeps them for a later watcher', () => {
+    const { channel, input, seen } = threaded();
+    const events: ConversationEvent[] = [];
+    channel.watch(input.conversation, (e) => events.push(e));
+    const ids = { handle: 'a-1', conversation: input.conversation, call: '0123456789abcdef' };
+    const tool = { module: 'm', tool: 'generate' };
+    channel.publishModelStart({ type: 'model_start', ...ids, model: 'm' });
+    channel.publishModel({ type: 'model_delta', ...ids, seq: 0, part: 'text', text: 'hi' });
+    channel.publishModel({ type: 'model_done', ...ids, outcome: 'ok', model: 'm' });
+    channel.publishTool({ type: 'tool_start', ...ids, ...tool, summary: 's', at: AT });
+    channel.publishTool({ type: 'tool_progress', ...ids, ...tool, step: 1, total: 2, elapsedMs: 1, at: AT });
+    expect(channel.openTools().map((e) => [e.type, e.thread])).toEqual([
+      ['tool_start', THREAD],
+      ['tool_progress', THREAD],
+    ]);
+    channel.publishTool({ type: 'tool_done', ...ids, ...tool, at: AT, durationMs: 1, outcome: 'ok' });
+    const types = (list: readonly { readonly type: string }[]) => list.map((e) => e.type);
+    // Everything of the calls, each with the thread; the channel's list also holds the input's own message.
+    const calls = seen.filter((e) => e.type !== 'message');
+    expect(types(calls)).toEqual([
+      'model_start',
+      'model_delta',
+      'model_done',
+      'tool_start',
+      'tool_progress',
+      'tool_done',
+    ]);
+    expect(calls.map((e) => 'thread' in e && e.thread)).toEqual(Array<string>(6).fill(THREAD));
+    // The conversation's watchers have all but the start of a model call, which they never had.
+    expect(types(events)).toEqual(['model_delta', 'model_done', 'tool_start', 'tool_progress', 'tool_done']);
+    expect(events.map((e) => 'thread' in e && e.thread)).toEqual(Array<string>(5).fill(THREAD));
+  });
+
+  it('gives the agent the key with the input and tells nobody else: not the watchers, the transcript, the return, a log record or a later message', () => {
+    const { channel, inbox, input, seen, transcript, logger } = threaded();
+    const delivered = firstDelivery(inbox, 'a-1');
+    expect([delivered.message.key, delivered.message.thread]).toEqual([KEY, THREAD]);
+    // What the post returns, shows the watchers and writes to the transcript, and every log record, are without it.
+    expect('key' in input).toBe(false);
+    const told = JSON.stringify([input, seen, transcript.calls, logger.entries]);
+    expect(told).not.toContain(KEY);
+    expect(told).toContain(THREAD);
+    // The one delivery is the input with the key and nothing else added.
+    expect({ ...delivered.message, key: undefined }).toEqual({ ...input, key: undefined });
+    // Neither a later message of the conversation nor its answer carries it.
+    const reply = channel.post({
+      from: 'a-1',
+      kind: 'output',
+      text: 'done',
+      conversation: input.conversation,
+      parentSpanId: POST_SPAN,
+    });
+    expect('key' in reply).toBe(false);
+  });
+
+  it('refuses a thread or a key on anything but a user’s input, posting nothing', () => {
+    const { channel, input } = threaded();
+    for (const extra of [{ thread: 'x' }, { key: 'y' }]) {
+      const attempt = () =>
+        channel.post({
+          from: 'a-1',
+          kind: 'output',
+          text: 'hi',
+          conversation: input.conversation,
+          parentSpanId: POST_SPAN,
+          ...extra,
+        });
+      expect(attempt).toThrow("only a user's input carries a thread and a key");
+    }
+  });
+
+  it('gives an answer to an ask the conversation’s thread, and no key', () => {
+    const { channel, inbox, input } = threaded();
+    channel.post({
+      from: 'a-1',
+      kind: 'output',
+      text: 'which day?',
+      conversation: input.conversation,
+      asks: true,
+      parentSpanId: POST_SPAN,
+    });
+    const answer = channel.answer({ from: 'user-1', conversation: input.conversation, text: 'Tuesday' });
+    expect([answer.thread, 'key' in answer]).toEqual([THREAD, false]);
+    expect(box(inbox, 'a-1').map((d) => d.message.key)).toEqual([KEY, undefined]);
   });
 });

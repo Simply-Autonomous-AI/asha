@@ -1,4 +1,4 @@
-// The decision model's in-use files and the orphan sweep (docs/plans/decider-tool.md R6, R7a), and the layout's
+// The decision model's in-use files and the orphan sweep (docs/plans/archive/decider-tool.md R6, R7a), and the layout's
 // presence check (R15a, layout.ts and contract.ts): the sweep stops a dead daemon's still-running decider, leaves a
 // live daemon's file alone, rides out another home's sweep having taken a dead file first (the s2 review's
 // R1-DESIGN-005), and the presence check names the missing parts, a link whose target is gone first. Every sweep test

@@ -1,4 +1,4 @@
-// TEST-ONLY DAEMON ENTRY — docs/plans/film-crew.md R52's fx-k, decision 63; docs/plans/model-training-team.md A31's
+// TEST-ONLY DAEMON ENTRY — docs/plans/archive/film-crew.md R52's fx-k, decision 63; docs/plans/archive/model-training-team.md A31's
 // `preparation` (D307). Never compiled into dist (tsconfig.build.json takes no tests/), never shipped, never run by
 // ./asha. Named for its first seam, the disk reading; it carries a second, the dataset host.
 //

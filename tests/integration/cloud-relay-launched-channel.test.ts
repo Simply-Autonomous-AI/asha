@@ -7,10 +7,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { AGREEMENT_NUMBER, storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import type { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { LoopbackControl } from '../../src/daemon/cloud/channel-control.js';
 import { ChannelRelay } from '../../src/daemon/cloud/channel-relay.js';
-import { AGREEMENT_NUMBER, type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
+import { type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
 import type { ChannelAction } from '../../src/daemon/cloud/channel-frames.js';
 import type { HostFrame } from '../../src/daemon/cloud/relay-frames.js';
 import type { AgentSummary } from '../../src/shared/protocol.js';
@@ -23,7 +24,7 @@ const OTHER = 'chat';
 const SETTINGS: ChannelSettings = {
   hostId: 'h',
   mode: 'on',
-  agreement: { number: AGREEMENT_NUMBER, at: '2026-12-08T10:00:00.000Z', how: 'terminal' },
+  agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-12-08T10:00:00.000Z', how: 'terminal' },
   user: 'alice',
 };
 /** How long the test waits for a reply to cross the real routes: far over a loopback request's milliseconds. */
@@ -57,7 +58,7 @@ async function until<T>(what: string, ready: () => T | undefined, deadline = Dat
 /** A `ch_action` on the one session, then its `ch_reply`. */
 async function act(id: number, action: ChannelAction): Promise<Record<string, unknown>> {
   relay.heard('s1');
-  relay.frame('s1', { kind: 'ch_action', id, action });
+  relay.frame('s1', { kind: 'ch_action', id, action }, id);
   return until(`the ch_reply to action ${String(id)}`, () =>
     sent.find((frame) => frame['k'] === 'ch_reply' && frame['id'] === id),
   );
@@ -107,6 +108,15 @@ beforeEach(async () => {
     history: () => Promise.resolve([]),
     secrets: () => [],
     consequential: () => false,
+    access: {
+      loginUser: 'local-user',
+      hasApi: () => false,
+      minted: () => [],
+      changed: () => undefined,
+      left: () => undefined,
+      sharing: () => true,
+      writes: () => undefined,
+    },
     started: new MemoryStarted(),
     lastAt: () => null,
     telemetry: () => true,
@@ -117,6 +127,7 @@ beforeEach(async () => {
     sid: 's1',
     cal: 'cal-s1',
     role: 'owner',
+    waiting: () => 0,
     send: (frame: HostFrame) => {
       if (!('body' in frame)) throw new Error('not a channel frame');
       sent.push({ k: frame.kind, ...frame.body });

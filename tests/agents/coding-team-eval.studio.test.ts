@@ -1,4 +1,4 @@
-// The coding team's eval (docs/plans/coding-team.md R30; A30), run once per rung on the studio through asha's own
+// The coding team's eval (docs/plans/archive/coding-team.md R30; A30), run once per rung on the studio through asha's own
 // model server: CODING_TEAM_RUNG=<model> npx vitest run --config vitest.studio.config.mts
 // tests/agents/coding-team-eval.studio.test.ts. The plan named tests/eval/coding-team.test.ts under
 // vitest.eval.config.mts; the gate's eval step runs every file of that config (tools/gate/steps.mts), and R30 keeps the

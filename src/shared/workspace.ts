@@ -1,4 +1,4 @@
-// The coding team's install route (docs/plans/coding-team.md R36; the build notes' "Types and keys"): what the folder
+// The coding team's install route (docs/plans/archive/coding-team.md R36; the build notes' "Types and keys"): what the folder
 // member asks the daemon for, once a run, by `POST /agent/v1/workspace/install`, and what the daemon answers. The
 // request names a manager and the manifest and lock files it reads, never an argument list: the harness holds those.
 // The rule for the files is the profile's (images/coding-team-director/src/profile.ts reads its install with it), so

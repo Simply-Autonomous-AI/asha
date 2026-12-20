@@ -1,7 +1,7 @@
 // The daemons a test run starts end with it (docs/plans/archive/idle-shutdown.md R6, A6): TEST_DAEMON_ENV holds R6's values,
 // which the CLI accepts, and every agent-suite and eval file that gives ./asha a home of its own spreads it into that
 // command's environment — so a new suite or eval cannot forget it. The files the public export leaves out, the film
-// crew's suite support, are tests/unit/test-daemons-tree.test.ts's (docs/plans/oss-release.md R12; the owner's answer to
+// crew's suite support, are tests/unit/test-daemons-tree.test.ts's (docs/plans/archive/oss-release.md R12; the owner's answer to
 // oss-0-2-8-film-crew).
 
 import { readFileSync, readdirSync } from 'node:fs';

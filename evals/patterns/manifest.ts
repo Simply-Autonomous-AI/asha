@@ -1,7 +1,7 @@
-// The demo manifest (docs/plans/orchestration-patterns.md R11(a)):
+// The demo manifest (docs/plans/archive/orchestration-patterns.md R11(a)):
 // tests/agents/patterns/demos.json lists every built pattern demo exactly
 // once, as a closed object {"pattern", "team", "page", "suite"}, and every
-// built product-team demo (docs/plans/nonneural-3d-modeler.md R21) the same way, its
+// built product-team demo (docs/plans/archive/nonneural-3d-modeler.md R21) the same way, its
 // team a pack under modules/ and its further suite files, when it has them, in
 // "extraSuites". The report's pattern sections (R10), the page test (A1), the
 // coverage test (A12) and the team test (A13) read it; a demo is listed once it

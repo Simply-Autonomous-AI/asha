@@ -1,4 +1,4 @@
-// The coding team's eval, each run's score as soon as that run ends (docs/plans/coding-team.md A30; the lead,
+// The coding team's eval, each run's score as soon as that run ends (docs/plans/archive/coding-team.md A30; the lead,
 // 2026-11-28): vitest prints a case's pass or fail only when the whole file ends, about seven hours into the eval, so
 // tests/agents/coding-team-eval.studio.test.ts appends one line a run to CODING_TEAM_EVAL_PROGRESS, flushed before the
 // next run starts, which the studio's guard (evals/probes/coding-team-2026-11-28/studio/a30guard.sh) reads. Two lines:

@@ -1,4 +1,4 @@
-// The run's facts, read at the director's start (docs/plans/model-training-team.md R9, R16, R18, R25, R33; the plan's
+// The run's facts, read at the director's start (docs/plans/archive/model-training-team.md R9, R16, R18, R25, R33; the plan's
 // Answered 55, the lead's call under the owner's 2026-11-26 instruction): the turns are built over the pack's base
 // profile, its profiles' ids, which of its commands are resumable, the `train` block's defaults, the served base's peak,
 // the base's licence and `licences/compatible.json` — none of which the director's image holds, since the twin and the

@@ -1102,7 +1102,7 @@ describe('inline previews of returned images (3d-modeler R18, A16)', () => {
   });
 });
 
-describe('a returned sound, played in its own player (docs/plans/film-crew.md R26)', () => {
+describe('a returned sound, played in its own player (docs/plans/archive/film-crew.md R26)', () => {
   it('plays a .wav as <audio controls preload="metadata"> on an object URL typed audio/wav, revoked with the message', async () => {
     const p = previews();
     const { chat, root, entries } = previewThread(p.loader);
@@ -1164,7 +1164,7 @@ describe('a returned sound, played in its own player (docs/plans/film-crew.md R2
   });
 });
 
-describe('a returned document, drawn as text, and an older bubble shown again (docs/plans/film-crew.md R26, A6)', () => {
+describe('a returned document, drawn as text, and an older bubble shown again (docs/plans/archive/film-crew.md R26, A6)', () => {
   /** A loader that answers each file's bytes from `contents` by name, and counts what it was asked and what it made. */
   function documents(contents: Readonly<Record<string, string>>) {
     const loaded: string[] = [];
@@ -1461,10 +1461,12 @@ describe('a Download button on every returned file (3d-modeler R18, A16)', () =>
   });
 });
 
-describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () => {
+describe("a user's attachments (docs/plans/archive/image-generation.md R20, A15)", () => {
   const UPLOAD = '/channel/upload-0123456789abcdef';
+  /** A stand-in for a file's sha256, by its name: what the page sent and the message's attachment are matched by. */
+  const shaOf = (name: string): string => `sha-${name}`;
   /** An attachment at `<UPLOAD>/<name>`, as the watch stream carries it on a user's input. */
-  const attachment = (name: string, size = name.length) => ({ path: `${UPLOAD}/${name}`, size, sha256: 'ab' });
+  const attachment = (name: string, size = name.length) => ({ path: `${UPLOAD}/${name}`, size, sha256: shaOf(name) });
   /** A user's input from `ann`, its attachments `names`. */
   const input = (names: readonly string[], id = 'in-1'): ConversationMessage =>
     said({ id, from: 'ann', kind: 'input', text: 'edit this', attachments: names.map((n) => attachment(n)) });
@@ -1494,9 +1496,9 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
   it("draws each PNG or JPEG the page sent from its own bytes, typed by its extension, beside every attachment's line; one it does not hold — replayed — is its line alone", () => {
     const s = source();
     const { chat, entries } = previewThread(s.loader);
-    chat.sent(`${UPLOAD}/cat.png`, new File(['cat'], 'cat.png'));
-    chat.sent(`${UPLOAD}/dog.JPG`, new File(['dog'], 'dog.JPG'));
-    chat.sent(`${UPLOAD}/notes.txt`, new File(['notes'], 'notes.txt'));
+    chat.sent(shaOf('cat.png'), new File(['cat'], 'cat.png'));
+    chat.sent(shaOf('dog.JPG'), new File(['dog'], 'dog.JPG'));
+    chat.sent(shaOf('notes.txt'), new File(['notes'], 'notes.txt'));
     chat.message(input(['cat.png', 'dog.JPG', 'notes.txt', 'old.png']));
     expect(entries().map(shown)).toEqual([
       'article.chat-msg.from-user header span.who"ann → everyone" time"12:34:56Z" p.text"edit this" p.file-line.attachment"cat.png (7 bytes)" p.file-line.attachment"dog.JPG (7 bytes)" p.file-line.attachment"notes.txt (9 bytes)" p.file-line.attachment"old.png (7 bytes)" a.preview-link img.preview"" a.preview-link img.preview""',
@@ -1532,7 +1534,7 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
   it('plays a video the page sent in its bubble, its link under it, typed by its extension; trimmed or cleared, both go and the URL is revoked (video-generation R20 as amended)', () => {
     const s = source();
     const { chat, root, entries } = previewThread(s.loader);
-    chat.sent(`${UPLOAD}/walk.mp4`, new File(['walk'], 'walk.mp4'));
+    chat.sent(shaOf('walk.mp4'), new File(['walk'], 'walk.mp4'));
     chat.message(input(['walk.mp4'], 'in-1'));
     const box = (): [string, string, (string | null)[]][] =>
       root
@@ -1555,7 +1557,7 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
     ]);
     // Ten newer messages with a held still each trim the first: its box goes and its URL is revoked, its line stays.
     for (let n = 2; n <= MAX_PREVIEW_MESSAGES + 1; n += 1) {
-      chat.sent(`${UPLOAD}/p${String(n)}.png`, new File(['p'], `p${String(n)}.png`));
+      chat.sent(shaOf(`p${String(n)}.png`), new File(['p'], `p${String(n)}.png`));
       chat.message(input([`p${String(n)}.png`], `in-${String(n)}`));
     }
     expect([box(), s.revoked, present(entries()[0], 'the first bubble').children.map((c) => c.className)]).toEqual([
@@ -1564,7 +1566,7 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
       ['', 'text', 'file-line attachment'],
     ]);
     // A sent video's box goes on clear too.
-    chat.sent(`${UPLOAD}/run.webm`, new File(['run'], 'run.webm'));
+    chat.sent(shaOf('run.webm'), new File(['run'], 'run.webm'));
     chat.message(input(['run.webm'], 'in-12'));
     const before = box().length;
     chat.clear();
@@ -1579,11 +1581,11 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
   it('forgets a held file once its bubble shows it, and every held file when the thread clears: shown again, it is its line alone', () => {
     const s = source();
     const { chat, images, entries } = previewThread(s.loader);
-    chat.sent(`${UPLOAD}/a.png`, new File(['a'], 'a.png'));
+    chat.sent(shaOf('a.png'), new File(['a'], 'a.png'));
     chat.message(input(['a.png'], 'in-1'));
     chat.message(input(['a.png'], 'in-2'));
     const shownTwice = [images().map((i) => i.getAttribute('src')), entries().length];
-    chat.sent(`${UPLOAD}/b.png`, new File(['b'], 'b.png'));
+    chat.sent(shaOf('b.png'), new File(['b'], 'b.png'));
     chat.clear();
     chat.message(input(['b.png'], 'in-3'));
     expect([shownTwice, images(), entries().map(shown), s.created, s.revoked]).toEqual([
@@ -1602,7 +1604,7 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
     const s = source();
     const { chat, entries } = previewThread(s.loader);
     for (let n = 1; n <= MAX_PREVIEW_MESSAGES + 1; n += 1) {
-      chat.sent(`${UPLOAD}/p${String(n)}.png`, new File(['p'], `p${String(n)}.png`));
+      chat.sent(shaOf(`p${String(n)}.png`), new File(['p'], `p${String(n)}.png`));
       chat.message(input([`p${String(n)}.png`], `in-${String(n)}`));
     }
     const attachedShown = (entry: FakeElement): [string[], (string | null)[]] => [
@@ -1626,7 +1628,7 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
     const s = source();
     const { chat, images, entries } = previewThread(s.loader);
     const names = Array.from({ length: MAX_INLINE_PREVIEWS + 1 }, (_, i) => `i${String(i)}.png`);
-    for (const name of names) chat.sent(`${UPLOAD}/${name}`, new File(['i'], name));
+    for (const name of names) chat.sent(shaOf(name), new File(['i'], name));
     chat.message(input(names));
     expect([
       images().length,
@@ -1636,7 +1638,7 @@ describe("a user's attachments (docs/plans/image-generation.md R20, A15)", () =>
 
   it('a thread with no file source lists the attachment lines only, a held image too', () => {
     const { chat, entries } = thread();
-    chat.sent(`${UPLOAD}/cat.png`, new File(['cat'], 'cat.png'));
+    chat.sent(shaOf('cat.png'), new File(['cat'], 'cat.png'));
     chat.message(input(['cat.png']));
     expect(entries().map(shown)).toEqual([
       'article.chat-msg.from-user header span.who"ann → everyone" time"12:34:56Z" p.text"edit this" p.file-line.attachment"cat.png (7 bytes)"',

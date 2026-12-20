@@ -1,4 +1,4 @@
-// The agent test report's pattern sections (docs/plans/orchestration-patterns.md
+// The agent test report's pattern sections (docs/plans/archive/orchestration-patterns.md
 // R10): one section per pattern page, docs/patterns/pNN-<slug>.md, with the
 // anchor #pattern-pNN — the pattern's name, links to its page and its team
 // folder, each scenario's proof as a checklist of claim and evidence, every

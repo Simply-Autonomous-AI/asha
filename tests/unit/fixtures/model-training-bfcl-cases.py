@@ -1,5 +1,5 @@
 # Makes tests/unit/fixtures/model-training-bfcl-cases.jsonl, the function-calling checker's cases from the benchmark's
-# own data, each with the verdict of the benchmark's own checker (docs/plans/model-training-team.md Answered 88). Not
+# own data, each with the verdict of the benchmark's own checker (docs/plans/archive/model-training-team.md Answered 88). Not
 # part of any suite: it runs once, by hand, in an environment holding the `bfcl-eval` package installed from
 # ShishirPatil/gorilla at commit f7cf7359b7ac615a0b294831c5ba2bc95ee4a000 (the commit the pack's ast_checker.py is
 # ported from), given that package's `bfcl_eval/data` folder:

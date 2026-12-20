@@ -1,4 +1,4 @@
-// The coding team on a rung of its ladder, measured (docs/plans/coding-team.md step 11, the owner's "smaller coding
+// The coding team on a rung of its ladder, measured (docs/plans/archive/coding-team.md step 11, the owner's "smaller coding
 // exercise … to test out the plumbing", Answered 11): three launches of the real pack on the demo repository's "fix the
 // defect" task with `rung=coding:<CODING_TEAM_RUNG>`, on the studio alone, by vitest.studio.config.mts:
 //   CODING_TEAM_RUNG=deepseek-v4.1-flash-1017-ud-q4_k_xl npx vitest run --config vitest.studio.config.mts \

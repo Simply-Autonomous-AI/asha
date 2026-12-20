@@ -102,7 +102,7 @@ class Client implements ModelClient, ChannelClient, BlackboardClient {
   }
   readonly posts: unknown[] = [];
   readonly sent: ChatMessage[][] = [];
-  /** Each chat request's images (docs/plans/nonneural-3d-modeler.md R10), undefined when it carries none. */
+  /** Each chat request's images (docs/plans/archive/nonneural-3d-modeler.md R10), undefined when it carries none. */
   readonly images: (readonly string[] | undefined)[] = [];
   readonly opened: string[] = [];
   readonly acks: string[] = [];
@@ -522,7 +522,7 @@ describe('the /channel start check (R10, A3)', () => {
   });
 });
 
-// docs/plans/model-training-team.md R29: the welcome's spaces reach the file tools, each at /spaces/<name>, the folder
+// docs/plans/archive/model-training-team.md R29: the welcome's spaces reach the file tools, each at /spaces/<name>, the folder
 // its container mounts it at; a welcome naming none leaves every /spaces path outside the roots.
 describe("the welcome's spaces reach the file tools at /spaces/<name> (model-training-team R29)", () => {
   class SpacesClient extends Client {

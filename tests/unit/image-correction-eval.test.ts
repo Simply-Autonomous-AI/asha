@@ -1,5 +1,5 @@
 // The correction loop's members' eval, its cases and its scoring (evals/image-correction/score.ts;
-// docs/plans/image-generation.md R29, R30, R37 (c) as amended 2026-12-07; .qa/investigations/2026-12-07-ufo-placement.md):
+// docs/plans/archive/image-generation.md R29, R30, R37 (c) as amended 2026-12-07; .qa/investigations/2026-12-07-ufo-placement.md):
 // the UFO request's consults exactly as the director writes them — the critic's on b19 beside its source b18 and on
 // b19e beside b19, the writer's instruct and its first correct — the three fixture previews the investigation copied,
 // each by its sha256, and the scoring: a critic answer passes only as REVISE or REDRAW with both placement items not

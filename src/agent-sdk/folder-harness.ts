@@ -46,7 +46,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A team's answer's record folder (docs/plans/coding-team.md R21), kept when the answer carries one. */
+/** A team's answer's record folder (docs/plans/archive/coding-team.md R21), kept when the answer carries one. */
 function recordOf(body: Record<string, unknown>): { readonly record?: string } {
   return typeof body['record'] === 'string' ? { record: body['record'] } : {};
 }
@@ -145,7 +145,7 @@ function stageOf(value: unknown): InstallStage | undefined {
 }
 
 /**
- * A workspace team's director's install (docs/plans/coding-team.md R36): the request posted as JSON with the token,
+ * A workspace team's director's install (docs/plans/archive/coding-team.md R36): the request posted as JSON with the token,
  * waited on for its own bound and ROUTE_MARGIN_MS; both stages' answer, or the route's refusal as data; any other
  * answer a HarnessRequestError.
  */

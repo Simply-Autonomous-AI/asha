@@ -1,13 +1,14 @@
 // A persisted agent's record of accepted, unsaved deliveries (docs/plans/archive/agent-persistence.md R9 (a)): pending.json
 // in its identity's directory, mode 0600. One entry per delivery the channel has accepted for the agent whose
 // checkpoint is not yet promoted, in delivery order; a delivery is made only once its entry is written and synced.
-// The fields are an allow-list — `user` and `text` only for a user's input, which the re-send needs — and nothing
-// else is ever written to it. Writes are whole-file replacements (writePrivateFile) followed by an fsync of the
+// The fields are an allow-list — `user` and `text` only for a user's input, which the re-send needs, with the `thread` and
+// the `key` its sender gave it (chat step 9, R17), which the re-send gives again — and nothing else is ever written to it. Writes are whole-file replacements (writePrivateFile) followed by an fsync of the
 // directory, one at a time in the order the changes were made; an empty record is removed.
 
 import { join } from 'node:path';
 
 import { present } from '../../shared/assert-present.js';
+import { SEND_LABEL, sendLabelProblem } from '../../shared/protocol.js';
 import type { StateFs } from './fs.js';
 
 /** Bounds of one record (R9 (a)): 32 deliveries, and 4 MiB of JSON (four at the daemon's 1 MiB body limit). */
@@ -48,6 +49,17 @@ export interface PendingEntry {
    * (docs/plans/archive/patterns-phase-5.md R1–R3). Only ever `true`; absent otherwise.
    */
   readonly kept?: true;
+  /**
+   * A user's input only, when its sender gave one (chat step 9, R17): the conversation's `thread`, a label of the
+   * application's choosing, which the re-send gives to the new conversation. A record written before it has none and
+   * reads as it did.
+   */
+  readonly thread?: string;
+  /**
+   * A user's input only, when its sender gave one (chat step 9, R17): the `key` the agent was given with it, which the
+   * re-send gives again, so an application can recognise a repeat that arrives after a restart.
+   */
+  readonly key?: string;
 }
 
 const FIELDS = [
@@ -63,6 +75,8 @@ const FIELDS = [
   'text',
   'to',
   'kept',
+  'thread',
+  'key',
 ];
 
 /** pending.json does not read as a record: the store is corrupt, and nothing is guessed from it. */
@@ -93,6 +107,8 @@ export type PendingWrite = { readonly ok: true } | { readonly ok: false; readonl
 export class PendingRecord {
   private list: PendingEntry[];
   private chain: Promise<unknown> = Promise.resolve();
+  /** The last write failed: the file holds what the list no longer does, until a write succeeds (R61). */
+  private unsaved = false;
 
   private constructor(
     private readonly props: PendingRecordProps,
@@ -146,7 +162,8 @@ export class PendingRecord {
 
   /**
    * Removes every entry `drop` selects — asked once per entry, in order, so it may log what it drops — returning
-   * them; writes only when something was removed.
+   * them; writes only when something was removed, so a removal that finds nothing never writes a record whose
+   * agent has since left (`flush` is what writes one a failed write left behind).
    */
   remove(drop: (entry: PendingEntry, index: number) => boolean): {
     readonly removed: readonly PendingEntry[];
@@ -158,6 +175,16 @@ export class PendingRecord {
     if (removed.length === 0) return { removed, written: Promise.resolve({ ok: true }) };
     this.list = kept;
     return { removed, written: this.save() };
+  }
+
+  /**
+   * Resolves once every write queued so far has ended, and writes the record again when the last of them failed: the file
+   * then holds what the list no longer does (chat step 11, R61: an erase repeated after a failed write finishes it).
+   * Nothing is written when the last write succeeded.
+   */
+  async flush(): Promise<PendingWrite> {
+    await this.chain;
+    return this.unsaved ? this.save() : { ok: true };
   }
 
   /**
@@ -202,8 +229,10 @@ export class PendingRecord {
         if (this.list.length === 0) await this.props.fs.remove(this.file);
         else await this.props.fs.replaceFile(this.file, `${JSON.stringify({ entries: this.list })}\n`);
         await this.props.fs.fsyncDir(this.props.dir);
+        this.unsaved = false;
         return { ok: true };
       } catch (error) {
+        this.unsaved = true;
         return { ok: false, error };
       }
     });
@@ -264,7 +293,7 @@ function checkRequiredFields(e: Record<string, unknown>, at: string, file: strin
   }
 }
 
-/** The fields recorded only for a user's input (`user`, `text`, `to`, `kept`): present only when `input` is true. */
+/** The fields recorded only for a user's input (`user`, `text`, `to`, `kept`, `thread`, `key`): present only when `input` is true. */
 function checkInputOnlyFields(e: Record<string, unknown>, at: string, file: string, input: boolean): void {
   for (const key of ['user', 'text']) {
     if (input && typeof e[key] !== 'string')
@@ -276,4 +305,16 @@ function checkInputOnlyFields(e: Record<string, unknown>, at: string, file: stri
   if (!input && 'to' in e) throw new PendingRecordInvalid(file, `${at}.to is recorded only for an input`);
   if ('kept' in e && (e['kept'] !== true || !input))
     throw new PendingRecordInvalid(file, `${at}.kept is recorded only as true, and only on an input`);
+  checkSendLabels(e, at, file, input);
+}
+
+/** A send's `thread` and `key` (chat step 9, R42), when an entry has them: only an input's, each the shared rule's label. */
+function checkSendLabels(e: Record<string, unknown>, at: string, file: string, input: boolean): void {
+  for (const label of ['thread', 'key']) {
+    if (!(label in e)) continue;
+    if (!input) throw new PendingRecordInvalid(file, `${at}.${label} is recorded only for an input`);
+    const value = e[label];
+    if (typeof value !== 'string' || !SEND_LABEL.test(value))
+      throw new PendingRecordInvalid(file, sendLabelProblem(`${at}.${label}`));
+  }
 }

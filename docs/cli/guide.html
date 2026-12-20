@@ -115,11 +115,11 @@
 <span class="l err" data-s="npm">&gt; simplyautonomous-ai-harness@0.1.0 build</span>
 <span class="l err" data-s="npm">&gt; rm -rf dist &amp;&amp; tsc -p tsconfig.build.json</span>
 <span class="l meta" data-s="">[exit 0, 0.9 s]</span></pre>
-</div><p>Before a build, <code>./asha</code> says <code>asha: not built — run `npm install &amp;&amp; npm run build` in … first</code>. To run it from anywhere:</p>
+</div><p>Before a build, <code>./asha</code> says <code>asha: not built — run `npm install &amp;&amp; npm run build` in … first</code>; with a Node other than <code>^24.0.0</code>, or in a checkout whose build is older than its source (after a <code>git pull</code>, say), it says what is wrong and the command to run, and exits <code>1</code> (<a href="index.html#launch-checks">what it checks</a>). To run it from anywhere:</p>
 <div class="term" role="region" aria-label="Optional PATH link">
 <pre><span class="l cmd" data-s="">$ ln -s "$PWD/asha" /usr/local/bin/asha    # optional; the script follows the link back to the repo</span></pre>
 </div><h3 id="brew">Or: run a release</h3>
-<p>A release is the tarball <code>npm run release</code> makes of one tagged commit and its build (<a href="../deployments/index.html#release">Deployments</a>); unpacked, its <code>./asha</code> runs as a checkout's does, with no build. No tap for Homebrew is published, so this guide gives no <code>brew</code> command (<code>docs/plans/oss-release.md</code> R31).</p>
+<p>A release is the tarball <code>npm run release</code> makes of one tagged commit and its build (<a href="../deployments/index.html#release">Deployments</a>); unpacked, its <code>./asha</code> runs as a checkout's does, with no build. No tap for Homebrew is published, so this guide gives no <code>brew</code> command (<code>docs/plans/archive/oss-release.md</code> R31).</p>
 <h3 id="vm">asha's own VM</h3>
 <p>asha runs every container in its own colima profile, <code>asha</code>, and never in colima's <code>default</code>, which mounts your home folder; a process that escaped a container would find no file of yours (<a href="../architecture/index.html#asha-vm">how</a>). You run nothing to get it: the first message makes it (<a href="#one-agent">the note on a missing colima</a>), at <strong>4 CPUs, 9 GiB of memory and a 100 GiB disk</strong> on every machine today. It leaves your current Docker context alone; its own context is <code>colima-asha</code>, so <code>docker --context colima-asha ps</code> shows asha's containers. asha never stops, resizes or deletes it.</p>
 <ul>

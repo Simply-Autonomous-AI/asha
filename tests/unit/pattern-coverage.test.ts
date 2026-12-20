@@ -1,12 +1,12 @@
-// The pattern demos' coverage is kept current (docs/plans/orchestration-patterns.md
+// The pattern demos' coverage is kept current (docs/plans/archive/orchestration-patterns.md
 // R11(a), R15, A12): the Testing page's table has one row per catalogue pattern,
 // P1–P26; every catalogue demo the manifest lists is built there, and every
-// product-team demo whose page says built is listed (docs/plans/nonneural-3d-modeler.md
+// product-team demo whose page says built is listed (docs/plans/archive/nonneural-3d-modeler.md
 // R21); and the manifest itself is a closed list, each pattern once, its page,
 // suites and team present — a product-team demo's team a pack under modules/. That
 // each row's scenario ids are those the plan's #demos subsection lists is
 // pattern-coverage-plan.test.ts's, which stays with the plans in the internal
-// repository (docs/plans/oss-release.md R2, R12). A studio-only page whose studio file
+// repository (docs/plans/archive/oss-release.md R2, R12). A studio-only page whose studio file
 // the public export leaves out (D3's and D4's, the film crew's since the owner's answer
 // to oss-0-2-8-film-crew) is pattern-coverage-tree.test.ts's (R12).
 
@@ -34,7 +34,7 @@ import { ROOT } from '../helpers/pattern-spec.js';
 /**
  * docs/patterns/' product-team demo pages (`dNN-<slug>.md`, 3d-modeler R21), by file name, with their text: those
  * whose studio file, tests/studio/<page slug>.studio.test.ts, the public export ships, so the published clone checks
- * the pages it can (the rest are tests/unit/pattern-coverage-tree.test.ts's; docs/plans/oss-release.md R12).
+ * the pages it can (the rest are tests/unit/pattern-coverage-tree.test.ts's; docs/plans/archive/oss-release.md R12).
  */
 function productPages(): ReadonlyMap<string, string> {
   return new Map(

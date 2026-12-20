@@ -1,4 +1,4 @@
-// The model training pack's `parity` block's refusals before it loads anything (docs/plans/model-training-team.md R10;
+// The model training pack's `parity` block's refusals before it loads anything (docs/plans/archive/model-training-team.md R10;
 // its build notes "A base's profile"; Answered 91): a profile with no fused count, or LoRA targets that are not module
 // paths, and a base with no folder or no index, each refused naming the base and the field, under the host's Python —
 // no model, no GPU, no package of the `train` environment. The fuse itself is the studio's test,

@@ -1,4 +1,4 @@
-// docs/plans/coding-team.md R8, R32 (A8, A32): a team's workspace and packages volumes, one pair per launch, labelled
+// docs/plans/archive/coding-team.md R8, R32 (A8, A32): a team's workspace and packages volumes, one pair per launch, labelled
 // with the home and the run, never a host path, removed when the team's channel stops; `workspace.created` and
 // `workspace.removed` logged once each with their fields.
 import { describe, expect, it } from 'vitest';
@@ -54,7 +54,7 @@ function made(runtime = new FakeVolumes(), random = drawing(RUN, MARK)) {
   return { runtime, logger, volumes: new WorkspaceVolumes({ runtime, logger, homeId: 'home1', random }) };
 }
 
-describe('WorkspaceVolumes (docs/plans/coding-team.md R8, R32; A8, A32)', () => {
+describe('WorkspaceVolumes (docs/plans/archive/coding-team.md R8, R32; A8, A32)', () => {
   it('creates the workspace and packages volumes, each labelled with the home and the run and read back, and logs workspace.created once (workspace)', async () => {
     const { runtime, logger, volumes } = made();
     const run = await volumes.create({ channel: 'general', team: 'coding_team' });

@@ -1,4 +1,4 @@
-# The `review-data` block (docs/plans/model-training-team.md R13, R14; its build notes "The blocks"; Answered 46 and
+# The `review-data` block (docs/plans/archive/model-training-team.md R13, R14; its build notes "The blocks"; Answered 46 and
 # 50): a training set version asked every hostile question of the Pico V3 dataset review gate (blocks/review.py). A
 # row any check holds refuses the job: its reason on stderr names each check by its code and each row by its position,
 # at most five rows of a check, never an id or what a row says (R14 (4)); `out/review.json` holds the counts and the

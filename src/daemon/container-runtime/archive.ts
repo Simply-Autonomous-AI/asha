@@ -7,7 +7,7 @@
 // overwrite and append to them (R3), and each directory entry before its files.
 // It also carries a folder member's base.bundle into /bundle (docs/plans/archive/coding-agent.md R12): one entry, root's at
 // 0444, streamed from the daemon's own file. Its headers are the harness's one tar writer's (src/shared/tar-write.ts,
-// docs/plans/coding-team.md Answered 36), which holds every ustar field.
+// docs/plans/archive/coding-team.md Answered 36), which holds every ustar field.
 
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';

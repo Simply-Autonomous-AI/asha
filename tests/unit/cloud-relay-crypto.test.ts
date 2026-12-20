@@ -279,8 +279,9 @@ describe('the frame registry (R20, R41)', () => {
       ['heartbeat_ack', 'host>tab', 3, 20, 64, 'drop-oldest'],
       ['telemetry', 'host>tab', 3, 10, 3_000, 'drop-oldest'],
     ]);
-    // Every kind a tab sends is open to both roles but an application's request and an upload's frames, the owner's alone
-    // (applications R62, R80).
+    // Every kind a tab sends is open to both roles but an upload's frames, the owner's alone (applications R80); the
+    // application's request was the owner's alone (R62) until an application's own API opened it to the operator too
+    // (the Part 2 list S1).
     expect(
       FRAME_KINDS.filter((each) => each.direction === 'tab>host').map((each) => [each.kind, each.roles?.join()]),
     ).toEqual([
@@ -289,11 +290,14 @@ describe('the frame registry (R20, R41)', () => {
       ['bye', 'owner,operator'],
       ['ch_action', 'owner,operator'],
       ['ch_ack', 'owner,operator'],
+      ['api_req', 'owner,operator'],
+      ['api_cancel', 'owner,operator'],
       ['file_req', 'owner,operator'],
-      ['app_req', 'owner'],
+      ['app_req', 'owner,operator'],
       ['up_s3', 'owner'],
       ['reads', 'owner,operator'],
       ['trace', 'owner,operator'],
+      ['again', 'owner,operator'],
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });

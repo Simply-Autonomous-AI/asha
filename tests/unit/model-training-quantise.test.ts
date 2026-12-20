@@ -1,4 +1,4 @@
-// The model training pack's `quantise` block's refusals before it converts anything (docs/plans/model-training-team.md
+// The model training pack's `quantise` block's refusals before it converts anything (docs/plans/archive/model-training-team.md
 // R16, R26): both or neither of its two sources, a source job that left no fused model, no tools from the daemon, and
 // tools of two engines' folders, each refused naming what is wrong, under the host's Python. The conversion itself is
 // the studio's test, tests/train/model-training-quantise.test.ts.

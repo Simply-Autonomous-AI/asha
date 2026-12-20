@@ -36,12 +36,13 @@ import {
   type HostFrame,
 } from '../../src/daemon/cloud/relay-frames.js';
 import { relayKeys } from '../../src/daemon/cloud/relay-notice.js';
-import { HostSessions, type CloseReason } from '../../src/daemon/cloud/relay-sessions.js';
-import type { SocketLike } from '../../src/daemon/cloud/relay-socket.js';
+import { BYES_WAIT_MS, HostSessions, type CloseReason } from '../../src/daemon/cloud/relay-sessions.js';
+import { LATE_DELIVERY_MS, type SocketLike } from '../../src/daemon/cloud/relay-socket.js';
 import type { RelayStatus } from '../../src/daemon/cloud/relay-settings.js';
 import { Relay } from '../../src/daemon/cloud/relay.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { taken } from '../helpers/publish-taken.js';
 
 const MODULUS_BITS = 2048;
 /** A 40-character hex id (an account, a caller) and a 32-character one (a host, a session), as pairs. */
@@ -120,7 +121,7 @@ describe('the `host_bye` kind (R54)', () => {
     expect(FRAME_KINDS.filter((each) => each.kind === 'host_bye')).toHaveLength(1);
     // Last of the kinds before the console's two (docs/plans/archive/console-live-fields.md R5), the applications' two (R62) and
     // the upload's one (the web plan direct-uploads.md R3).
-    expect(FRAME_KINDS.slice(-9, -3).map((each) => each.kind)).toEqual([
+    expect(FRAME_KINDS.slice(-10, -4).map((each) => each.kind)).toEqual([
       'host_bye',
       'apps',
       'app_job',
@@ -131,12 +132,13 @@ describe('the `host_bye` kind (R54)', () => {
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 
-  it('has a closed set of three reasons, each written as exactly `{k, why}`', () => {
-    expect(HOST_BYE_REASONS).toEqual(['end', 'sharing-off', 'replaced']);
+  it('has a closed set of four reasons, each written as exactly `{k, why}`', () => {
+    expect(HOST_BYE_REASONS).toEqual(['end', 'sharing-off', 'replaced', 'stopping']);
     expect(HOST_BYE_REASONS.map((why) => writeHostFrame({ kind: 'host_bye', why }).toString('utf8'))).toEqual([
       '{"k":"host_bye","why":"end"}',
       '{"k":"host_bye","why":"sharing-off"}',
       '{"k":"host_bye","why":"replaced"}',
+      '{"k":"host_bye","why":"stopping"}',
     ]);
   });
 
@@ -172,7 +174,9 @@ interface World {
   /** Every frame queued and every lane taken out, in the order it happened: `send:<lane>:<kind>`, `remove:<lane>`. */
   readonly log: string[];
   /** The lanes' own `stop`, by lane number, as the scheduler would call it. */
-  readonly stops: Map<number, (code: 'capped' | 'queue_full') => void>;
+  readonly stops: Map<number, (code: 'capped' | 'queue_full' | 'unauthorized') => void>;
+  /** AppSync answers for a frame sent, as the scheduler tells its lane. */
+  settle(sent: Sent | undefined): void;
   readonly capped: { asked: number };
   readonly unsubscribed: string[];
   readonly timers: { readonly ms: number; readonly run: () => void }[];
@@ -193,6 +197,7 @@ function world(): World {
   const removed: number[] = [];
   const log: string[] = [];
   const stops: World['stops'] = new Map();
+  const settles = new Map<number, (events: readonly string[]) => void>();
   const capped = { asked: 0 };
   const unsubscribed: string[] = [];
   const timers: { ms: number; run: () => void }[] = [];
@@ -230,12 +235,14 @@ function world(): World {
       stops.set(number, (code) => {
         lane.stop(code);
       });
+      settles.set(number, (events) => lane.settled?.(events));
       return {
         enqueue: (kind, event) => {
           sent.push({ lane: number, channel: lane.channel, kind: kind.kind, event });
           log.push(`send:${String(number)}:${kind.kind}`);
           return true;
         },
+        waiting: () => 0,
         remove: () => {
           removed.push(number);
           log.push(`remove:${String(number)}`);
@@ -264,6 +271,9 @@ function world(): World {
     removed,
     log,
     stops,
+    settle: (each) => {
+      if (each !== undefined) settles.get(each.lane)?.([each.event]);
+    },
     capped,
     unsubscribed,
     timers,
@@ -487,6 +497,67 @@ describe('a session the host closes says why, once, sealed for that session alon
     expect(made.sessions.size).toBe(0);
   });
 
+  it('the daemon stopping: `stopping` to every open console session, the owner’s and a shared one, and the stop waits for AppSync to take each (the web plan live-resilience R25)', async () => {
+    const made = world();
+    const owner = await made.open(1, OWNER);
+    const guest = await made.open(2, GUEST);
+    made.sessions.closeAll('stopping');
+    expect(made.sessions.size).toBe(0);
+    expect([made.byes(1, owner), made.byes(2, guest)].map((each) => each.filter((bye) => bye !== undefined))).toEqual([
+      [{ k: 'host_bye', why: 'stopping' }],
+      [{ k: 'host_bye', why: 'stopping' }],
+    ]);
+    let said = false;
+    const waiting = made.sessions.byesSaid().then(() => {
+      said = true;
+    });
+    const byes = made.sent.filter((each) => each.kind === 'host_bye');
+    made.settle(byes[0]);
+    await settle();
+    expect(said).toBe(false);
+    made.settle(byes[1]);
+    await waiting;
+    // With none on its way there is nothing to wait for.
+    await made.sessions.byesSaid();
+  });
+
+  it('a daemon that stops starts no session more: a ring in its last 2 s is dropped, and its page hears nothing (the review, L3)', async () => {
+    const made = world();
+    await made.open(1, OWNER);
+    made.sessions.closeAll('stopping');
+    const before = made.sent.length;
+    await made.sessions.ring({
+      knd: 'ring',
+      jti: 'late',
+      sid: sidOf(9),
+      cal: OWNER,
+      srol: 'owner',
+      tpk: newHostSessionKey().publicKey,
+      exp: NOW_SECONDS + RING_SECONDS,
+    });
+    expect([made.sessions.size, made.sent.length - before, made.sessions.counts.get('stopping')]).toEqual([0, 0, 1]);
+  });
+
+  it('a stop waits 2 s at most for a bye AppSync does not answer, and not at all for one it refused', async () => {
+    const made = world();
+    await made.open(1, OWNER);
+    made.sessions.closeAll('stopping');
+    const waiting = made.sessions.byesSaid();
+    made.timers
+      .filter((each) => each.ms === BYES_WAIT_MS)
+      .forEach((each) => {
+        each.run();
+      });
+    await waiting;
+    const refused = world();
+    await refused.open(1, OWNER);
+    refused.sessions.closeAll('stopping');
+    const last = refused.sent.at(-1);
+    refused.stops.get(last?.lane ?? 0)?.('unauthorized');
+    await refused.sessions.byesSaid();
+    expect(BYES_WAIT_MS).toBe(2_000);
+  });
+
   it('names a reason for exactly the closes the plan lists', () => {
     const said: Record<CloseReason, string | null> = {
       end: 'end',
@@ -504,6 +575,7 @@ describe('a session the host closes says why, once, sealed for that session alon
       flooded: null,
       'frame-failed': null,
       closed: null,
+      stopping: 'stopping',
     };
     expect(
       Object.fromEntries(Object.keys(said).map((each) => [each, HostSessions.byeFor(each as CloseReason)])),
@@ -551,7 +623,8 @@ class FakeAppSync implements SocketLike {
     const id = message['id'];
     if (message['type'] === 'connection_init') this.say({ type: 'connection_ack', connectionTimeoutMs: KEEP_ALIVE_MS });
     if (message['type'] === 'subscribe') this.say({ type: 'subscribe_success', id });
-    if (message['type'] === 'publish') this.say({ type: 'publish_success', id, successful: [], failed: [] });
+    if (message['type'] === 'publish')
+      this.say({ type: 'publish_success', id, successful: taken(message), failed: [] });
   }
   close(): void {
     this.readyState = SOCKET_CLOSED;
@@ -842,11 +915,15 @@ describe("an `end` of one caller takes it out of the host's shared-with list at 
     await bell(endNotice(JTI.real, { scp: 'cal', cal: GUEST }));
     expect(relay.grants.map((each) => each.cal)).toEqual([OTHER_GUEST]);
     expect(mint.asked).toBe(asked);
-    // Of the timers the `end` set, one waits out the floor: the clock has not moved since the renewal, so all 10 s.
+    // Of the timers the `end` set, one waits out the floor: the clock has not moved since the renewal, so all 10 s. The
+    // other of 10 s ends the closed session's `in` late window (relay-socket.ts LATE_DELIVERY_MS), the same length.
+    expect(LATE_DELIVERY_MS).toBe(GRANTS_FLOOR_MS);
     const later = timers.slice(scheduled).filter((each) => each.ms === GRANTS_FLOOR_MS);
-    expect(later).toHaveLength(1);
+    expect(later).toHaveLength(2);
     advance(GRANTS_FLOOR_MS);
-    later[0]?.run();
+    later.forEach((each) => {
+      each.run();
+    });
     await settle();
     expect(mint.asked).toBe(asked + 1);
     expect(events).toEqual(['begin', 'release']);

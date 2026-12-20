@@ -1,4 +1,4 @@
-// The director's real ports (docs/plans/coding-team.md R4, R12–R17, R21, R33): what protocol.ts's run is given in the
+// The director's real ports (docs/plans/archive/coding-team.md R4, R12–R17, R21, R33): what protocol.ts's run is given in the
 // container. Git through the director's list (git.ts), commands of record through runCommandOfRecord with the ignored
 // paths equalized before and the tree restored after (R13), R14's session check, a member's consult awaited until its
 // gather and its answer taken (Consults, takeAnswer), the record written by exclusive create under /director/record/,

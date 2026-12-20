@@ -1,4 +1,4 @@
-# The `import-rows` block (docs/plans/model-training-team.md R2, R13, R36; its build notes "The blocks" and "The
+# The `import-rows` block (docs/plans/archive/model-training-team.md R2, R13, R36; its build notes "The blocks" and "The
 # vocabulary of a change"; Answered 46, 50, 56 and 70): the training rows of a run, one version at a time. A version is
 # `out/rows.jsonl`, one row a line in the order of the set, and `out/manifest.json`; the result reports the version's
 # row count and tokens, by the base's tokenizer, and the count of each shape added, removed and replaced (blocks/rows.py),

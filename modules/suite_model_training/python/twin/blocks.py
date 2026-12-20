@@ -1,4 +1,4 @@
-# The model training twin's blocks (docs/plans/model-training-team.md, its build notes "Tests and the twin"; Answered
+# The model training twin's blocks (docs/plans/archive/model-training-team.md, its build notes "Tests and the twin"; Answered
 # 33, 61 and 62): one job entry for every block command, the standard library alone, so its lock pins nothing. The
 # daemon runs it as resource-scheduler R17 says:
 #

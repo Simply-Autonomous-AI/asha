@@ -1,7 +1,7 @@
-// The laddered fixture pack of the ladder tests (docs/plans/image-generation.md R2–R6): two laddered commands in one
+// The laddered fixture pack of the ladder tests (docs/plans/archive/image-generation.md R2–R6): two laddered commands in one
 // host environment, as a manifest writes it and parsed, and a pack folder whose team names three local models and a
 // provider's. Shared by tests/unit/ladder.test.ts and its internal twin tests/unit/ladder-tree.test.ts, whose one case
-// takes a catalogue entry of the repository's image_generation pack as its template (docs/plans/oss-release.md R12).
+// takes a catalogue entry of the repository's image_generation pack as its template (docs/plans/archive/oss-release.md R12).
 
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';

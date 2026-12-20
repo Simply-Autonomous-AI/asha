@@ -1,4 +1,4 @@
-// Each agent's colour in the portal (docs/plans/portal-agent-activity.md R2): one of portal.css's AGENT_COLOURS custom
+// Each agent's colour in the portal (docs/plans/archive/portal-agent-activity.md R2): one of portal.css's AGENT_COLOURS custom
 // properties, `--agent-0` … `--agent-11`, given to each member of a channel — the handle less its trailing `-<n>`, so
 // `director-1` and `director-2` share one — by one AgentColours the page makes at its composition root (app.ts) and
 // hands to every view that draws an agent: the watch thread, the Send view and the scene's robots. On one channel, two

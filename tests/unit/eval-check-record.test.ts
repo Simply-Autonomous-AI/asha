@@ -1,4 +1,4 @@
-// R14a of docs/plans/model-ladder.md (the owner's answer (a) to `coding-team-requalify-after-change`, 2026-11-29):
+// R14a of docs/plans/archive/model-ladder.md (the owner's answer (a) to `coding-team-requalify-after-change`, 2026-11-29):
 // the record of a re-qualification check — every case of the eval once, after a team change — written through R14's
 // writer to `<eval>/results/checks/<model>.json`, passing or not, bound to the tree's three listings (A14a).
 

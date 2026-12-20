@@ -1,4 +1,4 @@
-// A host Python venv, from a hash-pinned lock (docs/plans/nonneural-3d-modeler.md R7; docs/plans/decider-tool.md R2): the one
+// A host Python venv, from a hash-pinned lock (docs/plans/archive/nonneural-3d-modeler.md R7; docs/plans/archive/decider-tool.md R2): the one
 // code the harness runs `python -m venv` and `pip install` with, used by the decider's install and by every `host`
 // environment's venv. It runs in the CLI's process, never the daemon's; every part is written to a staging folder and
 // promoted by one rename (the caller's), holding the model cache's lock only around the rename.

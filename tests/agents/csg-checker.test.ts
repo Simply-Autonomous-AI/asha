@@ -1,4 +1,4 @@
-// The modeler_3d checker on the real manifold3d wheel (docs/plans/nonneural-3d-modeler-removal.md R15; A18). The
+// The modeler_3d checker on the real manifold3d wheel (docs/plans/archive/nonneural-3d-modeler-removal.md R15; A18). The
 // checker, modules/modeler_3d/checks/, and its csg lock stay after the retired team that used them, and the
 // Neural 3D Modeler reuses them; its unit test runs export.py under Homebrew's Python against a stand-in for the
 // wheel, so the real geometry is proved here, in the image the installer builds from that lock and checks/.
@@ -253,7 +253,7 @@ interface DetailedRun {
   readonly ms: number;
 }
 
-describe('the exporter’s structural rules on the real wheel (docs/plans/nonneural-3d-modeler.md R26(d); A23(d))', () => {
+describe('the exporter’s structural rules on the real wheel (docs/plans/archive/nonneural-3d-modeler.md R26(d); A23(d))', () => {
   it('the installed image trims overlaps and refuses floating, buried and pinched parts, each with its exact detail', async () => {
     const stdout = await runDriver(STRUCTURE_DRIVER);
     const glue = 'Every part must touch or overlap the part it attaches to';

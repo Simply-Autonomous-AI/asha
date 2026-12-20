@@ -1,9 +1,17 @@
 // The docs renderer (tools/docs/render.mts): Markdown source → HTML page.
 // Plan: docs/plans/archive/markdown-docs.md, acceptance criteria A2–A8.
 
+import { Marked, type Token, type Tokens } from 'marked';
 import { describe, expect, it } from 'vitest';
 
-import { DocsRenderError, parseFrontMatter, renderPage, rewriteHref, slug } from '../../tools/docs/render.mjs';
+import {
+  DocsRenderError,
+  parseFrontMatter,
+  renderPage,
+  rewriteHref,
+  slug,
+  walkTokensSync,
+} from '../../tools/docs/render.mjs';
 
 const TITLES: Record<string, string> = {
   'index.md': 'Root docs',
@@ -60,7 +68,7 @@ describe('front matter (A2)', () => {
     [
       'plans/x.md',
       'title: T\ndescription: D.\nstatus: maybe',
-      'plans/x.md: status "maybe" is not one of draft, ready, in-progress, done',
+      'plans/x.md: status "maybe" is not one of draft, ready, in-progress, done, archived',
     ],
     ['plans/x.md', 'title: T\ndescription: D.', 'plans/x.md: front matter is missing "status"'],
     [
@@ -152,6 +160,13 @@ describe('page chrome (A4)', () => {
     expect(html).toContain(
       '<a href="../x.html#a">open</a> <a href="y.html">sibling</a> <a href="../../../src/a.ts">code</a>',
     );
+  });
+
+  // A plan's record kept once its open work moved to a live plan (the owner, 2026-12-11) reads "archived", in the done
+  // badge's colours: it is closed, and not done.
+  it('renders an archived record with an archived badge', () => {
+    const html = render('plans/archive/x.md', '# Plan\n', { front: 'title: P\ndescription: D.\nstatus: archived' });
+    expect(html).toContain('<p class="facts"><span class="badge done">archived</span></p>');
   });
 
   it.each(['plans/old/x.md', 'plans/archive/a/x.md'])(
@@ -449,5 +464,87 @@ describe('callout edge cases (review, 2026-09-27)', () => {
     expect(render('sec/page.md', '# A\n\n## C\n> [!DECISION] Apache-2.0, 2026-09-27\n')).toContain(
       '<div class="callout decision">\n<p class="callout-title">Apache-2.0, 2026-09-27</p>\n</div>',
     );
+  });
+});
+
+// The token walk (tools/docs/render.mts walkTokensSync): marked's own, without the copying that makes marked's grow with
+// the square of a level's token count; every page's heading ids and rewritten links depend on its order.
+describe('the token walk visits what marked.walkTokens visits, in its order', () => {
+  /** The tokens `walk` is called on, as `type:raw`, in the order it calls it. */
+  const visited = (walk: (cb: (token: Token) => void) => unknown): string[] => {
+    const seen: string[] = [];
+    walk((token) => {
+      seen.push(`${token.type}:${token.raw}`);
+    });
+    return seen;
+  };
+  const DOC = [
+    '# Title with [a link](a.md)',
+    '',
+    '| head [one](h.md) | `two` |',
+    '|---|---|',
+    '| cell [x](c.md) | **bold** |',
+    '| *second* row | [y](d.md) |',
+    '',
+    '- item one',
+    '  - nested [z](n.md)',
+    '    - deeper',
+    '- item two with `code`',
+    '',
+    '> quoted [q](q.md)',
+    '>',
+    '> - in a quote',
+    '',
+    '<div>raw</div>',
+    '',
+    'last ![img](i.svg) paragraph',
+  ].join('\n');
+
+  it('on a heading, a table, nested lists, a quote, raw HTML and an image', () => {
+    const marked = new Marked({ gfm: true });
+    const tokens = marked.lexer(DOC);
+    const theirs = visited((cb) => marked.walkTokens(tokens, cb));
+    const ours = visited((cb) => {
+      walkTokensSync(marked, tokens, cb);
+    });
+    expect(ours).toEqual(theirs);
+    // The walk reached each kind of place a link or a heading can be: table header and cells, list items, a quote.
+    expect(theirs.filter((t) => t.startsWith('link:'))).toHaveLength(6);
+    expect(theirs.filter((t) => t.startsWith('list_item:'))).toHaveLength(5);
+    expect(theirs.length).toBeGreaterThan(40);
+  });
+
+  it('under a token an extension names children of', () => {
+    const marked = new Marked({
+      gfm: true,
+      extensions: [
+        {
+          name: 'box',
+          level: 'block',
+          childTokens: ['inner'],
+          tokenizer(src: string): Tokens.Generic | undefined {
+            const match = /^\[\[(.+)\]\]\n?/.exec(src);
+            if (match === null) return undefined;
+            return { type: 'box', raw: match[0], inner: this.lexer.inlineTokens(match[1] ?? '') };
+          },
+        },
+      ],
+    });
+    const tokens = marked.lexer('[[boxed [link](b.md) and *more*]]\n\nafter\n');
+    const theirs = visited((cb) => marked.walkTokens(tokens, cb));
+    expect(
+      visited((cb) => {
+        walkTokensSync(marked, tokens, cb);
+      }),
+    ).toEqual(theirs);
+    expect(theirs.some((t) => t.startsWith('link:'))).toBe(true);
+  });
+
+  it('and refuses a callback that returns a promise, as the renderer expects every one to be synchronous', () => {
+    const marked = new Marked({ gfm: true });
+    const tokens = marked.lexer('a paragraph\n');
+    expect(() => {
+      walkTokensSync(marked, tokens, () => Promise.resolve());
+    }).toThrow('the docs renderer expects every walkTokens callback to be synchronous');
   });
 });

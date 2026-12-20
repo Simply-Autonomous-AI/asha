@@ -81,11 +81,13 @@ export function regionValues(docs: string): Record<string, string> {
     })
     .filter((p) => p.status !== undefined);
   const done = plans.filter((p) => p.status === 'done').length;
-  const retired = new Set(plans.flatMap((p) => retiredIds(p.text)));
+  const archived = plans.filter((p) => p.status === 'archived').length;
+  // An archived record's Retires line is history: its open work, and the debt that work retires, moved to a live plan.
+  const retired = new Set(plans.filter((p) => p.status !== 'archived').flatMap((p) => retiredIds(p.text)));
   const open = [...statuses].filter(([, s]) => s === 'open').map(([id]) => id);
   return {
     'debt-counts': `${String(count('open'))} open · ${String(count('paid'))} paid · ${String(count('withdrawn'))} withdrawn (${String(statuses.size)} ids)`,
-    'plan-counts': `${String(plans.length)} plans · ${String(done)} done, ${String(plans.length - done)} open`,
+    'plan-counts': `${String(plans.length)} plans · ${String(done)} done, ${String(archived)} archived, ${String(plans.length - done - archived)} open`,
     'open-debt-count': `${String(count('open'))} open debt entries`,
     'debt-planned': links(open.filter((id) => retired.has(id))),
     'debt-unplanned': links(open.filter((id) => !retired.has(id))),

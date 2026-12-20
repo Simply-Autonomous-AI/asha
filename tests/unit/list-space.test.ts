@@ -1,4 +1,4 @@
-// The listing of a channel's file space (docs/plans/film-crew.md R32b; src/daemon/container-runtime/list-space.ts):
+// The listing of a channel's file space (docs/plans/archive/film-crew.md R32b; src/daemon/container-runtime/list-space.ts):
 // - LIST_SPACE_SCRIPT has the sha256 the plan records for it (that it is the plan's script byte for byte is the
 //   internal tests/unit/list-space-plan.test.ts's);
 // - the script itself, run by a real node over a fake `fs` it preloads — no container, no disk — lists a fixture tree in
@@ -205,7 +205,7 @@ const LISTED = [
 
 describe("LIST_SPACE_SCRIPT is the plan's script (film-crew R32b)", () => {
   // That it is the plan's code block byte for byte, and the plan records this hash, reads the plan's text: the internal
-  // tests/unit/list-space-plan.test.ts (the published tree holds no plan; docs/plans/oss-release.md R12).
+  // tests/unit/list-space-plan.test.ts (the published tree holds no plan; docs/plans/archive/oss-release.md R12).
   it('has the sha256 the plan records for it', () => {
     expect(createHash('sha256').update(LIST_SPACE_SCRIPT).digest('hex')).toBe(
       '3f9cbde08ef6c92a48aff026a55602247fe04638f09a46f5221632c3937a766a',

@@ -1,5 +1,5 @@
-// The daemon's channel allowance as a one-process twin case meets it (docs/plans/model-training-team.md R25, A28;
-// docs/plans/film-crew.md R16, R32): the conversation's post budget, the `size` call that raises it and the channel's
+// The daemon's channel allowance as a one-process twin case meets it (docs/plans/archive/model-training-team.md R25, A28;
+// docs/plans/archive/film-crew.md R16, R32): the conversation's post budget, the `size` call that raises it and the channel's
 // space, and the bounds a write-back into the channel or a team space is held to. Each rule is the daemon's own, and
 // no more: an agent post counts one and the post past the budget is refused (`channel/index.ts`
 // `enforcePostBudget`); a consult needs two posts for each addressee, its question and its answer, or is refused

@@ -1,4 +1,4 @@
-// The model-training director's deliveries wired to its turns (docs/plans/model-training-team.md R4, R24, R25, R29,
+// The model-training director's deliveries wired to its turns (docs/plans/archive/model-training-team.md R4, R24, R25, R29,
 // R33; Answered 47, 51 and 53): what a delivery is, what a user's message does, the turns' ports over a fake SDK
 // context and real files in a temporary folder, the run's facts, and R33's routes over a fake fetch. No container,
 // no daemon.

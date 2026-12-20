@@ -1,5 +1,5 @@
 """The image_generation pack's crops: each figure the visual critic located in one image, cut from it at full size
-and scaled, for the continuity reviewer to compare with a character's sheet (docs/plans/film-crew.md R17, R17a).
+and scaled, for the continuity reviewer to compare with a character's sheet (docs/plans/archive/film-crew.md R17, R17a).
 
 Model-free; Pillow only, imported when a function runs. For each figure:
 

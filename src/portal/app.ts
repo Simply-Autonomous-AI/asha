@@ -5,6 +5,7 @@
 
 import { Routes, type HealthResponse } from '../shared/protocol.js';
 import { AgentColours } from './agent-colour.js';
+import { AppsView } from './apps-view.js';
 import { DaemonClient, LEAVING_HOLD_MS, PageLeaving } from './client.js';
 import { byId, show } from './dom.js';
 import { LaunchView } from './launch-view.js';
@@ -15,7 +16,7 @@ import { StatusView } from './status-view.js';
 import { showFailure } from './view.js';
 import { WatchView } from './watch-view.js';
 
-const VIEWS = ['send', 'watch', 'launch', 'status', 'state', 'help'] as const;
+const VIEWS = ['send', 'watch', 'launch', 'apps', 'status', 'state', 'help'] as const;
 type ViewName = (typeof VIEWS)[number];
 
 /** Shows one view and marks its tab. */
@@ -67,6 +68,7 @@ async function main(win: Window): Promise<void> {
   const send = new SendView(win, client, session.user, colours);
   const watch = new WatchView(win, client, session.user, colours);
   const launch = new LaunchView(doc, client);
+  const apps = new AppsView(win, client, session.user);
   const status = new StatusView(win, client);
   const state = new StateView(doc, client);
   // Each view that lists recipes, teams or demos reads them again when it is shown (portal-scene-chat R14, R17); the
@@ -74,6 +76,7 @@ async function main(win: Window): Promise<void> {
   byId(doc, 'tab-send', HTMLButtonElement).addEventListener('click', () => void send.refresh());
   byId(doc, 'tab-watch', HTMLButtonElement).addEventListener('click', () => void watch.shown());
   byId(doc, 'tab-launch', HTMLButtonElement).addEventListener('click', () => void launch.refresh());
+  byId(doc, 'tab-apps', HTMLButtonElement).addEventListener('click', () => void apps.refresh());
   byId(doc, 'tab-status', HTMLButtonElement).addEventListener('click', () => void status.refresh());
   byId(doc, 'tab-state', HTMLButtonElement).addEventListener('click', () => void state.refresh());
   select(doc, 'send');

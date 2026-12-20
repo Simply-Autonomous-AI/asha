@@ -21,7 +21,11 @@ import { ensureHome } from '../shared/paths.js';
 import { DOWNLOAD_IDLE_MS, SERVER_STOP_MS, STREAM_IDLE_MS, UPLOAD_ANSWER_MS } from '../shared/timing.js';
 import type { CliContext } from './commands.js';
 import { pathExists, readLines } from './interactive.js';
-import { shutdownSignals, type SignalSource } from './signals.js';
+import { SYSTEM_DOMAIN, type ServiceHost } from './service-job.js';
+import { restartSignal, shutdownSignals, type SignalSource } from './signals.js';
+
+/** Where launchd finds, at every boot, the jobs an administrator installed. */
+const LAUNCH_DAEMONS = '/Library/LaunchDaemons';
 
 /** The bound on `ps`, which answers at once unless the process table is wedged. */
 const PS_TIMEOUT_MS = 2_000;
@@ -63,6 +67,11 @@ interface CliChild {
   once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
   unref(): void;
   kill(signal: NodeJS.Signals): unknown;
+  /** Its standard input when that is a pipe. */
+  readonly stdin?: {
+    end(text: string): unknown;
+    once(event: 'error', listener: (error: Error) => void): unknown;
+  } | null;
 }
 
 /** node:child_process's spawn and execFile, as the CLI calls them, and node:tty's isatty. */
@@ -155,6 +164,70 @@ export function portalOpener(spawn: CliAdapters['spawn']): CliContext['portal'][
   };
 }
 
+/** ServiceHost's `run`: a command to its end, its output captured, killed and rejected past `timeoutMs`. */
+export function commandRunner(execFile: CliAdapters['execFile']): ServiceHost['run'] {
+  return (command, args, timeoutMs) =>
+    new Promise((resolveRun, reject) => {
+      execFile(command, args, { timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
+        if (error === null) resolveRun({ code: 0, stdout, stderr });
+        else if (typeof error.code === 'number') resolveRun({ code: error.code, stdout, stderr });
+        else {
+          const reason = error.killed === true ? `timed out after ${String(timeoutMs)} ms` : error.message;
+          reject(new Error(`${command} ${args.join(' ')} failed: ${reason}`, { cause: error }));
+        }
+      });
+    });
+}
+
+/**
+ * ServiceHost's `runOnTerminal`: a command whose errors and questions are the person's to see — sudo asks for the
+ * password on the terminal itself, whatever its standard input — its exit code; past `timeoutMs` killed and rejected, or,
+ * given `late`, told of and waited for, the person at the terminal able to end it with Ctrl-C.
+ */
+export function terminalRunner(spawn: CliAdapters['spawn']): ServiceHost['runOnTerminal'] {
+  return async (command, args, timeoutMs, { input, late } = {}) => {
+    const child = spawn(command, args, { stdio: [input === undefined ? 'inherit' : 'pipe', 'ignore', 'inherit'] });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await new Promise<number>((resolveCode, reject) => {
+        child.once('error', reject);
+        child.once('exit', (code, signal) => {
+          if (code === null) reject(new Error(`${command} was ended by ${String(signal)}`));
+          else resolveCode(code);
+        });
+        if (input !== undefined) {
+          const stdin = present(child.stdin, 'the piped standard input');
+          // A command that ended before reading it all (a refused password) is told by its exit code, above.
+          stdin.once('error', () => undefined);
+          stdin.end(input);
+        }
+        timer = setTimeout(() => {
+          if (late !== undefined) {
+            late();
+            return;
+          }
+          child.kill('SIGKILL');
+          reject(new Error(`${command} timed out after ${String(timeoutMs)} ms`));
+        }, timeoutMs);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+/** launchd as `asha --install-service` uses it (docs/plans/archive/persistent-macos.md R7): the system's own domain and folder. */
+function serviceHost(proc: CliProcess, adapters: CliAdapters): ServiceHost {
+  return {
+    domain: SYSTEM_DOMAIN,
+    plistDir: LAUNCH_DAEMONS,
+    user: () => userInfo(),
+    run: commandRunner(adapters.execFile),
+    runOnTerminal: terminalRunner(adapters.spawn),
+    restartSignal: restartSignal(proc),
+  };
+}
+
 /** The CLI's context for this process: everything runCli is given, wired to the process, the files and the adapters. */
 export function cliContext(proc: CliProcess, paths: CliPaths, adapters: CliAdapters): CliContext {
   const { root } = paths;
@@ -226,5 +299,6 @@ export function cliContext(proc: CliProcess, paths: CliPaths, adapters: CliAdapt
     homeDir: () => homedir(),
     pathExists,
     portal: { writeFile: writePrivateFile, open: portalOpener(adapters.spawn) },
+    service: serviceHost(proc, adapters),
   };
 }

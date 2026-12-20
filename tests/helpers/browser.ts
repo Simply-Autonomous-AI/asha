@@ -67,8 +67,10 @@ export function requireBrowser(name: BrowserName, root: string = browsersPath())
 
 const TYPES: Readonly<Record<BrowserName, BrowserType>> = { chromium, firefox };
 
-/** Launches a pinned browser, headless, after checking its executable. */
+/**
+ * Launches a pinned browser, headless, after checking its executable: given inline, the form the launch-site guard in
+ * tests/unit/portal-guards.test.ts requires.
+ */
 export async function launchBrowser(name: BrowserName): Promise<Browser> {
-  const executablePath = requireBrowser(name);
-  return TYPES[name].launch({ headless: true, executablePath });
+  return TYPES[name].launch({ headless: true, executablePath: requireBrowser(name) });
 }

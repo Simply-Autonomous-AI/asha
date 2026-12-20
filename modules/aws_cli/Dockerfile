@@ -1,4 +1,4 @@
-# The AWS CLI v2 as a command plugin (docs/plans/extension-modules.md R27, R28; docs/architecture/modules-aws-cli.md).
+# The AWS CLI v2 as a command plugin (docs/plans/archive/extension-modules.md R27, R28; docs/architecture/modules-aws-cli.md).
 # Built only by the opt-in live check, never by the gate, from the release archive the user downloads and names in
 # the install's archive argument (checked against module.json's sha256 for the VM's architecture); the build reaches
 # no network. No comment line here reads as `# <word>=`, which the installer refuses as a parser directive.

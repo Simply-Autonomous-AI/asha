@@ -95,6 +95,7 @@ const sessions = new HostSessions({
       published.push({ channel: lane.channel, kind: kind.kind, event });
       return true;
     },
+    waiting: () => 0,
     remove: () => {
       calls.push(`remove ${lane.channel}`);
     },
@@ -188,8 +189,8 @@ describe('a kind registered for the owner only (the web plan cloud-connect-shari
   });
 });
 
-describe("an application's request, the owner's kind in the real registry (docs/plans/applications.md R62, A45)", () => {
-  it("drops and counts an operator session's app_req unanswered, and hands the owner's to the channel relay", async () => {
+describe("an application's request, open to both roles in the real registry (docs/plans/archive/applications.md R62, A45; the Part 2 list S1)", () => {
+  it("hands an operator session's app_req and the owner's to the channel relay, which refuses the operator's (channel-relay.ts, appRequest)", async () => {
     const ownerSid = '7a'.repeat(16);
     const operatorSid = '8b'.repeat(16);
     const owner = await session(ownerSid, OWNER_CAL, 'owner');
@@ -198,18 +199,19 @@ describe("an application's request, the owner's kind in the real registry (docs/
     operator.send({ k: 'open', token: tabToken(operatorSid, OPERATOR_CAL) });
     const before = sessions.counts.get('role-may-not-send') ?? 0;
     operator.send({ k: 'app_req', rid: 'r1', op: 'state', app: 'image-generation' });
-    expect(sessions.counts.get('role-may-not-send')).toBe(before + 1);
+    // The registry names both roles, so the sessions count nothing and hand the frame on; the channel relay refuses it.
+    expect(sessions.counts.get('role-may-not-send') ?? 0).toBe(before);
     expect(operator.said()).toEqual(['caps']);
-    expect(told).toEqual([]);
+    expect(told).toEqual([`${operatorSid} app_req`]);
     owner.send({ k: 'app_req', rid: 'r2', op: 'launch', app: 'image-generation' });
-    expect(told).toEqual([`${ownerSid} app_req`]);
-    expect(sessions.counts.get('role-may-not-send')).toBe(before + 1);
+    expect(told).toEqual([`${operatorSid} app_req`, `${ownerSid} app_req`]);
+    expect(sessions.counts.get('role-may-not-send') ?? 0).toBe(before);
     // An extra key, a bad rid and a bad slug: each dropped and counted, nothing handed on.
     const bad = sessions.counts.get('bad-frame') ?? 0;
     owner.send({ k: 'app_req', rid: 'r3', op: 'state', app: 'image-generation', team: 'x' });
     owner.send({ k: 'app_req', rid: 'r-4', op: 'state', app: 'image-generation' });
     owner.send({ k: 'app_req', rid: 'r5', op: 'state', app: 'Bad' });
     expect(sessions.counts.get('bad-frame')).toBe(bad + 3);
-    expect(told).toEqual([`${ownerSid} app_req`]);
+    expect(told).toEqual([`${operatorSid} app_req`, `${ownerSid} app_req`]);
   });
 });

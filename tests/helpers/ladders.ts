@@ -1,4 +1,4 @@
-// A model ladder written into a test's tree (docs/plans/model-ladder.md R1, R3, R14): its rungs' catalogue entries,
+// A model ladder written into a test's tree (docs/plans/archive/model-ladder.md R1, R3, R14): its rungs' catalogue entries,
 // copied from the tree's tiny-model entry with the peaks given, an eval of one case run once, a passing record for
 // each rung that has passed, written through the shared writer, and `ladders/<id>.json` naming them.
 
@@ -83,7 +83,7 @@ const LADDER_FIXTURE = join(import.meta.dirname, '..', 'fixtures', 'ladders');
 
 /**
  * A demo tree holding team `laddered`, whose one member names ladder coding, the fixture's catalogue and ladder copied
- * in; returns the demo that names it (docs/plans/model-ladder.md R12).
+ * in; returns the demo that names it (docs/plans/archive/model-ladder.md R12).
  */
 export async function writeLadderedDemoTree(root: string): Promise<{
   readonly pattern: string;

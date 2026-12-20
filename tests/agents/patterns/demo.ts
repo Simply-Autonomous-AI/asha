@@ -1,5 +1,5 @@
 // Runs a pattern demo's scenario exactly as its page gives it
-// (docs/plans/orchestration-patterns.md R2, R10, A1; docs/plans/archive/patterns-phase-1.md
+// (docs/plans/archive/orchestration-patterns.md R2, R10, A1; docs/plans/archive/patterns-phase-1.md
 // R2, R3): the command from the page's run-command block, its conversation's
 // daemon log records, its deliveries, the agent logs and /workspace files the
 // scenario names (patterns-phase-2 R3) and its team folder read back, its checker run on them,

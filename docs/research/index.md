@@ -7,7 +7,7 @@ description: The measurements and desk research behind asha's model choices and 
 
 The measurements and desk research behind a model choice or a quality measure, kept so a decision can be checked against what was actually observed. Each note states its status, its date and its source; a claim that was not checked is marked as a claim.
 
-<div class="facts"><span>first import 2026-11-08</span><span>notes: 2, both 2026-11-03, from a sibling generation project</span><span>used by: <code>docs/plans/video-generation.md</code></span></div>
+<div class="facts"><span>first import 2026-11-08</span><span>notes: 2, both 2026-11-03, from a sibling generation project</span><span>used by: <code>docs/plans/archive/video-generation.md</code></span></div>
 
 > [!SUMMARY]
 > - A note records what was measured, where, and what remains unverified; it is evidence, not a specification.

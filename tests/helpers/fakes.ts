@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { appendFileSync } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
 
+import type { ServiceHost } from '../../src/cli/service-job.js';
 import type { LogFields, Logger } from '../../src/daemon/log.js';
 import type { Admission } from '../../src/daemon/resources/index.js';
 import type { RunModelCaller, RunModelService } from '../../src/daemon/run-models/service.js';
@@ -549,23 +550,43 @@ export class MemoryUserLedger {
  */
 export class ManualSchedule {
   private readonly timers: { callback: () => void; ms: number; cancelled: boolean }[] = [];
+  private readonly listeners = new Set<() => void>();
 
   readonly schedule = (callback: () => void, ms: number): (() => void) => {
     const timer = { callback, ms, cancelled: false };
     this.timers.push(timer);
+    this.tell();
     return () => {
       timer.cancelled = true;
+      this.tell();
     };
   };
+
+  /** Calls `listener` at each timer scheduled or cancelled, so a test waits for one rather than for time; gives its stop. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private tell(): void {
+    [...this.listeners].forEach((listener) => {
+      listener();
+    });
+  }
 
   /** The delays of the timers still waiting. */
   pending(): number[] {
     return this.timers.filter((t) => !t.cancelled).map((t) => t.ms);
   }
 
-  /** Runs every timer scheduled so far (not those they schedule). */
-  fire(): void {
-    for (const timer of this.timers.splice(0)) if (!timer.cancelled) timer.callback();
+  /**
+   * Runs every timer scheduled so far (not those they schedule), or, given `ms`, only the timers of that delay: the others
+   * stay as they were, waiting.
+   */
+  fire(ms?: number): void {
+    const due = this.timers.filter((timer) => ms === undefined || timer.ms === ms);
+    for (const timer of due) this.timers.splice(this.timers.indexOf(timer), 1);
+    for (const timer of due) if (!timer.cancelled) timer.callback();
   }
 }
 
@@ -607,8 +628,29 @@ export const NOT_INTERACTIVE = {
     Promise.reject(new Error("a session's command word checked by a command that is not --interactive")),
 } as const;
 
-/** A CLI context's portal opener for a command that is not --portal (docs/plans/archive/portal.md R1): any use is a defect. */
+/**
+ * A CLI context's launchd for a test that installs no service (docs/plans/archive/persistent-macos.md R7): no plist is ever
+ * there, so every command finds none installed, and any use of the machine is a defect.
+ */
+const NO_SERVICE: ServiceHost = {
+  domain: 'system',
+  plistDir: '/nonexistent-launch-daemons',
+  user: () => {
+    throw new Error('the service’s user read by a command that is not --install-service');
+  },
+  run: (command) => Promise.reject(new Error(`${command} run by a command with no service installed`)),
+  runOnTerminal: (command) => Promise.reject(new Error(`${command} run by a command with no service installed`)),
+  restartSignal: () => {
+    throw new Error('SIGUSR2 listened to by a server launchd did not start');
+  },
+};
+
+/**
+ * A CLI context's portal opener for a command that is not --portal (docs/plans/archive/portal.md R1), any use a defect;
+ * and no service installed.
+ */
 export const NO_PORTAL = {
+  service: NO_SERVICE,
   portal: {
     writeFile: (): Promise<void> =>
       Promise.reject(new Error('the portal file written by a command that is not --portal')),

@@ -1,13 +1,15 @@
-// The composer's upload (docs/plans/applications.md, Version 1, "Uploads from the website", R79 and R83's last clause;
+// The composer's upload (docs/plans/archive/applications.md, Version 1, "Uploads from the website", R79 and R83's last clause;
 // A57), the same on both hosts: an attach button opening a visually hidden picker, the composer box as a drop target,
 // the upload started at once through `host.attach` with its progress and a cancelling signal, and a card showing the
 // person's own file, its size, a determinate bar and Cancel; then Remove, or on a refusal the reason, Try again and
 // Remove. One image at a time. Each file is checked before a byte is sent: its first bytes (PNG, JPEG or WebP) and that
 // it is not empty. An image has no largest size (the owner, 2026-12-07: "it should not have any such limit. Some phones
 // take photos at up to 200 MBs."): both hosts state `attachMaxBytes` as Infinity, and the size is never a refusal here. A polite live region says what happened.
-// An upload is good for one message (the daemon's src/daemon/files/index.ts, `claim` and `used`): once a message has
-// named it, `renew` sends the kept file again, quietly, so the card stays usable for another edit of the same picture
-// (review CR-M1 of 5d0635aa3).
+// One picture is sent with as many messages as the person likes, and is uploaded once where the server keeps it
+// (`Attached.reusable`, contract 1.4; applications R82). A server older than that takes an upload with one message: the
+// file is uploaded again only when the person next sends (`ready`), never before, so nothing waits for a copy that may
+// not be wanted (2026-12-11: 20,000,000 bytes sent again after every edit held Generate for about 16 s). A server that
+// says it keeps the upload no more has the kept file uploaded again (`again`).
 
 import type { ApplicationHost, Attached, Done } from '../../../src/app-kit/contract.js';
 import { button, el, show, sizeWords } from './dom.js';
@@ -48,6 +50,10 @@ export const ATTACH_WORDS = {
   attached: (name: string): string => `Image attached: ${name}`,
   uploading: (percent: number): string => `Uploading, ${String(percent)} percent`,
   failed: (reason: string): string => `Upload failed: ${reason}`,
+  /** Under Generate: the picture had to be uploaded again to be sent, and was not, or another has taken its place. */
+  notSent: 'Nothing was sent: that image is no longer attached.',
+  /** On the card: how long a server that takes an upload again keeps one no message has named (applications R81). */
+  kept: 'Kept 24 hours if not sent',
   removed: 'Image removed',
   rest: (name: string): string => `Only ${name} was taken; the other files were ignored.`,
   drop: 'Drop the image to attach',
@@ -117,11 +123,12 @@ export interface AttachControl {
   readonly name: () => string;
   /** Removes what is attached, saying so when `say` is true. */
   readonly remove: (say: boolean) => void;
-  /**
-   * After a message named `spent`: sends the same file again for a new id, if `spent` is still what is attached. Said
-   * only if it fails.
-   */
-  readonly renew: (spent: Attached) => void;
+  /** A message named `attached` and was taken: without `reusable`, no other message may name it. */
+  readonly sent: (attached: Attached) => void;
+  /** `attached` to name in a message now: itself, or the same file uploaded again where a message has spent it. */
+  readonly ready: (attached: Attached) => Promise<Attached | null>;
+  /** The file of `attached` uploaded again, for a new id; null when it is attached no more or did not upload. */
+  readonly again: (attached: Attached) => Promise<Attached | null>;
   /** Disables the button and the picker without `files.attach`, and shows or hides the card. */
   readonly refresh: () => void;
   /** Cancels an upload in flight. */
@@ -196,8 +203,8 @@ export function createAttach(options: AttachOptions): AttachControl {
     await send(file);
   }
 
-  /** Uploads `file`; `quiet` says nothing of its progress or its success, as for a file sent again by `renew`. */
-  async function send(file: File, quiet = false): Promise<void> {
+  /** Uploads `file`: what it is attached as, or null when it was refused, cancelled or removed, which is said. */
+  async function send(file: File): Promise<Attached | null> {
     if (!thumbs.has(file)) thumbnail(file);
     const abort = new AbortController();
     const mine: Upload = { kind: 'uploading', file, abort, percent: 0, said: 0 };
@@ -207,19 +214,20 @@ export function createAttach(options: AttachOptions): AttachControl {
       const percent = Math.round((PERCENT * sent) / Math.max(1, total));
       const quarter = Math.floor(percent / QUARTER) * QUARTER;
       const said = quarter > upload.said ? quarter : upload.said;
-      if (said !== upload.said && !quiet) say(ATTACH_WORDS.uploading(said));
+      if (said !== upload.said) say(ATTACH_WORDS.uploading(said));
       upload = { ...upload, percent, said };
       drawBar(percent, file.name);
     };
     const got: Done<{ readonly attached: Attached }> = await host.attach(file, file.name, progress, abort.signal);
-    if (!live() || upload.kind !== 'uploading' || upload.abort !== abort) return;
-    if (got.ok) {
-      if (!quiet) say(ATTACH_WORDS.attached(file.name));
-      set({ kind: 'done', file, attached: got.attached });
-    } else {
+    if (!live() || upload.kind !== 'uploading' || upload.abort !== abort) return null;
+    if (!got.ok) {
       say(ATTACH_WORDS.failed(got.detail));
       set({ kind: 'failed', file, reason: got.detail });
+      return null;
     }
+    say(ATTACH_WORDS.attached(file.name));
+    set({ kind: 'done', file, attached: got.attached });
+    return got.attached;
   }
 
   /** The thumbnail of each file sent, made once a file. */
@@ -285,9 +293,12 @@ export function createAttach(options: AttachOptions): AttachControl {
     attachButton.focus();
   }
 
-  function renew(spent: Attached): void {
-    if (upload.kind !== 'done' || upload.attached.upload !== spent.upload) return;
-    void send(upload.file, true);
+  /** The uploads a message has named that no other may. */
+  const spent = new Set<string>();
+
+  async function again(attached: Attached): Promise<Attached | null> {
+    if (upload.kind !== 'done' || upload.attached.upload !== attached.upload) return null;
+    return send(upload.file);
   }
 
   /** Whether the card shows: something is attached and the composer shows it. */
@@ -315,6 +326,7 @@ export function createAttach(options: AttachOptions): AttachControl {
         }),
       );
     } else if (upload.kind === 'done') {
+      if (upload.attached.reusable === true) about.append(el(doc, 'small', '', ATTACH_WORDS.kept));
       const x = button(doc, 'attach-remove', '×', () => {
         remove(true);
       });
@@ -353,7 +365,11 @@ export function createAttach(options: AttachOptions): AttachControl {
     attached: () => (upload.kind === 'done' ? upload.attached : null),
     name: () => (upload.kind === 'none' || upload.kind === 'checking' ? '' : upload.file.name),
     remove,
-    renew,
+    sent: (attached) => {
+      if (attached.reusable !== true) spent.add(attached.upload);
+    },
+    ready: (attached) => (spent.has(attached.upload) ? again(attached) : Promise.resolve(attached)),
+    again,
     refresh,
     destroy(): void {
       release();

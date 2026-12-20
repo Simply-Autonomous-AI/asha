@@ -1,5 +1,5 @@
 // The two repository routes' work (docs/plans/archive/coding-agent.md R12, R20, R24, R25; known gap 15; a workspace team's,
-// docs/plans/coding-team.md R3, R5, R7, R21, whose director's copy-out also brings its record out): which delivery a
+// docs/plans/archive/coding-team.md R3, R5, R7, R21, whose director's copy-out also brings its record out): which delivery a
 // request is for, the copy-in and the copy-out run for it, their stop and their bounds. The delivery is the token's
 // agent's one delivery in flight whose traceparent the request carries: of the deliveries the agent holds, the one in
 // the request's trace, and when the trace holds two (a busy reply's, R21, of the same conversation), the one whose

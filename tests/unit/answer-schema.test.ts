@@ -1,4 +1,4 @@
-// A reply's named fields (docs/plans/image-generation.md R34): the recipe's `answerSchema` read strictly, each refusal by
+// A reply's named fields (docs/plans/archive/image-generation.md R34): the recipe's `answerSchema` read strictly, each refusal by
 // its message; the reply tool it replaces, on a user's turn and a call's, every other tool as before; a reply's fields
 // written as one `KEY: value` line each, in the order the model filled them, values on one line; arguments that are not
 // all strings left for the ordinary correction; and the SDK's decide acting on the written text. Absent, reply takes

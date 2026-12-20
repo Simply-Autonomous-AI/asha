@@ -1,4 +1,4 @@
-// One shared non-null check, for the `@typescript-eslint/no-non-null-assertion` fixes (docs/plans/lint-format.md
+// One shared non-null check, for the `@typescript-eslint/no-non-null-assertion` fixes (docs/plans/archive/lint-format.md
 // R13): the value must be there, and when it is not, the error names what was missing — the fail-loudly rule
 // (PRINCIPLES §9) — instead of a bare TypeError("Cannot read properties of undefined") from a `!` that lied.
 

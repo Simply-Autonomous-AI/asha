@@ -1,5 +1,5 @@
-// A host environment's models and whether a host pack works (docs/plans/nonneural-3d-modeler.md R7, step 8;
-// docs/plans/host-pack-auto-install.md R7). The catalogue read was written three times — the install's models, the
+// A host environment's models and whether a host pack works (docs/plans/archive/nonneural-3d-modeler.md R7, step 8;
+// docs/plans/archive/host-pack-auto-install.md R7). The catalogue read was written three times — the install's models, the
 // daemon's server start and now the start's currency check — so it is here, once.
 
 import { createHash } from 'node:crypto';
@@ -49,7 +49,7 @@ export async function hostCatalogueEntries(catalogueDir: string, envId: string):
 }
 
 /**
- * The host environments a recipe's grants would run, each at its declared memory (docs/plans/nonneural-3d-modeler.md
+ * The host environments a recipe's grants would run, each at its declared memory (docs/plans/archive/nonneural-3d-modeler.md
  * R11): the reads `residentContributors` makes, shared with the ladder's budget (model-ladder R4). A grant whose module
  * is not installed, or is not a pack, or whose command runs in a container, holds nothing here.
  */
@@ -77,10 +77,10 @@ export function recipeGrants(recipe: Pick<ParsedRecipe, 'modules'>): { module: s
 }
 
 /**
- * The resident chat models of a pack's own team (docs/plans/image-generation.md R6): each member recipe's local model
+ * The resident chat models of a pack's own team (docs/plans/archive/image-generation.md R6): each member recipe's local model
  * once, in the order first named, at its catalogue entry's `serve.residentPeakGiB` — the pack's own catalogue or the
  * tree's — as a launch of the team would count them. A provider's model is resident nowhere here; an entry recording
- * no peak throws, as the launch refuses it. A member naming a model ladder (docs/plans/model-ladder.md R10) is
+ * no peak throws, as the launch refuses it. A member naming a model ladder (docs/plans/archive/model-ladder.md R10) is
  * counted as the rung the launch's choice gives on `machine` beside what the launch holds besides it — the pack's fixed
  * chat models, the pack's host environments its members grant at their declared memory (image-generation R48 (l): the
  * critic's 27B is taken only where it fits beside the artist's images environment), and an earlier ladder's rung — or,

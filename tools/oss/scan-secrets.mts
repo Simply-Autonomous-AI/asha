@@ -1,4 +1,4 @@
-// npm run scan:secrets (docs/plans/oss-release.md R5): gitleaks over a temporary copy of exactly the tracked files,
+// npm run scan:secrets (docs/plans/archive/oss-release.md R5): gitleaks over a temporary copy of exactly the tracked files,
 // with its default rules and nothing that could switch one off (tools/oss/secrets.mts). Prints the gitleaks version it
 // ran and each finding's file, line and rule, never its value; exits 1 on a finding or a refusal, naming it. Given file
 // names (paths from the repository's root), it scans a copy of exactly those instead of the tracked files, so it needs

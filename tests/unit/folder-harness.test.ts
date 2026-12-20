@@ -105,7 +105,7 @@ describe('folderTaskHarness: the repository routes and the model list (R12, R20)
     expect(await harness(200, refusal).h.copyOut(request, TRACEPARENT)).toEqual(refusal);
   });
 
-  // docs/plans/coding-team.md R5, R21: a workspace team's director sends the team's body, and its answer, accepted or
+  // docs/plans/archive/coding-team.md R5, R21: a workspace team's director sends the team's body, and its answer, accepted or
   // refused, names the record's folder the daemon kept.
   it("sends a team's copy-out body and keeps the record's folder of its answer and of its refusal", async () => {
     const outcome = { kind: 'nothing-to-deliver' };
@@ -162,7 +162,7 @@ describe('folderTaskHarness: the repository routes and the model list (R12, R20)
   });
 });
 
-// docs/plans/coding-team.md R36: the director's install, its body the manager, the inputs and the profile's bound
+// docs/plans/archive/coding-team.md R36: the director's install, its body the manager, the inputs and the profile's bound
 // alone, waited on for that bound and ROUTE_MARGIN_MS; each stage's answer and a refusal read as the wire gives them.
 describe('workspaceInstall: the coding team director’s install route (coding-team R36)', () => {
   const REQUEST = { manager: 'npm', inputs: ['package.json', 'package-lock.json'], timeoutMs: 600_000 } as const;

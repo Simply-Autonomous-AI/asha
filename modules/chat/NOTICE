@@ -1,0 +1,10 @@
+The chat pack holds no code, model or data of anyone else's: its files are its team, its one recipe, and this notice, under
+the Apache License, Version 2.0, in LICENSE-APACHE-2.0 beside it (docs/plans/chat.md).
+
+- The model: chat.json names it by its catalogue id. Its weights are never part of this repository. asha downloads them
+  into the model cache from the repository and revision, with the file hashes, that the catalogue entry
+  (catalogue/<id>.json, in the harness's tree and not in this pack) pins, under the licence the entry records with where
+  it was read, which each user agrees to at the first launch that uses the model.
+- The search and the page reader: the tavily module's (modules/tavily/), a separate module whose licence and cost its own
+  manifest records. This pack only grants two of its tools, search and extract. The words of a search and the addresses of
+  a read are sent to the service the module names (its hosts), and to no other.

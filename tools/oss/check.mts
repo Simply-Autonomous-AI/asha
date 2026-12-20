@@ -1,4 +1,4 @@
-// npm run oss:check -- <commit> (docs/plans/oss-release.md R8, R16; A7, A13): the published tree checked as a stranger
+// npm run oss:check -- <commit> (docs/plans/archive/oss-release.md R8, R16; A7, A13): the published tree checked as a stranger
 // gets it, stopping at the first failure. In a new run folder: the commit exported (R1); the marker scan (R9) and both
 // secret scans — every commit of the export and its tree (R8); no shipped file model weights or over 5 MB; then a
 // `git clone` of the export into a folder with nothing beside it, where `npm ci`, every other npm step CI runs (the

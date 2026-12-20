@@ -1,0 +1,280 @@
+{
+  "description": "The direct path's proof (docs/plans/chat.md design 5.8a). answer = lowercase hex of HMAC-SHA-256 with the 32 bytes of `secret` (64 lowercase hex digits) as the key, over the UTF-8 bytes of \"asha-direct-proof/1\\n\" + proof + \"\\n\" + challenge + \"\\n\" + origin + \"\\n\" + port (the port in decimal). `proof` is 32 and `challenge` 64 lowercase hex digits, `origin` the website's origin as a browser writes it (scheme, host, a port only when it is not the scheme's own, no path), `port` a whole number from 1 to 65535. Each case gives the message as hex (`messageHex`) and the answer; each answer was made with node:crypto, not by the code under test, and the harness's test makes it again with node:crypto from the other fields, so the file cannot drift from its own rule. `refused` lists the inputs both the daemon and the website refuse before any work is done: each is the base case with one field replaced. TEST ONLY: the secrets here sign nothing else. This file is owned by the harness repository; the website's copy is byte for byte the same and is changed only with it.",
+  "algorithm": "HMAC-SHA-256",
+  "cases": [
+    {
+      "name": "the base case",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "55a83cf5c37ad848d14db1bab3841e12466fe60d9c97ff03ab3a1f742d2bb2d2"
+    },
+    {
+      "name": "another proof (the last digit)",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaea0",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561300a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "0b797c9ffac41fefabec0992c09b2b30f2cc1247575ed49922379959c72d1205"
+    },
+    {
+      "name": "another challenge (the last digit)",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcddded0",
+      "origin": "https://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564300a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "c7d7ad78edbaef26ec75de8a2527895b321a88732320150bf3337d597f6e7970"
+    },
+    {
+      "name": "another secret (the last digit)",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e10",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "3b12700697a78375870a5cee40dbd84008c1785be272ffe74d392d8f856a8bcd"
+    },
+    {
+      "name": "another origin",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f6578616d706c652e6f72670a3439313532",
+      "answer": "f3246602a71eb3544050e568f0b8650053506d2d00f93568f7e3c5fe5a0208c6"
+    },
+    {
+      "name": "the same host over http",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "http://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a687474703a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "392866b47657d2434fbca173678ca05c9d010fb225015e722422b0674d5d3821"
+    },
+    {
+      "name": "a local origin with a port",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "http://127.0.0.1:5173",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a687474703a2f2f3132372e302e302e313a353137330a3439313532",
+      "answer": "9dcb320f3007887b0d8e94f42428e1c67792c0480b2d2766a346699974ef334e"
+    },
+    {
+      "name": "another port",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49153,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313533",
+      "answer": "6063ee2110a307c32e7725a6532ab2d68c4ff841e39579a72e929acc5eeba45d"
+    },
+    {
+      "name": "the lowest port",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 1,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f626574612e6578616d706c652e6f72670a31",
+      "answer": "3811f0249e8719644aa56f42cdffe1e997b3ee2f115f7f3cd4bcd4e77bbb2593"
+    },
+    {
+      "name": "the highest port",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 65535,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a61306131613261336134613561366137613861396161616261636164616561660a633063316332633363346335633663376338633963616362636363646365636664306431643264336434643564366437643864396461646264636464646564660a68747470733a2f2f626574612e6578616d706c652e6f72670a3635353335",
+      "answer": "11de2501c0c9224e0326b0e0225a9dd1f73a25ad32797943482c2b166a0c3a08"
+    },
+    {
+      "name": "all zero bytes",
+      "secret": "0000000000000000000000000000000000000000000000000000000000000000",
+      "proof": "00000000000000000000000000000000",
+      "challenge": "0000000000000000000000000000000000000000000000000000000000000000",
+      "origin": "https://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a30303030303030303030303030303030303030303030303030303030303030300a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030300a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "321c082ec1a6f812e7b0daef5f7d9ff28460f57894546c7da12dbdeb111c93cc"
+    },
+    {
+      "name": "all ff bytes",
+      "secret": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "proof": "ffffffffffffffffffffffffffffffff",
+      "challenge": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "origin": "https://beta.example.org",
+      "port": 49152,
+      "messageHex": "617368612d6469726563742d70726f6f662f310a66666666666666666666666666666666666666666666666666666666666666660a666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666660a68747470733a2f2f626574612e6578616d706c652e6f72670a3439313532",
+      "answer": "5616b402822bf3c9e8172d2e3d634f492e03ca3a227bc158e73ed35b7e0e6336"
+    }
+  ],
+  "refused": [
+    {
+      "name": "a secret one digit short",
+      "secret": "00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a secret one digit long",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a secret in capitals",
+      "secret": "AAA1A2A3A4A5A6A7A8A9AAABACADAEAF1A1112131415161718191A1B1C1D1E1F",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a secret that is not hex",
+      "secret": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a proof one digit short",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a proof in capitals",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a challenge one digit short",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "a challenge in capitals",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      "origin": "https://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "an empty origin",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "",
+      "port": 49152
+    },
+    {
+      "name": "an origin with a newline in it, which would shift the fields",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org\n49152",
+      "port": 49152
+    },
+    {
+      "name": "an origin with a path",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org/app",
+      "port": 49152
+    },
+    {
+      "name": "an origin with a trailing slash",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org/",
+      "port": 49152
+    },
+    {
+      "name": "the literal origin of a sandboxed page",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "null",
+      "port": 49152
+    },
+    {
+      "name": "an origin that is not a web one",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "ftp://beta.example.org",
+      "port": 49152
+    },
+    {
+      "name": "port 0",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 0
+    },
+    {
+      "name": "port 65536",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 65536
+    },
+    {
+      "name": "a negative port",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": -1
+    },
+    {
+      "name": "a port that is not a whole number",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": 49152.5
+    },
+    {
+      "name": "a port written as text",
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "proof": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "challenge": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "origin": "https://beta.example.org",
+      "port": "49152"
+    }
+  ]
+}

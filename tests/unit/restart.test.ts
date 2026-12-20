@@ -42,6 +42,7 @@ import {
 import { agreeToLicences } from '../helpers/licences.js';
 import { writeFixtureLadder } from '../helpers/ladders.js';
 import { testModules } from '../helpers/modules.js';
+import { redact } from '../../src/daemon/modules/redact.js';
 
 const RESTART = { max: 2, withinMs: 60_000 };
 
@@ -142,6 +143,8 @@ async function setup(recipe: Record<string, unknown> = { ...FIXTURE_RECIPE, rest
     resources: FITS_EVERY_LAUNCH,
     jobs: NO_JOBS_TO_RESET,
     runModels: new RecordingRunModels(),
+    // No secret is stored in this test's home: the daemon's redaction with none (R192).
+    redacted: (text) => redact(text, []),
     tracer,
     clock: () => new Date(Date.now()),
     state: new StateStore({
@@ -334,7 +337,7 @@ function watchLines(t: T): string[] {
   return lines;
 }
 
-describe("a failure, said as the agent's status (docs/plans/demo-scene-refresh.md R6, A3)", () => {
+describe("a failure, said as the agent's status (docs/plans/archive/demo-scene-refresh.md R6, A3)", () => {
   it('an online agent with no restart: its failure status once, then its leave; the watchers alone hear it', async () => {
     const t = await setup({ ...FIXTURE_RECIPE });
     const c = await launched(t);
@@ -521,7 +524,7 @@ describe("a failure, said as the agent's status (docs/plans/demo-scene-refresh.m
   });
 });
 
-describe("a failure seen first as the exit (docs/plans/demo-scene-refresh.md R6; the code review's R1-DESIGN-001)", () => {
+describe("a failure seen first as the exit (docs/plans/archive/demo-scene-refresh.md R6; the code review's R1-DESIGN-001)", () => {
   it('an online agent with no restart whose exit comes before its stream closes: its failure status once, then its leave', async () => {
     const t = await setup({ ...FIXTURE_RECIPE });
     const c = await launched(t);
@@ -1026,7 +1029,7 @@ describe("a recipe's restart (R10, A8)", () => {
   });
 });
 
-describe('a restart of an agent whose recipe names a model ladder (docs/plans/model-ladder.md R5, R8; A8)', () => {
+describe('a restart of an agent whose recipe names a model ladder (docs/plans/archive/model-ladder.md R5, R8; A8)', () => {
   it("restarts on the launch's rung: the ladder is not chosen again", async () => {
     const t = await setup();
     await writeFile(

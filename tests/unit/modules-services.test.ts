@@ -1,4 +1,4 @@
-// createModuleServices as the composition root builds it (docs/plans/host-pack-auto-install.md R5): the install
+// createModuleServices as the composition root builds it (docs/plans/archive/host-pack-auto-install.md R5): the install
 // command the services hand a launch's refusal, and the one the plugin runner names when a pack's environment image is
 // not built — `modules/<id>` for a module the tree ships, the folder described for any other (the code review's
 // R1-COVERAGE-002: neither closure was called through createModuleServices).
@@ -141,9 +141,9 @@ describe('createModuleServices: the install command (host-pack-auto-install R5)'
         abandon: new AbortController().signal,
       });
     const treeDetail =
-      'the image of environment c of pack pack_tree is not built: asha --install-module path=modules/pack_tree --yes builds it (docs/plans/nonneural-3d-modeler.md R4)';
+      'the image of environment c of pack pack_tree is not built: asha --install-module path=modules/pack_tree --yes builds it (docs/plans/archive/nonneural-3d-modeler.md R4)';
     const elseDetail =
-      'the image of environment c of pack pack_else is not built: asha --install-module path=<the folder holding module pack_else> --yes builds it (docs/plans/nonneural-3d-modeler.md R4)';
+      'the image of environment c of pack pack_else is not built: asha --install-module path=<the folder holding module pack_else> --yes builds it (docs/plans/archive/nonneural-3d-modeler.md R4)';
     expect([await call('pack_tree'), await call('pack_else')]).toEqual([
       { ok: false, reason: 'module_unavailable', detail: treeDetail, logged: true },
       { ok: false, reason: 'module_unavailable', detail: elseDetail, logged: true },

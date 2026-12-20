@@ -1,4 +1,4 @@
-// The module host (docs/plans/extension-modules.md R3, R5, R6, R7, R34, R35, R38): runs every granted module in its
+// The module host (docs/plans/archive/extension-modules.md R3, R5, R6, R7, R34, R35, R38): runs every granted module in its
 // own container, on its own internal network whose one other member is the egress proxy, and carries calls to it as
 // newline-delimited JSON over stdio. Nothing here runs until a launch grants a module (R38): then, once per daemon
 // run, the Docker Engine's version is checked (R6 (a)); once per home, the egress bridge, its rejects and the proxy
@@ -22,7 +22,7 @@ import type { AttachedContainer, ContainerRuntime } from '../container-runtime/i
 import type { Logger } from '../log.js';
 import type { SecretStore } from '../secrets/index.js';
 import type { InstalledModule, ModuleImages } from './images.js';
-import { redact, redactValue } from './redact.js';
+import { MAX_REDACT_DEPTH, redact, redactValue, secretForms } from './redact.js';
 
 /** The engine from which a container on an internal network resolves no outside name (R6 (a); CVE-2024-29018). */
 const MIN_ENGINE = [26, 0, 0] as const;
@@ -132,7 +132,7 @@ interface Slot {
   exhausted: boolean;
 }
 
-/** A coding team run's fetch network (docs/plans/coding-team.md R36, R37): its name, and the proxy on it once it is. */
+/** A coding team run's fetch network (docs/plans/archive/coding-team.md R36, R37): its name, and the proxy on it once it is. */
 interface Fetch {
   readonly run: string;
   readonly network: string;
@@ -566,6 +566,8 @@ export class ModuleHost {
     await this.props.runtime.verifyEgressRules(`ashae${this.props.homeId}`);
     const name = `asha-mod-${manifest.id}-${slot.channel}-${this.props.newId().slice(0, 8)}`;
     const secrets = Object.values(slot.secrets);
+    // Every form its secrets take escaped, made once here, where they are read, for each stderr line searched.
+    const forms = secretForms(secrets);
     const running: Running = {
       name,
       attached: undefined as unknown as AttachedContainer,
@@ -584,7 +586,7 @@ export class ModuleHost {
         this.stdout(slot, running, chunk);
       },
       onStderrLine: (line) => {
-        this.stderr(slot, redact(line, secrets));
+        this.stderr(slot, line, forms);
       },
     });
     (running as { attached: AttachedContainer }).attached = attached;
@@ -602,18 +604,30 @@ export class ModuleHost {
   }
 
   /** A module's stderr line, redacted: a JSON object as `module.record`, anything else as `module.stderr` (R35). */
-  private stderr(slot: Slot, line: string): void {
+  /**
+   * Logs a line of a module's stderr with its secrets taken out (R35), `forms` every form they take escaped
+   * ({@link secretForms}). A JSON record is read first and its values redacted, never its text; one nested past
+   * redaction's bound is logged as {@link TOO_DEEP_LINE} alone, never as its text (chat part 2, T7, security review 2).
+   * A plain line is searched for every form, its edges for a secret the line cuts: a secret JSON or a Python repr wrote
+   * escaped inside it, and each line of a secret of many lines, which a module logging it writes as that many lines.
+   */
+  private stderr(slot: Slot, raw: string, forms: readonly string[]): void {
     const module = slot.installed.manifest.id;
-    try {
-      const record = JSON.parse(line) as unknown;
-      if (typeof record === 'object' && record !== null && !Array.isArray(record)) {
-        this.props.logger.info('module.record', { module, channel: slot.channel, record });
+    const record = recordOf(raw);
+    if (record !== undefined) {
+      let redacted: unknown;
+      try {
+        redacted = redactValue(record, forms);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        this.props.logger.info('module.stderr', { module, channel: slot.channel, line: TOO_DEEP_LINE });
         return;
       }
-    } catch {
-      // Not JSON: a plain line.
+      this.props.logger.info('module.record', { module, channel: slot.channel, record: redacted });
+      return;
     }
-    this.props.logger.info('module.stderr', { module, channel: slot.channel, line: line.slice(0, 4096) });
+    const line = redact(raw, forms).slice(0, 4096);
+    this.props.logger.info('module.stderr', { module, channel: slot.channel, line });
   }
 
   /** Splits a module's stdout into lines of at most MAX_LINE_BYTES; any line that is not a valid answer fails the module (R34). */
@@ -826,7 +840,7 @@ export class ModuleHost {
     readonly idempotencyKey?: string;
     readonly abandon: AbortSignal;
   }): Promise<CallOutcome> {
-    // decider_busy and decider_unavailable are the decision model's alone (docs/plans/decider-tool.md R11): a module that
+    // decider_busy and decider_unavailable are the decision model's alone (docs/plans/archive/decider-tool.md R11): a module that
     // answers either is answering outside its closed set, and is refused as any such answer is.
     return this.send({ ...request, kind: 'tool', reasons: MODULE_TOOL_REASONS });
   }
@@ -1102,7 +1116,7 @@ export class ModuleHost {
   }
 
   /**
-   * A coding team run's fetch network (docs/plans/coding-team.md R36, R37), for its install's fetch container: made,
+   * A coding team run's fetch network (docs/plans/archive/coding-team.md R36, R37), for its install's fetch container: made,
    * named and fenced exactly as a module's is — the engine checked, an internal network on an `asham` bridge, the
    * proxy connected and listening there with the pack's `hosts` alone, the egress rejects verified — and the proxy's
    * URL for HTTPS_PROXY. A failure removes what it made before it throws; a second open of one run is refused.
@@ -1196,4 +1210,20 @@ export class ModuleHost {
   reclaimBegins(): void {
     this.reclaiming = true;
   }
+}
+
+/** What is logged for a stderr record nested past redaction's bound: its text never, where a secret may be escaped. */
+const TOO_DEEP_LINE = `(a record nested past ${String(MAX_REDACT_DEPTH)} levels; not logged)`;
+
+/** The JSON object a module's stderr line is, or undefined for a plain line (not JSON, or JSON that is no object). */
+function recordOf(line: string): Record<string, unknown> | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : undefined;
 }

@@ -1,4 +1,4 @@
-# A behaviour set scored with no model (docs/plans/model-training-team.md R30): each item's one assertion about the
+# A behaviour set scored with no model (docs/plans/archive/model-training-team.md R30): each item's one assertion about the
 # model's next reply, and R30's three rules that fail any item — a reply that does not parse (R37), one looped by R15's
 # rule, one that ended at the token cap. New code; the reply is read by replies.py. The numbers are in points of the
 # items each counts, to one decimal place: `pass-pct`, `call.pass-pct` (`call` and `one-of`), `no-call.pass-pct` and

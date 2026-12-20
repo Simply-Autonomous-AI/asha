@@ -3,7 +3,7 @@
 // against the daemon's definitions; a workflow being installed listed whole; a run's own channel; and the shipped
 // workflows shipped by the public export. The cases over this tree's host packs (their install state, read from their
 // manifests, and the shipped workflows listed from the packs' teams) are in the internal workflows-tree.test.ts
-// (docs/plans/oss-release.md R12).
+// (docs/plans/archive/oss-release.md R12).
 
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -346,7 +346,7 @@ describe('the shipped workflows (R5; A5)', () => {
       .filter((f) => f !== '');
     // Each file's class by the manifest's longest matching entry: an exclude under workflows/ would keep it out. The
     // film crew's two, film-crew and film-crew-fx, stay out with the crew (the owner's answer to oss-0-2-8-film-crew;
-    // docs/plans/oss-release.md R2), so a published clone holds only the four below.
+    // docs/plans/archive/oss-release.md R2), so a published clone holds only the four below.
     const crew = (f: string): boolean =>
       f.startsWith('workflows/film-crew/') || f.startsWith('workflows/film-crew-fx/');
     expect([

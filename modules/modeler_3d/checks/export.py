@@ -1,4 +1,4 @@
-"""The candidate exporter (docs/plans/nonneural-3d-modeler.md R14, R17).
+"""The candidate exporter (docs/plans/archive/nonneural-3d-modeler.md R14, R17).
 
 ``python -I -B export.py <spec_path> <out_dir> <source>`` is ``csg_run``: it
 writes ``source`` to ``build.py`` in the candidate folder as the record,

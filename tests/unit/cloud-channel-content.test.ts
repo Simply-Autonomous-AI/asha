@@ -299,6 +299,66 @@ describe('relayEvent (R29, A6)', () => {
   });
 });
 
+// docs/plans/chat.md step 9 (R17; the step's relay point): a conversation's `thread`, the `key` of the input that began it and
+// a model piece's `text` are the local page's, and what the relay builds field by field gives the website none of them: its
+// message and its events are exactly what they were without them.
+describe('relayMessage and relayEvent give the website no thread and no key (chat step 9)', () => {
+  const labelled = { thread: 'week-42', key: 'send-7' };
+
+  it('builds the same message with a thread and a key as without, the key and the thread in none of it', () => {
+    const plain = relayMessage(MESSAGE, clean);
+    const given = relayMessage({ ...MESSAGE, ...labelled }, clean);
+    expect(given).toEqual(plain);
+    expect(JSON.stringify(given)).not.toContain('week-42');
+    expect(JSON.stringify(given)).not.toContain('send-7');
+  });
+
+  it('builds the same event with a thread as without, whatever its kind', () => {
+    const wire = [
+      { type: 'model_start', handle: 'a-1', conversation: 'm-1', call: 'c-1', model: 'chat-model' },
+      { type: 'model_done', handle: 'a-1', conversation: 'm-1', call: 'c-1', outcome: 'ok', model: 'chat-model' },
+      {
+        type: 'tool_start',
+        handle: 'a-1',
+        conversation: 'm-1',
+        call: 't-1',
+        module: 'web',
+        tool: 'search',
+        summary: 's',
+        at: 't',
+      },
+      {
+        type: 'tool_progress',
+        handle: 'a-1',
+        conversation: 'm-1',
+        call: 't-1',
+        module: 'web',
+        tool: 'search',
+        step: 1,
+        total: 3,
+        elapsedMs: 5,
+        at: 't',
+      },
+      {
+        type: 'tool_done',
+        handle: 'a-1',
+        conversation: 'm-1',
+        call: 't-1',
+        module: 'web',
+        tool: 'search',
+        at: 't',
+        durationMs: 9,
+        outcome: 'ok',
+      },
+    ] as const;
+    wire.forEach((event) => {
+      const given = relayEvent({ ...event, thread: 'week-42' }, clean);
+      expect(given).toEqual(relayEvent(event, clean));
+      expect(JSON.stringify(given)).not.toContain('week-42');
+    });
+  });
+});
+
 describe('eventParts (R14, A6)', () => {
   it('keeps a small event whole, and splits a 300 KB one into parts within 120 KB that join to it', () => {
     expect(eventParts('chat', 0, false, '{"type":"gap"}')).toEqual(['{"type":"gap"}']);
@@ -364,6 +424,101 @@ describe('PieceRedactor (R29, A6)', () => {
     const redactor = new PieceRedactor(() => []);
     expect(redactor.push(piece('abc', 0))).toEqual(piece('abc', 0));
     expect(redactor.done('c-1')).toEqual([]);
+  });
+});
+
+describe('PieceRedactor: what leaves is the saved message, cut in pieces (M1, M2)', () => {
+  const secrets = (): readonly string[] => [SECRET];
+
+  /** The pieces a text leaves as when it is given in `sizes`, in turn, then the call ends. */
+  function leavesAs(whole: string, sizes: readonly number[]): string[] {
+    const redactor = new PieceRedactor(secrets);
+    const out: (Piece | undefined)[] = [];
+    let at = 0;
+    let seq = 0;
+    while (at < whole.length) {
+      const size = sizes[seq % sizes.length] ?? 1;
+      out.push(redactor.push(piece(whole.slice(at, at + size), seq, 'text')));
+      at += size;
+      seq += 1;
+    }
+    out.push(...redactor.done('c-1'));
+    return out.filter((each): each is Piece => each !== undefined).map((each) => each.text);
+  }
+
+  // A small generator with a seed: the same cuts of the same texts on every run.
+  const MODULUS = 2 ** 32;
+  const MULTIPLIER = 1_664_525;
+  const INCREMENT = 1_013_904_223;
+  function sequence(seed: number): (below: number) => number {
+    let state = seed;
+    return (below) => {
+      state = (state * MULTIPLIER + INCREMENT) % MODULUS;
+      return Math.floor((state / MODULUS) * below);
+    };
+  }
+
+  const SECRET_END = SECRET.slice(-5);
+  const BEGINNING = SECRET.slice(0, 5);
+  /** What a text begins with, and ends with, besides plain words: a second half of the secret, and a first half of it. */
+  const STARTS = ['', `${SECRET_END} `, `${SECRET.slice(-9)} `, 'the '];
+  const ENDS = ['', ` ${BEGINNING}`, ` ${SECRET.slice(0, 14)}`, ' end'];
+  /** What lies between: the secret, words that begin like it or end like it, and a character of two code units. */
+  const WORDS = [
+    SECRET,
+    `${BEGINNING}${'n'.repeat(SECRET.length - 1)}`,
+    `${BEGINNING}secret`,
+    SECRET_END,
+    'plain words ',
+    ' ',
+    '\u{1F600}',
+    SECRET.slice(0, 20),
+    SECRET.slice(8),
+  ];
+  const CASES = 400;
+  const MAX_WORDS = 12;
+  const MAX_SIZE = 40;
+  const SIZE_COUNT = 6;
+
+  it('leaves, over random cuts of random texts, what the saved message holds, and no secret in pieces', () => {
+    const next = sequence(1);
+    Array.from({ length: CASES }, (_, n) => n).forEach((n) => {
+      const pick = (from: readonly string[]): string => from[next(from.length)] ?? '';
+      const body = Array.from({ length: 1 + next(MAX_WORDS) }, () => pick(WORDS)).join('');
+      const whole = `${pick(STARTS)}${body}${pick(ENDS)}`;
+      const sizes = Array.from({ length: SIZE_COUNT }, () => 1 + next(MAX_SIZE));
+      const pieces = leavesAs(whole, sizes);
+      expect(pieces.join(''), `case ${String(n)}: ${JSON.stringify(whole)} in ${JSON.stringify(sizes)}`).toBe(
+        clean(whole),
+      );
+      expect(pieces.join('')).not.toContain(SECRET);
+    });
+  });
+
+  it('shows a word beside a secret that begins like it, as the saved message does (M1)', () => {
+    const word = `${BEGINNING}${'n'.repeat(SECRET.length - 1)}`;
+    const whole = `the ${word} and more words after it, so that it is let out`;
+    const pieces = leavesAs(whole, [9, SECRET.length - 1, 1]);
+    expect(pieces.join('')).toBe(whole);
+    expect(pieces[0]).toBe('the fake-');
+  });
+
+  it('writes every piece whole: no character of two code units is split between two (M2)', () => {
+    const whole = '\u{1F600}'.repeat(SECRET.length * 2);
+    const pieces = leavesAs(whole, [SECRET.length + 1, 1, 3]);
+    expect(pieces.length).toBeGreaterThan(1);
+    pieces.forEach((text) => {
+      expect(Buffer.from(text, 'utf8').toString('utf8')).toBe(text);
+    });
+    expect(pieces.join('')).toBe(whole);
+  });
+
+  it('holds the start of a text that may be the second half of a secret until it can tell, and redacts it as a whole', () => {
+    const whole = `${SECRET.slice(-9)} is the end of it, and here is a good deal more text, enough to be let out`;
+    // Given a letter at a time, nothing of the start leaves before the half is whole, and then it is redacted.
+    const pieces = leavesAs(whole, [1]);
+    expect(pieces.join('')).toBe(clean(whole));
+    expect(pieces[0]?.startsWith('[redacted]')).toBe(true);
   });
 });
 

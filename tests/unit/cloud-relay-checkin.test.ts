@@ -1,7 +1,8 @@
 // The check-in with a relay beside it (Cloud Connect 2, the web plan's R22, R27, R40 and the host states' "checks in at
 // once"; A9's check-in clauses): the state comes from the relay (`listening` or `off`), a check-in can be asked for at
 // once, and the relay hears of each check-in; with no relay the body is Cloud Connect 1's, `idle`. And `bind/start`'s
-// `relay` and `channels` read only when `true` (R27).
+// `relay` and `channels` read only when `true` (R27). And a check-in asked for at once that is refused as unbound ends
+// the binding then, which the relay's `token_refused` relies on (the stage run of 2026-12-18, S12).
 
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -65,7 +66,7 @@ async function world(state?: () => 'listening' | 'off') {
           },
         }),
   });
-  return { cloud, schedule, scheduler, heard };
+  return { cloud, schedule, scheduler, heard, store, logger };
 }
 
 const states = (cloud: FakeCloud): unknown[] =>
@@ -112,6 +113,21 @@ describe('the check-in with a relay (R22)', () => {
     await w.scheduler.idle();
     expect(w.cloud.calls).toHaveLength(3);
     expect(w.schedule.pending()).toEqual([0]);
+  });
+
+  // The link the relay's `token_refused` relies on (the stage run of 2026-12-18, S12): the check-in it asks for at once,
+  // refused as unbound, ends the binding then and not at the hourly one.
+  it('ends the binding at a check-in asked for at once, refused as unbound, and logs cloud.unbound (R24)', async () => {
+    const w = await world(() => 'listening');
+    w.cloud.checkins.push({ kind: 'ok', value: { interval: 3600 } }, { kind: 'refused', status: 401, code: 'unbound' });
+    w.scheduler.start();
+    await w.scheduler.idle();
+    expect(w.schedule.pending()).toEqual([3_600_000]);
+    w.scheduler.checkNow();
+    await w.scheduler.idle();
+    expect(await w.store.read()).toBeUndefined();
+    expect(w.logger.events('warn')).toEqual(['cloud.unbound']);
+    expect(w.schedule.pending()).toEqual([]);
   });
 
   it('checks in no more once stopped', async () => {

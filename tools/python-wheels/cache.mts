@@ -1,4 +1,4 @@
-// The test wheel cache (docs/plans/model-training-team.md, Status mt6m: the lead's call of 2026-11-29, recorded for
+// The test wheel cache (docs/plans/archive/model-training-team.md, Status mt6m: the lead's call of 2026-11-29, recorded for
 // the owner to overrule): a pack environment's hash-pinned wheels, downloaded once per machine by the setup command
 // `npm run wheels:fetch` (fetch.mts, outside every suite, the one part that reaches the network), into a harness-owned
 // folder named by the lock's sha256, verified and promoted by one rename. A test builds the environment's venv from it

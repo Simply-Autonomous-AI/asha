@@ -15,12 +15,25 @@ export type ShutdownSignal = (typeof SHUTDOWN_SIGNALS)[number];
 
 /** Where signals arrive: the process, or a fake in tests. */
 export interface SignalSource {
-  on(signal: ShutdownSignal, listener: () => void): unknown;
-  off(signal: ShutdownSignal, listener: () => void): unknown;
+  on(signal: ShutdownSignal | 'SIGUSR2', listener: () => void): unknown;
+  off(signal: ShutdownSignal | 'SIGUSR2', listener: () => void): unknown;
 }
 
 /** Calls `listener` on every shutdown signal until the returned function is called. */
 export type ShutdownSignals = (listener: (signal: ShutdownSignal) => void) => () => void;
+
+/**
+ * `asha --restart`'s request (docs/plans/archive/persistent-macos.md R19): calls `listener` at each SIGUSR2 from `source` until
+ * the returned function is called. Only a server launchd started listens.
+ */
+export function restartSignal(source: SignalSource): (listener: () => void) => () => void {
+  return (listener) => {
+    source.on('SIGUSR2', listener);
+    return () => {
+      source.off('SIGUSR2', listener);
+    };
+  };
+}
 
 /** Shutdown signals from `source`: a handler per signal, kept (never `once`) until removed. */
 export function shutdownSignals(source: SignalSource): ShutdownSignals {

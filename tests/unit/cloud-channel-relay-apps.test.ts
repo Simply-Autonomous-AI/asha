@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import type { AppEntry } from '../../src/daemon/cloud/app-frames.js';
 import type { JobView } from '../../src/daemon/cloud/app-jobs.js';
 import { OWED_JOBS, QUIET_MS } from '../../src/daemon/cloud/channel-relay.js';
@@ -72,7 +73,7 @@ describe('the apps frame (R1, R3, R6, R11; A2)', () => {
       (w: World) =>
         (w.settings = w.settings && {
           ...w.settings,
-          agreement: { number: 1, at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
+          agreement: { number: storedAgreement(1), at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
         }),
     ],
     ['no channels from the mint', (w: World) => (w.stage = false)],

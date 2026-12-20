@@ -2,22 +2,37 @@
 // route's validation and refusals can be asserted against the real wire contract and the real channel state
 // (docs/plans/archive/agent-files.md A4: a refused conversation leaves no user online).
 
+import { SessionWrites } from '../../src/daemon/apps/session-writes.js';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { Channels, type ChannelProps } from '../../src/daemon/channel/index.js';
+import { diskFree } from '../../src/daemon/cloud/spool.js';
+import { HeldUploads } from '../../src/daemon/files/held.js';
 import { ChannelFileSpaces } from '../../src/daemon/files/index.js';
-import { RefusalLog } from '../../src/daemon/refusal-log/index.js';
+import { RefusalLog, timerSchedule } from '../../src/daemon/refusal-log/index.js';
 import { createDaemonServer, type DaemonServerProps } from '../../src/daemon/server.js';
 import { DaemonTracer, type TraceFileWriter } from '../../src/daemon/traces/index.js';
 import { PortalErrorLog, PortalFiles } from '../../src/daemon/portal/index.js';
 import { AppsServer } from '../../src/daemon/apps/index.js';
+import { LicenceOffers } from '../../src/daemon/apps/key-routes.js';
+import { ApiCalls } from '../../src/daemon/apps/api-calls.js';
+import { ApiStreams } from '../../src/daemon/apps/api-streams.js';
+import { Sends } from '../../src/daemon/apps/sends.js';
+import { AppKeys } from '../../src/daemon/apps/keys.js';
+import { memberHandles, teamRuns } from '../../src/daemon/apps/run.js';
 import { portalStub } from './portal-folders.js';
 import { FakeRuntime } from './daemon-fakes.js';
 import { ManualSchedule, MemoryUserLedger, RecordingLogger, type LogEntry } from './fakes.js';
 
 const CREDENTIAL = 'c'.repeat(64);
+/** The relay's own credential (docs/plans/chat.md R4): another value, so a test tells it from the control credential. */
+const RELAY_CREDENTIAL = 'e'.repeat(64);
 
 /**
  * A RecordingLogger whose records a test can also await: for a record the server writes after its answer has gone (a
@@ -63,8 +78,13 @@ export interface ServerHarness {
   readonly channels: Channels;
   /** The real file spaces over a fake Docker (`runtime`). */
   readonly files: ChannelFileSpaces;
+  /** The real kept uploads, in a folder of their own (applications R81a). */
+  readonly uploads: HeldUploads;
+  readonly uploadsDir: string;
   readonly runtime: FakeRuntime;
   readonly logger: RecordingLogger;
+  /** The harness's own registry of the calls to the agents that serve an application's API, over `channels` (a test that overrides `apiCalls` holds its own). */
+  readonly apiCalls: ApiCalls;
   readonly base: string;
   /** The control credential request() sends: for a test that sends its own request (node:http), to own its connection. */
   readonly credential: string;
@@ -118,10 +138,45 @@ export async function serverHarness(
     clock: () => new Date(),
     ownSecrets: () => [],
   });
+  const uploadsDir = await mkdtemp(join(tmpdir(), 'asha-server-uploads-'));
+  const uploads = new HeldUploads({
+    dir: uploadsDir,
+    logger,
+    clock: () => new Date(),
+    randomHex: (bytes) => randomBytes(bytes).toString('hex'),
+    ownSecrets: () => [],
+    free: diskFree,
+  });
+  // Not started: its hourly sweep would be one more timer of a test that counts them.
+  await uploads.load();
+  // The real key store on the wall clock, its timers keeping no process alive, as the daemon's (compose.ts); a test of
+  // the keys themselves gives its own (tests/unit/server-app-keys.test.ts).
+  const appKeys = new AppKeys({
+    now: () => Date.now(),
+    random: (bytes) => randomBytes(bytes),
+    setTimer: (ms, run) => timerSchedule(run, ms),
+    onError: (error) => {
+      logger.error('apps.key_listener_failed', { error });
+    },
+  });
+  // The real registry of the calls to the agents that serve an application's API, on the wall clock, its timers keeping
+  // no process alive, as the daemon's (compose.ts); a test of the calls themselves gives its own, with clock and timers it
+  // drives (tests/unit/apps-api-route.test.ts).
+  const apiCalls = new ApiCalls({
+    now: () => Date.now(),
+    random: (bytes) => randomBytes(bytes),
+    setTimer: (ms, run) => timerSchedule(run, ms),
+    // The real answers over this harness's own channels, as the daemon's are over its own (compose.ts): an agent a test
+    // joins to `app-<slug>` is a team that runs and a handle that serves, so a test of an attach sees what the daemon would.
+    teamRuns: (slug) => teamRuns(channels, slug),
+    memberHandles: (slug, member) => memberHandles(channels, slug, member),
+    logger,
+  });
   const server = createDaemonServer({
     supervisor: supervisor as AgentSupervisor,
     channels,
     files,
+    uploads,
     // No saved state behind this server: an id no space knows is unknown (files/saved.ts).
     savedFiles: {
       download: (id) => Promise.resolve({ ok: false, reason: 'unknown', rule: `no returned file ${id}` }),
@@ -137,6 +192,38 @@ export async function serverHarness(
     pid: process.pid,
     heartbeatMs: 60_000,
     credential: CREDENTIAL,
+    relayCredential: RELAY_CREDENTIAL,
+    appKeys,
+    apiCalls,
+    // The streams of that registry, on the same log; a test that overrides `apiCalls` overrides this with its own.
+    apiStreams: new ApiStreams({ calls: apiCalls, logger }),
+    // The memory of the pages' sends by their key (chat step 9); a test of its own memory overrides this with it.
+    sends: new Sends(),
+    licenceOffers: new LicenceOffers(appKeys),
+    // No application has a capability: every setup route answers none; a test of the routes gives its own
+    // (tests/unit/apps-module-setup-route.test.ts).
+    moduleSetup: {
+      status: () => Promise.resolve({ status: 200, body: { owner: true, capabilities: [] } }),
+      save: () => Promise.resolve({ status: 404, body: { error: 'no capability', reason: 'unknown_capability' } }),
+      test: () => Promise.resolve({ status: 404, body: { error: 'no capability', reason: 'unknown_capability' } }),
+    },
+    loginUser: 'mac-user',
+    // A website session's rules (chat part 2, T7): its access on and no origin, and no secret; a test of a session key
+    // gives its own (tests/unit/daemon-session-key.test.ts).
+    webAccess: () => 'on',
+    sessionWrites: new SessionWrites(),
+    webOrigin: () => undefined,
+    secrets: () => [],
+    // No website origin, so the proof is never reached; the trade is, to spend a code shown to it with no Origin
+    // (R205), and holds none, as a store with no website session. A test of the direct guard gives its own of each
+    // (daemon-direct-guard.test.ts).
+    sessionTrade: () => ({ ok: false, code: 'invalid', reason: 'no_such_code' }),
+    proofs: {
+      answer: () => {
+        throw new Error('this harness holds no proofs');
+      },
+    },
+    fileChannel: (id) => Promise.resolve(files.channelOf(id)),
     port: () => port,
     agentHostAddress: 'host.test',
     refusals: new RefusalLog({ logger, schedule: new ManualSchedule().schedule, windowMs: 1_000 }),
@@ -151,6 +238,17 @@ export async function serverHarness(
       run: () => Promise.reject(new Error('this harness serves no applications')),
       check: () => Promise.reject(new Error('this harness serves no applications')),
       start: () => Promise.reject(new Error('this harness serves no applications')),
+      cancel: () => false,
+    },
+    // No prompt is held: a test of the prompts overrides this with its own (tests/unit/apps-held-route.test.ts).
+    held: {
+      accept: () => {
+        throw new Error('this harness holds no prompts');
+      },
+      follow: () => undefined,
+      forget: () => undefined,
+      stopped: () => false,
+      of: () => [],
     },
     telemetry: () => {
       throw new Error('this harness serves no telemetry');
@@ -220,6 +318,8 @@ export async function serverHarness(
         throw new Error('this harness serves no jobs');
       },
     },
+    now: () => performance.now(),
+    schedule: timerSchedule,
     activity: () => {
       activity.begun += 1;
       return () => {
@@ -235,8 +335,11 @@ export async function serverHarness(
     server,
     channels,
     files,
+    uploads,
+    uploadsDir,
     runtime,
     logger,
+    apiCalls,
     base,
     credential: CREDENTIAL,
     activity,
@@ -247,6 +350,7 @@ export async function serverHarness(
       }),
     logged: (event) => logger.logged(event),
     close: async () => {
+      uploads.stop();
       server.closeAllConnections();
       await new Promise<void>((resolve) =>
         server.close(() => {

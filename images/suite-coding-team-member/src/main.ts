@@ -1,4 +1,4 @@
-// Container entry point of the twin's member image (docs/plans/coding-team.md R29): images/coding-team-member's
+// Container entry point of the twin's member image (docs/plans/archive/coding-team.md R29): images/coding-team-member's
 // src/main.ts exactly, but for its name and the line that makes this program the stand-in at opencode's program path
 // (src/stand-in.ts). Wiring only: the loop shim on 127.0.0.1:SHIM_PORT, the check that /channel and /workspace are not
 // writable by others (coding-agent R9), and serveAgent, whose handler answers each consult with one session
@@ -31,7 +31,8 @@ if (process.argv[2] === '--opencode-stand-in') process.exit(runStandIn(process.a
 
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
-const harnessFetch = createHarnessFetch(harnessHttpAgent());
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
+const harnessFetch = createHarnessFetch(harnessHttpAgent(), log);
 const client = new HarnessClient({
   environment,
   // The shared bound: the SDK's own client makes no model call here; opencode's calls go through the shim (R34).
@@ -42,7 +43,6 @@ const client = new HarnessClient({
   fetch: harnessFetch,
   telemetry,
 });
-const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 
 const shim = new LoopShim({
   harnessUrl: environment.harnessUrl,

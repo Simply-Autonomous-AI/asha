@@ -1,4 +1,4 @@
-// The gate runner (docs/plans/gate-modes.md): the step list, the runner with fake processes, clock, timers and files, the
+// The gate runner (docs/plans/archive/gate-modes.md): the step list, the runner with fake processes, clock, timers and files, the
 // digest, the page, the history and the reporter's state changes (A1–A6).
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -57,13 +57,14 @@ const REPORTERS = '--reporter=default --reporter=./tools/gate/reporter.mts';
 const MINUTE = 60_000;
 
 describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
-  it('is the thirteen steps, in order, each with its exact command, vitest flag, group and bound', () => {
+  it('is the fourteen steps, in order, each with its exact command, vitest flag, group and bound', () => {
     expect(STEPS).toEqual([
       { name: 'lint', command: 'npm run lint', vitest: false, group: true, boundMs: 10 * MINUTE },
       { name: 'lint:unused', command: 'npm run lint:unused', vitest: false, group: true, boundMs: 10 * MINUTE },
       { name: 'format:check', command: 'npm run format:check', vitest: false, group: true, boundMs: 10 * MINUTE },
       { name: 'typecheck', command: 'npm run typecheck', vitest: false, group: true, boundMs: 10 * MINUTE },
       { name: 'scan:secrets', command: 'npm run scan:secrets', vitest: false, group: true, boundMs: 10 * MINUTE },
+      { name: 'api:check', command: 'npm run api:check', vitest: false, group: false, boundMs: 10 * MINUTE },
       { name: 'test', command: `npm test -- ${REPORTERS}`, vitest: true, group: false, boundMs: 15 * MINUTE },
       {
         name: 'test:integration',
@@ -213,7 +214,7 @@ describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
       'tests/agents/video-generation-fixture.test.ts',
     ]);
     // That each suite file exists is tests/unit/gate-tree.test.ts's: both are the film crew's, which the public export
-    // leaves out (docs/plans/oss-release.md R12, the owner's answer to oss-0-2-8-film-crew).
+    // leaves out (docs/plans/archive/oss-release.md R12, the owner's answer to oss-0-2-8-film-crew).
     const agents = agentsConfig.test;
     const filmCrew = filmCrewTeamConfig.test;
     expect([agents?.include, agents?.exclude]).toEqual([

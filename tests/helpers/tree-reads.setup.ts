@@ -4,7 +4,8 @@
 // command that records them. `npm run test:affected` selects the guards from that record, so a test that reads the tree
 // is chosen for a change to what it reads, though no import shows it. With ASHA_TREE_READS=write (`npm run tree-reads`)
 // it writes what the file read for the reporter to record instead (tests/helpers/tree-reads.reporter.ts). The calls it
-// watches and how are in tests/helpers/tree-reads-watch.ts.
+// watches and how are in tests/helpers/tree-reads-watch.ts. Under `npm run test:affected` it also gives `git ls-files`
+// and `git grep` in the checkout the files not yet added (tests/helpers/new-files.ts).
 
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
@@ -23,6 +24,8 @@ import {
   repoPath,
   uncovered,
 } from '../../tools/affected/tree-reads.mjs';
+import { NEW_FILES_INDEX } from '../../tools/affected/new-files.mjs';
+import { giveNewFiles } from './new-files.js';
 import { CHILD_STARTS, FS_READS, PROMISE_READS, childStart, wrap, type Noting } from './tree-reads-watch.js';
 import { TREE_READS_MODE, treeReadsMode, observationFile } from './tree-reads.js';
 
@@ -60,6 +63,17 @@ function install(): Watch {
   PROMISE_READS.forEach((name) => {
     wrap(fs.promises, name, watch, notePath);
   });
+  // Before the watch wraps them, so it reads each call as the test made it.
+  const index = process.env[NEW_FILES_INDEX];
+  if (index !== undefined)
+    CHILD_STARTS.forEach((name) => {
+      giveNewFiles(childProcess, name, {
+        root: ROOT,
+        cwd: () => process.cwd(),
+        env: process.env,
+        index,
+      });
+    });
   CHILD_STARTS.forEach((name) => {
     wrap(childProcess, name, watch, (args) => {
       childReads(ROOT, process.cwd(), process.env, childStart(name, args), watch.existsSync).forEach((path) =>

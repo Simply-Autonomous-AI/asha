@@ -1,4 +1,4 @@
-// A team's workspace at launch (docs/plans/coding-team.md R8, R9, R32; A8, A32): a team whose team.json declares
+// A team's workspace at launch (docs/plans/archive/coding-team.md R8, R9, R32; A8, A32): a team whose team.json declares
 // `workspace` gets one workspace and one packages volume per launch, made before its first member starts; each member's
 // container mounts the workspace at /repo in that member's mode beside /channel; the volumes go when the channel stops
 // and when the launch fails; a team without the key mounts the channel alone. The supervisor runs against the fake
@@ -180,7 +180,7 @@ describe("AgentSupervisor: a team's workspace volumes (coding-team R8, R9, R32; 
     h = await harness({ root: await persistenceRoot(TEAMS) });
     const failed = await h.supervisor.launchTeam('coders', h.main, h.teamSink).catch((e: unknown) => e);
     expect((failed as Error).message).toBe(
-      'team coders declares a workspace (docs/plans/coding-team.md R8), but this daemon has no workspace volumes: it cannot launch',
+      'team coders declares a workspace (docs/plans/archive/coding-team.md R8), but this daemon has no workspace volumes: it cannot launch',
     );
     expect(h.runtime.starts).toEqual([]);
   });
@@ -405,7 +405,7 @@ describe("a workspace image's member at launch (coding-team R11, R34)", { timeou
       const failed = await h.supervisor.launchTeam('workers', h.main, h.teamSink).catch((e: unknown) => e);
       expect(failed).toBeInstanceOf(TeamLaunchFailed);
       expect(((failed as TeamLaunchFailed).cause as Error).message).toBe(
-        `${join(h.root, 'teams', 'workers', 'coder.json')}: memberTask asks for memoryGiB 4 and cpus 2, ${over} (docs/plans/coding-team.md R34)`,
+        `${join(h.root, 'teams', 'workers', 'coder.json')}: memberTask asks for memoryGiB 4 and cpus 2, ${over} (docs/plans/archive/coding-team.md R34)`,
       );
       expect(h.runtime.starts).toEqual([]);
       expect(h.runtime.calls.some((c) => c.startsWith('start '))).toBe(false);
@@ -423,7 +423,7 @@ describe("a workspace image's member at launch (coding-team R11, R34)", { timeou
     const failed = await h.supervisor.launchTeam('loose', h.main, h.teamSink).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(TeamLaunchFailed);
     expect(((failed as TeamLaunchFailed).cause as Error).message).toBe(
-      `${join(h.root, 'teams', 'loose', 'coder.json')}: its image "member-image" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/coding-team.md R11)`,
+      `${join(h.root, 'teams', 'loose', 'coder.json')}: its image "member-image" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/archive/coding-team.md R11)`,
     );
     expect(h.runtime.starts).toEqual([]);
   });
@@ -431,7 +431,7 @@ describe("a workspace image's member at launch (coding-team R11, R34)", { timeou
   it('refuses the recipe launched alone, before any container starts', async () => {
     h = await withMembers();
     await expect(h.supervisor.ensureOnline('coder', h.main, h.sink)).rejects.toThrow(
-      `${join(h.root, 'recipes', 'coder.json')}: its image "member-image" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/coding-team.md R11)`,
+      `${join(h.root, 'recipes', 'coder.json')}: its image "member-image" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/archive/coding-team.md R11)`,
     );
     expect(h.runtime.starts).toEqual([]);
   });

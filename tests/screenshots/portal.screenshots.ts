@@ -187,7 +187,7 @@ function crc32(bytes: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-describe('the watch chat with a build’s returned previews (docs/plans/nonneural-3d-modeler.md A16, R18)', () => {
+describe('the watch chat with a build’s returned previews (docs/plans/archive/nonneural-3d-modeler.md A16, R18)', () => {
   for (const viewport of VIEWPORTS) {
     it(`at ${String(viewport.width)}×${String(viewport.height)}`, async () => {
       const h = await portalHarness();
@@ -273,7 +273,7 @@ describe('the watch chat with a build’s returned previews (docs/plans/nonneura
   }
 });
 
-describe('the watch chat with agent colours and tool-call lines (docs/plans/portal-agent-activity.md R2, R6)', () => {
+describe('the watch chat with agent colours and tool-call lines (docs/plans/archive/portal-agent-activity.md R2, R6)', () => {
   for (const viewport of VIEWPORTS) {
     it(`at ${String(viewport.width)}×${String(viewport.height)}`, async () => {
       const h = await portalHarness();
@@ -362,7 +362,7 @@ describe('the watch chat with agent colours and tool-call lines (docs/plans/port
   }
 });
 
-describe('the watch message box with an uploaded image (docs/plans/image-generation.md R20)', () => {
+describe('the watch message box with an uploaded image (docs/plans/archive/image-generation.md R20)', () => {
   for (const viewport of VIEWPORTS) {
     it(`at ${String(viewport.width)}×${String(viewport.height)}`, async () => {
       const h = await portalHarness();
@@ -406,7 +406,7 @@ describe('the watch message box with an uploaded image (docs/plans/image-generat
   }
 });
 
-describe('the licence agreement’s dialog (docs/plans/licence-agreement.md A5, R5)', () => {
+describe('the licence agreement’s dialog (docs/plans/archive/licence-agreement.md A5, R5)', () => {
   for (const viewport of VIEWPORTS) {
     it(`at ${String(viewport.width)}×${String(viewport.height)}`, async () => {
       const h = await portalHarness();

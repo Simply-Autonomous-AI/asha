@@ -1,12 +1,17 @@
-// A module tool call's arguments in a few words (src/daemon/modules/tool-summary.ts; docs/plans/portal-agent-activity.md
+// A module tool call's arguments in a few words (src/daemon/modules/tool-summary.ts; docs/plans/archive/portal-agent-activity.md
 // R4): each rule by an exact string — the order sent, a string bare or quoted, cut at 80 characters, whitespace and
 // control characters made one space, numbers, booleans and null as JSON, arrays and objects by their shape, secret
 // keys hidden, and the whole cut to 200 characters at an argument's end.
 
 import { describe, expect, it } from 'vitest';
 
-import { argumentSummary, SUMMARY_STRING_MAX } from '../../src/daemon/modules/tool-summary.js';
+import { redact } from '../../src/daemon/modules/redact.js';
+import { argumentSummary as summaryWith, SUMMARY_STRING_MAX } from '../../src/daemon/modules/tool-summary.js';
 import { TOOL_SUMMARY_MAX } from '../../src/shared/protocol.js';
+
+/** The summary with no secret held: every rule below but R192's, which has its own case. */
+const argumentSummary = (args: Readonly<Record<string, unknown>>): string =>
+  summaryWith(args, (text) => redact(text, []));
 
 describe('argumentSummary (portal-agent-activity R4)', () => {
   it('says each argument as `<key> <value>`, in the order sent: a one-word string bare, others in JSON quotes', () => {
@@ -66,5 +71,19 @@ describe('argumentSummary (portal-agent-activity R4)', () => {
     );
     // A key is cut to 32 characters, its … included.
     expect(argumentSummary({ ['q'.repeat(40)]: 'v' })).toBe(`${'q'.repeat(31)}… v`);
+  });
+
+  it('gives each key and each string shown to the redaction whole, before it flattens, quotes or cuts them (chat part 2, T7; R192)', () => {
+    const secret = 'line "one"\\\nline two';
+    const redacted = (text: string) => redact(text, [secret]);
+    expect(summaryWith({ q: secret, [secret]: 'v', [`x${secret}`]: secret, list: [secret] }, redacted)).toBe(
+      'q "[redacted]", [redacted] v, x[redacted] "[redacted]", list [1 items]',
+    );
+    // A number, a boolean or null is given to it as the summary writes it: a secret of digits alone too (review 3).
+    expect(summaryWith({ pin: 73519046, on: true }, (text) => redact(text, ['73519046']))).toBe(
+      'pin [redacted], on true',
+    );
+    // A key that names a secret stays hidden by its name, its value never given to anything.
+    expect(summaryWith({ api_key: secret }, redacted)).toBe('api_key (hidden)');
   });
 });

@@ -1,5 +1,5 @@
 The model_training pack trains, measures and releases a base model's LoRA fine-tune
-(docs/plans/model-training-team.md).
+(docs/plans/archive/model-training-team.md).
 
 - The function-calling measure's checker (python/train/scorer/ast_checker.py): ported from the Berkeley Function
   Calling Leaderboard's AST checker, berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py

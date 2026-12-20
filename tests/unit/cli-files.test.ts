@@ -83,7 +83,7 @@ class FakeDaemon {
   ) =>
     json(200, {
       upload: 'u'.repeat(32),
-      files: manifest.map((f) => ({ ...f, path: `/channel/upload-0123456789abcdef/${f.name}` })),
+      files: manifest,
     } satisfies UploadResponse);
   /** The reply's files, and how each is served. */
   returned: ReturnedFile[] = [];
@@ -489,10 +489,10 @@ describe('what cannot attach (R2, R11; A2)', () => {
     expect(t.d.order.filter((o) => !o.startsWith('stderr'))).toEqual([]);
   });
 
-  it('an upload answered with a path outside its upload folder fails the message, nothing posted', async () => {
+  it('an upload answered with a name no file may have fails the message, nothing posted', async () => {
     const t = await setup();
     await writeFile(join(t.cwd, 'a.txt'), 'A');
-    const answered = { name: 'a.txt', size: 1, sha256: sha('A'), path: '/channel/elsewhere/a.txt' };
+    const answered = { name: '../a.txt', size: 1, sha256: sha('A') };
     t.d.uploadAnswer = () => json(200, { upload: 'u'.repeat(32), files: [answered] });
     const failure = await runCli(['channel=lab', 'file=a.txt', 'message=x'], t.ctx).catch((e: unknown) => e);
     expect(failure).toStrictEqual(
@@ -540,7 +540,7 @@ describe('what cannot attach (R2, R11; A2)', () => {
     expect(i.d.conversations).toEqual([{ user: 'olga', channel: 'lab', message: 'see ./a.txt' }]);
   });
 
-  // docs/plans/film-crew.md R32: space_ready's bounds are the space's own ceilings, which an allowance raises.
+  // docs/plans/archive/film-crew.md R32: space_ready's bounds are the space's own ceilings, which an allowance raises.
   it('checks a file against the bounds space_ready reports, not the defaults: admitted into a space an allowance raised, and refused past the raised figure, naming it', async () => {
     const t = await setup();
     await writeFile(join(t.cwd, 'a.txt'), 'A');
@@ -801,11 +801,7 @@ describe('the attached line and the cloud warning (R7, R8; A5, A10)', () => {
       expect(await runCli(['--interactive', 'channel=lab', ...(verbose ? ['--verbose'] : [])], t.ctx)).toBe(EXIT.ok);
       expect(t.d.conversations).toEqual([{ user: 'olga', channel: 'lab', message: line, attachments: 'u'.repeat(32) }]);
       const attached = t.err.filter((l) => l.startsWith('attached '));
-      expect(attached).toEqual(
-        verbose
-          ? [`attached ${join(t0.cwd, 'fixture.txt')} as /channel/upload-0123456789abcdef/fixture.txt (7 bytes)\n`]
-          : [],
-      );
+      expect(attached).toEqual(verbose ? [`attached ${join(t0.cwd, 'fixture.txt')} (7 bytes)\n`] : []);
       if (!verbose) expect(t.err).toEqual([]);
     }
   });

@@ -1,4 +1,4 @@
-// The public export (docs/plans/oss-release.md R1–R3, R35, R39): one commit of the internal repository becomes one
+// The public export (docs/plans/archive/oss-release.md R1–R3, R35, R39): one commit of the internal repository becomes one
 // commit of the export repository, holding exactly the paths tools/oss/manifest.json ships at that commit, each byte for
 // byte with its git mode, a symlink as a symlink. The first release creates the repository (no remote); a later one is
 // a commit on top of a clone of the published repository, never a rewrite. Each commit and its annotated tag
@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 
+import { HELD_BACK } from '../release/held-back.mjs';
 import { MANIFEST, classify, parseManifest } from './manifest.mjs';
 import { noticeCheck } from './notices.mjs';
 
@@ -30,7 +31,7 @@ export const PUBLISHER = { name: 'SimplyAutonomous.AI', email: 'admin@SimplyAuto
 /** The line every release's message carries, naming the internal commit it was exported from (R3). */
 export const EXPORTED_FROM = 'Exported from internal commit';
 /** The release plan, whose Status table the pre-push hook reads (R35). */
-const PLAN = join('docs', 'plans', 'oss-release.md');
+const PLAN = join('docs', 'plans', 'archive', 'oss-release.md');
 
 /** The export refused, writing nothing: its message names the cause. */
 export class ExportRefused extends Error {
@@ -48,6 +49,8 @@ export interface ExportProps {
   readonly coAuthors?: readonly string[];
   /** Where ASHA_CLA_SIGNERS is read: the process's environment. */
   readonly env: NodeJS.ProcessEnv;
+  /** What is held back from the export whatever the manifest says (tools/release/held-back.mts); the tree's list unless a test plants one. */
+  readonly held?: readonly string[];
 }
 
 export interface ExportOutcome {
@@ -138,24 +141,24 @@ function hookScript(tools: string, plan: string): string {
   /** A path quoted for sh: in single quotes, each single quote closed, escaped and reopened. */
   const q = (s: string): string => "'" + s.replaceAll("'", "'\\''") + "'";
   return `#!/bin/sh
-# Installed by npm run oss:export (docs/plans/oss-release.md R35): refuses every push until the plan's Status table
+# Installed by npm run oss:export (docs/plans/archive/oss-release.md R35): refuses every push until the plan's Status table
 # records the three owner-side gates and today's publish consent naming this version.
 exec node --experimental-transform-types --disable-warning=ExperimentalWarning --import ${q(join(tools, 'tools', 'demos', 'register.mjs'))} ${q(join(tools, 'tools', 'oss', 'pre-push.mts'))} ${q(plan)} "$(git rev-parse --show-toplevel)"
 `;
 }
 
 /** R1's refusals that need nothing written: a dirty tree, an `<out>` inside it, an unclassified path; the shipped entries. */
-function shippedEntries(repo: string, internal: string, out: string): Entry[] {
+function shippedEntries(repo: string, internal: string, out: string, held: readonly string[]): Entry[] {
   if (git(repo, ['status', '--porcelain']).trim() !== '')
     throw new ExportRefused('the internal working tree is dirty: commit or remove every change first');
   if (inside(existingAncestor(out), repo))
     throw new ExportRefused(`${out} is inside the internal repository's working tree`);
   const manifest = parseManifest(git(repo, ['show', `${internal}:${MANIFEST}`]));
   const entries = entriesAt(repo, internal);
-  const unclassified = entries.filter((e) => classify(manifest, e.path) === undefined).map((e) => e.path);
+  const unclassified = entries.filter((e) => classify(manifest, e.path, held) === undefined).map((e) => e.path);
   if (unclassified.length > 0)
     throw new ExportRefused(`the manifest classifies neither ship nor exclude: ${unclassified.join(', ')}`);
-  const shipped = entries.filter((e) => classify(manifest, e.path) === 'ship');
+  const shipped = entries.filter((e) => classify(manifest, e.path, held) === 'ship');
   // A shipped pack with a notice ships with the licence agreement that shows it (tools/oss/notices.mts).
   const notices = noticeCheck(
     shipped.map((e) => e.path),
@@ -231,7 +234,7 @@ function commitRelease(out: string, version: string, internal: string, coAuthors
 export function exportRelease(props: ExportProps): ExportOutcome {
   const repo = realpathSync(props.repo);
   const internal = git(repo, ['rev-parse', '--verify', `${props.commit}^{commit}`]).trim();
-  const shipped = shippedEntries(repo, internal, props.out);
+  const shipped = shippedEntries(repo, internal, props.out, props.held ?? HELD_BACK);
   checkSigners(props, repo);
   const version = (JSON.parse(git(repo, ['show', `${internal}:package.json`])) as { version: string }).version;
   const tag = `v${version}`;

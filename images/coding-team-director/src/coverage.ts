@@ -1,4 +1,4 @@
-// The coding team's coverage bar, the director's own (docs/plans/coding-team.md R20): the coverage command's output
+// The coding team's coverage bar, the director's own (docs/plans/archive/coding-team.md R20): the coverage command's output
 // read in the profile's format — Node's built-in table (`node-test`), lcov or cobertura — into each file's line and
 // branch percentages and the report's own line total; and the director's findings from it. Each changed source file
 // meets the bar on its own, read from its own row or record, in every format (the owner, 2026-11-26,

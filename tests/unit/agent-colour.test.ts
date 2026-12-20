@@ -1,4 +1,4 @@
-// Each agent's colour in the portal (src/portal/agent-colour.ts; docs/plans/portal-agent-activity.md R2): a handle's
+// Each agent's colour in the portal (src/portal/agent-colour.ts; docs/plans/archive/portal-agent-activity.md R2): a handle's
 // member; the page's allocator, which gives each member of a channel the next palette index in the order it first sees
 // them — a roster's members in code-unit order — so two members of one channel differ until the palette runs out;
 // every team the repo ships seeded apart; and portal.css's palette of twelve, every colour at least 4.5:1 (WCAG 2.x AA
@@ -189,9 +189,9 @@ describe("the page's allocator of agents' colours (R2)", () => {
   it('gives every member of every team the public export ships its own colour, seeded as a watch seeds its roster, none past the palette', () => {
     const teams = shippedTeams(ROOT).filter((t) => shipsPublicly(t.file));
     // Read from the tree, so a team added later is checked: the model training twin's twelve (model-training-team R12)
-    // the most; the Image team's among them from 0.2.11. The teams the export leaves out — the film crew's seventeen
+    // the most; the Image team's among them from 0.2.11. The teams the export leaves out — the film crew's eighteen
     // and its suite variant's, the only two past the palette — are tests/unit/agent-colour-tree.test.ts's
-    // (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
+    // (docs/plans/archive/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
     expect(teams.map((t) => t.file)).toContain(join('modules', 'image_generation', 'team.json'));
     expect(teams.length).toBeGreaterThan(30);
     expect(teams.filter((t) => t.members.length > AGENT_COLOURS).map((t) => [t.file, t.members.length])).toEqual([]);

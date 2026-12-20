@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- Generated from docs/architecture/modules-suite-app-chat.md by tools/docs/render.mts. Edit the Markdown, then run npm run docs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module · suite_app_chat</title>
+<meta name="description" content="The stage suite's scripted twin of Chat, test-only and never shipped — Chat's own answering loop, store and API on a scripted model and a scripted search, so that a browser test of the deployed website proves the whole path with real code, the same answers each time and no model or search cost; its words, its scripted tools, what is real and what is not, its placement over the chat pack, and the commands that build and start it, which are the studio's.">
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-section="architecture">
+<main>
+<header class="page">
+<nav class="crumbs"><a href="../index.html">asha Documentation</a> / <a href="index.html">asha Architecture</a> / Module · suite_app_chat</nav>
+<h1>suite_app_chat</h1>
+<p class="lede">The test-only team pack and image of Chat's stage flows (<code>docs/plans/chat.md</code>, part 3 tasks, T20; R78): the team the stage suite launches through the Chat application in place of the real one. Its image, <code>images/suite-app-chat</code>, runs <strong>Chat's own answering loop, store and routes</strong> and replaces only the two things in them that cost something, the language model and the web search, by a script that gives the same answer every time. Like every <code>modules/suite_*</code> folder and <code>images/suite-*</code> image it is in no release; a test holds that (<a href="../../tests/unit/suite-app-chat.test.ts"><code>suite-app-chat.test.ts</code></a>).</p>
+<div class="facts"><span>verified 2026-12-16 against the source</span><span><span class="badge built">built</span> 2026-12-16 (<code>docs/plans/chat.md</code>, Part 3, task T20)</span><span>code: <code>images/suite-app-chat/</code>, <code>modules/suite_app_chat/</code>, <code>tools/stage-e2e/place-twin.mts</code></span><span>tests: <code>suite-app-chat.test.ts</code>, <code>suite-app-chat-tree.test.ts</code>, <code>suite-app-chat-built.test.ts</code>, <code>place-twin.test.ts</code></span></div><div class="callout summary">
+<p class="callout-title">In short</p>
+<ul>
+<li><strong>What is real.</strong> The loop (<code>answer</code>, <a href="../../images/chat/src/answer.ts"><code>images/chat/src/answer.ts</code></a>) with its store, its live replies, its budgets and its checks of citations and links; the API (<code>api</code>, <code>images/chat/src/api.ts</code>) served through the SDK's <code>serveApi</code>; the harness client and its bounds; the erase mode. The twin imports them from the Chat image, which its <code>image.json</code> <code>includes</code>: the build stages <code>images/chat</code>'s compiled code beside the twin's own.</li>
+<li><strong>What a browser case on the staging site can hold.</strong> The script is inside the agent, so the daemon sees no model call and no tool call, and emits none of the <code>model_start</code>, <code>model_delta</code>, <code>model_done</code>, <code>tool_start</code> and <code>tool_done</code> events from which the page draws a reply as it is written and its &quot;searching&quot; state. A browser case against the twin therefore holds the finished reply, its cards and its sources, and not the live words; those are proved on the real server with a scripted model behind the daemon (T21, T23) and by the shared host cases.</li>
+<li><strong>What is scripted.</strong> The model (<code>context.streamChat</code>) and the tools' search and read (<code>context.tools</code>), in <a href="../../images/suite-app-chat/src/script.ts"><code>script.ts</code></a>: pure, with no clock and no chance. The same prompt gets the same words each time; the ids and times of the saved rows are Chat's own, real ones.</li>
+<li><strong>Which words.</strong> By the last user message's words, whole and in any case, the first that holds wins: <code>fail</code>, then <code>search</code>, then <code>slow</code>; any other prompt, empty or unknown, gets the plain answer <code>a b c</code> (<a href="#script">the script</a>). The note the real loop puts after the person's words, when they were sent (<a href="modules-chat.html#sent-note">Chat's pack</a>), holds none of the three words alone, so the person's words alone decide (<em>since 2026-12-19</em>).</li>
+<li><strong>Cost.</strong> None: its recipe names no model, no ladder and no module, and the placement refuses a twin whose recipe does. Nothing here reads an environment variable that could make it call a model.</li>
+<li><strong>Never mistaken for the real thing.</strong> A <code>TeamPack</code> with no application, in a folder that is no application's; in no release and no list of applications a person sees; the public export carries it as it carries the stage's stub (<a href="#never">never mistaken</a>). It is not Chat's application: the page, <code>app_chat</code>, is the real one, and only its team is replaced, in the stage build's own copy of the tree.</li>
+<li><strong>Placed</strong> by <code>tools/stage-e2e/place-twin.mts</code> over <code>modules/chat</code> in a copy of the tree, as the stage build's stub is over <code>modules/image_generation</code> (<a href="#placement">placement</a>).</li>
+<li><strong>Built and started by the studio, not by tests.</strong> No test here builds an image or starts a container (<a href="#studio">the studio's commands</a>).</li>
+</ul>
+</div>
+</header>
+<nav class="toc" aria-label="On this page">
+<h2>On this page</h2>
+<ol>
+<li><a href="#script">The script</a></li>
+<li><a href="#loop">What the twin gives the loop</a></li>
+<li><a href="#placement">The pack and its placement</a></li>
+<li><a href="#flows">What the stage suite drives</a></li>
+<li><a href="#studio">Commands for the studio</a></li>
+<li><a href="#never">Never mistaken for the real thing</a></li>
+<li><a href="#tests">Tests</a></li>
+</ol>
+</nav>
+<section id="script">
+<h2>The script</h2>
+<p>The model is told every request the loop makes; the script looks at the <strong>last user message</strong> of it (the earlier ones are history) and at whether the request ends in a tool result (the loop's second round of a search).</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>The prompt holds the word</th><th>First round</th><th>Tool</th><th>Last round</th></tr></thead>
+<tbody>
+<tr><td><code>fail</code> (any case, whole word)</td><td>no words, one call: <code>tavily__search</code>, query <code>scripted search that fails</code></td><td>refused <code>{&quot;error&quot;:&quot;module_unavailable&quot;}</code>: a failed search card, <code>ok: false</code></td><td><code>The search failed, so nothing from the web can be cited.</code></td></tr>
+<tr><td>else <code>search</code></td><td>no words, one call: <code>tavily__search</code>, query <code>scripted search</code></td><td>two results (below)</td><td><code>Alpha comes first [1] and beta comes second [2].</code>, told in two pieces</td></tr>
+<tr><td>else <code>slow</code></td><td><code>a</code> at once, then a wait of 60,000 ms that a stop ends</td><td>—</td><td><code> b</code> and <code> c</code> after the wait, the reply <code>a b c</code>; stopped in the wait, the reply is <code>a</code> and its state <code>stopped</code></td></tr>
+<tr><td>none of these (including an unknown prompt)</td><td><code>a b c</code>, told in three pieces: <code>a</code>, <code> b</code>, <code> c</code></td><td>—</td><td>—</td></tr>
+</tbody>
+</table>
+</div>
+<p>A word is a whole word: <code>research</code>, <code>searching</code>, <code>failure</code> and <code>slowly</code> hold none. The two scripted results, the loop numbers <code>[1]</code> and <code>[2]</code> as it numbers any: <strong>Scripted source one</strong>, <code>https://one.example/scripted-one</code>, excerpt <code>Alpha comes first.</code>, and <strong>Scripted source two</strong>, <code>https://two.example/scripted-two</code>, excerpt <code>Beta comes second.</code>. A search card reads <code>scripted search</code>, two results from two sites. A request the script cannot place (no user message, a tool result for a prompt that makes no call, a refusal where two pages were expected and the reverse) throws, so the loop ends the reply failed with its own words: a mismatch is a defect, never a quiet answer.</p>
+<p>The scripted tools answer in the forms of the Tavily module's <code>search</code> and <code>extract</code> and by their wire names, each result within the 8 KiB one result may be: <code>tavily__search</code> takes <code>query</code> (and an optional <code>max_results</code>) and answers <code>{query, results: [{title, url, content}]}</code>; <code>tavily__extract</code> takes 1 to 5 <code>urls</code> and answers <code>{pages: [{url, text}], failed: [{url, reason}]}</code>, reading the two scripted pages and failing any other address, each address as it was asked. Bad arguments are <code>{&quot;error&quot;:&quot;invalid_arguments&quot;}</code>, another tool <code>{&quot;error&quot;:&quot;unknown_tool&quot;}</code>. Their definitions are the module's own parameters, which a test reads from <code>modules/tavily/module.json</code>.</p>
+<p><strong>What the script keeps.</strong> The last <code>64</code> requests the model was sent, as they were sent (copies), and, for each request, one log line in the agent's log: <code>twin.request</code> with <code>request</code> (its number in the process), <code>conversation</code> (the id of the conversation the delivery's message started), <code>chat</code> (the application's id of the chat it is in, or null for a message with none), <code>messages</code>, <code>roles</code> (<code>system,user,assistant,user</code>) and <code>tools</code> (whether tools were offered), and no word of any message and no person. The stage suite reads from the agent's log file on the stage machine (there is no route for it) that a second prompt was sent the first: the lines of one <code>chat</code> show the second's request with four messages, <code>system,user,assistant,user</code>, and the lines of two chats are told apart by it.</p>
+</section>
+<section id="loop">
+<h2>What the twin gives the loop</h2>
+<p><code>ioOf</code> (the loop's own, for a real model) refuses a model whose window is not at least <code>maxTokens</code> plus 90,112 tokens. The scripted member has no model, so the SDK gives its context no window; the twin gives the loop one of its own, <code>TWIN_CONTEXT_SIZE</code> (98,304 tokens since 2026-12-18, 114,688 before), which is the <code>serve.contextSize</code> of the model Chat's own recipe runs (the one rung of its ladder, <code>qwen3.8-27b-q4_k_m</code>, R263), because the loop sizes the history it sends by it and which turns of a long chat are left out is then the real one; a test reads the recipe's from where the daemon takes it (the catalogue entry of the model the team <code>chat</code>'s recipe names, or of the rungs of the ladder it names, which must share one window), so that a change of Chat's model moves it, and a recipe that names no catalogue model fails there loudly. It refuses a recipe whose <code>maxTokens</code> it could not hold, as <code>ioOf</code> does. The rest of the loop's means, <code>post</code>, <code>erase</code>, the prompt and <code>maxTokens</code>, are the context's. The loop's own <code>now</code> and <code>newId</code>, its store and its live replies are Chat's (<code>chatDeps</code>): a fixed clock would break the order of the chat list.</p>
+<p><code>runTwin</code> (<code>twin.ts</code>) is, in its serving, a copy of Chat's <code>runAgent</code>, which is private to it, with the script's handler: a test holds the two texts equal but for the handler's line, and the three constants equal, so that the twin cannot drift from Chat's client, bounds, name and routes. It is a copy and not a seam in Chat's <code>run.ts</code> because <code>images/chat/</code> is the answering loop's, whose files the twin changes none of: a <code>serve(handler)</code> there would be a change to the loop made from here. Each delivery's script is told whose it is (<code>sourceOf</code>: the message's conversation and chat), for the log line. Run as <code>erase-user --channel &lt;c&gt; --user &lt;u&gt;</code> it is Chat's own erase mode, called through <code>runChat</code>.</p>
+</section>
+<section id="placement">
+<h2>The pack and its placement</h2>
+<p><code>modules/suite_app_chat/</code> is a team of one member, <code>chat</code>, whose recipe (<code>chat.json</code>, id <code>chat</code>) runs the image <code>suite-app-chat</code> and has Chat's own start bound, temperature, empty <code>tools</code>, persisted <code>workspace</code> and <code>maxTokens</code>; it holds no key but the ones the placement lists (below), and its <code>tools</code> and <code>modules</code> are empty. Its <code>messageTimeoutMs</code> is 300,000: above its longest turn, the slow reply's one minute. No file of the pack names the real application.</p>
+<p><code>tools/stage-e2e/place-twin.mts</code> (internal: the public export leaves it out) is run on a stage build's copy of the tree, from the checkout's own script. It refuses, in this order and before it writes anything: a tree that is the checkout it runs from, by native real paths, so that a link, a slash, a <code>..</code> and, on a volume that does not tell the cases apart (APFS, a Mac's default), another case are the same tree (<code>place-stub.mts</code> compares the same way, through the same function; the copy's own script refuses itself); a tree in which the stage stub is not placed (<code>place-stub.mts</code> has not run in it, or <code>modules/suite_app_stage</code> is still there), which is no stage build's copy, so that no whole tree, another checkout included, is placed in; a copy with no twin or no <code>modules/chat</code>; a <code>modules</code> folder, a pack folder or a file of the twin that is a link, which a write would go through; and a twin that could cost. It builds the new pack beside the old (<code>modules/.placing-chat</code>), sets the old pack aside by a rename (<code>.replaced-chat</code>, in the copy's root), renames the new pack into its place, and only then removes the twin's folder and the old pack. The good copy is kept until the old pack is out of the way: a rename that fails puts the old pack back and says so (<code>could not set the real pack aside … is as it was</code>, <code>could not move the twin into place … the real pack is back … whole</code>, and, if even that cannot be done, where both copies are); a removal that fails after the twin is in place says where the remains are. The pack it writes has the team's id <code>chat</code>, the manifest's id <code>chat</code>, no <code>app</code>, and <code>files</code> hashed again over the rewritten bytes. The Chat application's manifest, which names the team <code>chat</code> and its member <code>chat</code>, is untouched; a test loads the placed copy as the daemon loads a team and finds that team and member.</p>
+<p>What a twin may hold is a list, not a list of what it may not, and the placement reads all three of its files. The folder holds <code>chat.json</code>, <code>module.json</code> and <code>team.json</code> and nothing else. The recipe holds only <code>id</code>, <code>image</code>, <code>description</code>, <code>prompt</code>, <code>startupTimeoutMs</code>, <code>messageTimeoutMs</code>, <code>chat</code>, <code>tools</code>, <code>modules</code>, <code>persist</code> and <code>maxTokens</code>, with <code>tools</code> and <code>modules</code> only empty, <code>image</code> only <code>suite-app-chat</code> and <code>chat</code> only a <code>temperature</code>. The team holds only <code>id</code>, <code>description</code>, <code>entry</code> and <code>members</code>, and its members are the one, <code>chat</code>, on <code>chat.json</code>, entered at <code>chat</code>. The manifest's <code>hosts</code>, <code>secrets</code>, <code>commands</code> and <code>python</code> are empty. Any other is refused, naming it and the list, so that no edit of the twin can make a stage run spend. The committed recipe holds exactly the recipe's keys.</p>
+<pre><code>node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs \
+  tools/stage-e2e/place-twin.mts &lt;copy of the tree&gt;
+</code></pre>
+<p>Run from the checkout's root, with the checkout's own script, after <code>place-stub.mts</code> has run in the copy.</p>
+<p>It says <code>placed suite_app_chat as chat: 2 files</code>, and the stage build's own copy is then what a daemon launches.</p>
+</section>
+<section id="flows">
+<h2>What the stage suite drives</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Case</th><th>Prompt</th><th>What the twin guarantees</th></tr></thead>
+<tbody>
+<tr><td>1, a prompt to a stopped team</td><td>one with no word of the script</td><td>the finished answer <code>a b c</code>, exactly (the live words are not the twin's: see above)</td></tr>
+<tr><td>2, a search with numbered citations</td><td>one with <code>search</code></td><td><code>Alpha comes first [1] and beta comes second [2].</code>; a search card of two results, two sources, each linking to the address the search gave (not the live &quot;searching&quot; state)</td></tr>
+<tr><td>3, a second prompt</td><td>any prompt after the first, in the same chat</td><td>the model was sent the first prompt and its answer: the <code>twin.request</code> line of that chat's second request is <code>messages: 4</code>, <code>roles: system,user,assistant,user</code></td></tr>
+<tr><td>the failed search</td><td>one with <code>fail</code></td><td>a failed search card, and <code>The search failed, so nothing from the web can be cited.</code></td></tr>
+<tr><td>7, the same by the relay and the direct path</td><td>the same prompt by each</td><td>the same words, sources and cards; their ids and times differ</td></tr>
+<tr><td>a stop</td><td>one with <code>slow</code></td><td><code>a</code> first, then nothing until the stop (reply <code>stopped</code>, text <code>a</code>) or a minute (<code>a b c</code>); the agent answers one delivery at a time, as Chat's does, so a held reply holds the next prompt, and a case that starts one ends it with a stop</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="studio">
+<h2>Commands for the studio</h2>
+<p>Nothing in this change builds an image or starts a container, and no test does. These do, and are the studio's:</p>
+<ol>
+<li><code>npm run build</code>, in the stage build's copy of the tree: compiles <code>dist/images/suite-app-chat</code>, <code>dist/images/chat</code>, <code>dist/src/shared</code> and <code>dist/src/agent-sdk</code>, and the agent packages (a clean install of the lockfile, which reaches the network). The first launch fails naming a missing folder if it was not run.</li>
+<li>The <code>place-stub.mts</code> command, then the <code>place-twin.mts</code> command above, on that copy, after the build and before the daemon starts from it.</li>
+<li>The daemon, started from that copy: the first launch of the Chat application's team stages the image's context (the twin's compiled folder, Chat's, the SDK's and the shared code, with the manifest and Dockerfile) and the daemon itself runs <code>docker build --network=none … --tag &lt;repository&gt;:&lt;digest&gt; &lt;staged context&gt;</code> (pulling the base <code>node:24-alpine</code>, pinned in the Dockerfile) and then starts the agent container (<code>src/daemon/container-runtime/index.ts</code>). This is what the stage suite does for the stub (<code>npm run e2e:stage</code>), and the one thing no test of this repository has run for the twin: the staging by <code>includes</code> and the container's start are unproved until it has.</li>
+</ol>
+</section>
+<section id="never">
+<h2>Never mistaken for the real thing</h2>
+<p>Each is held by a test in <code>suite-app-chat.test.ts</code>: the twin is in no release (a release's test-only globs, <code>images/suite-*</code> and <code>modules/suite_*</code>, leave out its image and pack, and its placer and tests are in no folder a release archives; a finished tarball that held any is refused) and no list of applications (a <code>TeamPack</code> with no <code>application</code>, in a folder that does not begin <code>app_</code>; the daemon's own loader lists the same applications with the twin in its tree as without). The public export carries it as it carries the stage's stub: its image, pack and tests, all but its placer (<code>tools/stage-e2e/</code> is internal), the placer's test, <code>suite-app-chat-tree.test.ts</code> and its helper (ruling R218). And <code>suite-app-chat-tree.test.ts</code> holds that an image's imports of another image's files are named in its <code>includes</code>, and that an included image includes none.</p>
+</section>
+<section id="tests">
+<h2>Tests</h2>
+<ul>
+<li><a href="../../tests/unit/suite-app-chat.test.ts"><code>suite-app-chat.test.ts</code></a>: the script's words and tools; the twin's window; the turns through the real loop over the real store (a plain prompt, a search, a failed search, a second prompt, an unknown prompt, two people at once, a slow reply stopped by <code>Live.stop</code> and one let run); that the script reads no clock and draws no chance (shown on planted sources); the image's manifest, Dockerfile and entry; the pack; the holds above.</li>
+<li><a href="../../tests/unit/suite-app-chat-built.test.ts"><code>suite-app-chat-built.test.ts</code></a>: the twin compiled as the build compiles it and run by plain <code>node</code>.</li>
+<li><code>suite-app-chat-tree.test.ts</code> and <code>place-twin.test.ts</code>, internal tests the public export leaves out: the placement, in copies of the real packs.</li>
+</ul>
+</section>
+<footer class="page"><span>Source: <code>docs/architecture/modules-suite-app-chat.md</code></span><span>Rendered by tools/docs/render.mts — edit the Markdown, not this file.</span><span>Copyright © 2026 SimplyAutonomous.AI, LLC. All rights reserved, except as the repository's LICENSE grants.</span></footer>
+</main>
+</body>
+</html>

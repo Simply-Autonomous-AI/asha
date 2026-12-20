@@ -1,4 +1,4 @@
-// What the teams launched onto a channel gave it (docs/plans/film-crew.md R32, R29a): an allowance, the member a
+// What the teams launched onto a channel gave it (docs/plans/archive/film-crew.md R32, R29a): an allowance, the member a
 // relaunch resumes. Each launch of a team that declares one holds a claim, and the channel's is the first still held —
 // so a launch that fails gives back its own claim and nothing a later launch relies on, as a channel's persistence is
 // held by count (the supervisor's `persistHolds`). A whole launch keeps its claim until the channel stops.

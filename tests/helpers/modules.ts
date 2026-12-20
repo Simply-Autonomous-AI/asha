@@ -1,4 +1,4 @@
-// Fixture modules for the extension-modules tests (docs/plans/extension-modules.md): manifests that pass the schema,
+// Fixture modules for the extension-modules tests (docs/plans/archive/extension-modules.md): manifests that pass the schema,
 // built so a test changes one field and sees exactly that refused, and directories on disk whose per-file sha256
 // values are computed, not copied. No fixture secret begins with a real key prefix (R24: not tvly-, AKIA, ASIA).
 
@@ -24,7 +24,7 @@ import type { TeamPackManifest } from '../../src/shared/modules.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 
 /**
- * The host servers' last rungs (docs/plans/film-crew.md R33), kept as the real server keeps them: a `completed` is
+ * The host servers' last rungs (docs/plans/archive/film-crew.md R33), kept as the real server keeps them: a `completed` is
  * recorded only against a call the environment's server `answered` — which a test's fake server says as it answers —
  * in the order first recorded, until the test says the server has `exited`.
  */
@@ -52,7 +52,7 @@ export class FakeHostHoldings implements HostHoldings {
 }
 
 /**
- * A host call's mapped argument `name`, when it is one string: a `paths` argument's is a list (docs/plans/film-crew.md
+ * A host call's mapped argument `name`, when it is one string: a `paths` argument's is a list (docs/plans/archive/film-crew.md
  * R24b), which a test reads as the list it is, and which fails here.
  */
 export function oneArgument(args: Readonly<Record<string, string | readonly string[]>>, name: string): string {
@@ -266,19 +266,19 @@ export function testModules(props: {
   readonly online?: (token: string) => boolean;
   /** Whether a `host` environment's venv is built (3d-modeler R7); none is, by default. */
   readonly hostBundlePresent?: (lockSha256: string, pack: string, env: string) => Promise<boolean>;
-  /** The boot's tree-module ensure (docs/plans/boot-module-ensure.md R2); none waits, by default. */
+  /** The boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md R2); none waits, by default. */
   readonly ensured?: (grants: readonly string[], onProgress?: (line: string) => void) => Promise<void>;
   /** The modules the tree ships (host-pack-auto-install R5); none, by default. */
   readonly treeIds?: ReadonlySet<string>;
   /** The boot's failures (R5 there); none, by default. */
   readonly installFailure?: (id: string) => Error | undefined;
-  /** A laddered host pack's install budget (docs/plans/image-generation.md R6); none is asked, by default. */
+  /** A laddered host pack's install budget (docs/plans/archive/image-generation.md R6); none is asked, by default. */
   readonly installBudgetGiB?: (packDir: string, manifest: TeamPackManifest) => Promise<number>;
   /** The host executor's server (3d-modeler R7); none is called, by default. */
   readonly pythonServer?: PythonCaller;
   /** A pack `host` environment's identity (R7); none is asked, by default. */
   readonly pythonHostEnv?: (plugin: InstalledModule, envId: string) => Promise<HostEnvironment>;
-  /** What the host servers hold (docs/plans/film-crew.md R33); a {@link FakeHostHoldings} of its own, by default. */
+  /** What the host servers hold (docs/plans/archive/film-crew.md R33); a {@link FakeHostHoldings} of its own, by default. */
   readonly hostHoldings?: HostHoldings;
 }): ModuleServices {
   const paths = harnessPaths({ ASHA_HOME: props.home });

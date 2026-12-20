@@ -1,4 +1,4 @@
-# The model training pack's `train` environment's one job entry (docs/plans/model-training-team.md, its build notes
+# The model training pack's `train` environment's one job entry (docs/plans/archive/model-training-team.md, its build notes
 # "The blocks" and "out/result.json"; Answered 46, 50 and 80): it runs one block, blocks/<command>.py, and writes what
 # every block's result shares. The standard library alone. The daemon runs it as resource-scheduler R17 says:
 #

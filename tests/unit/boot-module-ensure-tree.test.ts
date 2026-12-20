@@ -1,6 +1,6 @@
-// The boot's tree-module ensure (docs/plans/boot-module-ensure.md) over the repository's own Image Generation pack
+// The boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md) over the repository's own Image Generation pack
 // and workflow: GET /v1/workflows answers while the host packs' stage is held (host-pack-auto-install R6, A7).
-// Shipped with the image_generation pack from 0.2.11 (docs/plans/oss-release.md R2, R12; until then an internal
+// Shipped with the image_generation pack from 0.2.11 (docs/plans/archive/oss-release.md R2, R12; until then an internal
 // twin, its subject the pack the export left out); the boot's other cases are in boot-module-ensure.test.ts.
 
 import { cp, readFile } from 'node:fs/promises';
@@ -61,7 +61,7 @@ afterEach(() => {
 /** A daemon over the fakes (tests/helpers/boot-ensure-daemon.ts), its module services the ones the boot built. */
 const started = (tree?: (root: string) => Promise<void>) => startedDaemon(() => built.moduleServices.at(-1), tree);
 
-describe("the boot's tree-module ensure (docs/plans/boot-module-ensure.md)", () => {
+describe("the boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md)", () => {
   it("GET /v1/workflows answers at once while the host packs' stage is held, the Image Generation workflow listed whole, runnable, its pack being installed; after it, a problem (host-pack-auto-install R6, A7)", async () => {
     let release!: () => void;
     ensure.holdHosts = new Promise<void>((resolve) => (release = resolve));
@@ -98,7 +98,7 @@ describe("the boot's tree-module ensure (docs/plans/boot-module-ensure.md)", () 
               end: 'stop',
               ...definition,
               installing:
-                "team image_generation: its pack image_generation is being installed: the daemon's start is building its venv and downloading its models (docs/plans/host-pack-auto-install.md R6)",
+                "team image_generation: its pack image_generation is being installed: the daemon's start is building its venv and downloading its models (docs/plans/archive/host-pack-auto-install.md R6)",
             },
           ],
         },

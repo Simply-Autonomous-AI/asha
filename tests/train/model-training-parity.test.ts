@@ -1,4 +1,4 @@
-// The model training pack's `parity` block on a synthetic model of the base's architecture (docs/plans/model-training-team.md
+// The model training pack's `parity` block on a synthetic model of the base's architecture (docs/plans/archive/model-training-team.md
 // R10; Answered 91 and 92): mlx-lm 0.29.1's own LoRA initialisation and its own `fuse`, under the `train` environment's
 // Python, on the studio alone (vitest.train.config.mts; it loads a model on the GPU). The synthetic model
 // (tests/helpers/synthetic_mistral3.py) is the base's `Mistral3ForConditionalGeneration` with two decoder layers: 21

@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts'],
-    // The film crew's agent contract files whose recorded replies (runs 25 to 29, 2026-11-26, docs/plans/film-crew-v2.md step
+    // The film crew's agent contract files whose recorded replies (runs 25 to 29, 2026-11-26, docs/plans/archive/film-crew-v2.md step
     // 4) break their contract: each fails, naming what the model's answer broke, until its recipe's prompt is fixed, its
     // replies recorded again with `npm run film-crew:record -- <agent>` on the studio and the fixtures committed — then
     // its line here goes (debt D216). A file left out here runs only once its line is gone, never by a flag.
@@ -48,7 +48,7 @@ export default defineConfig({
       // And the evals' pure scorers (d8bc3578's short unit-test review, R1-COV-002), and the video suites' derivation
       // of a clip (the short review of the move to the crew, R1-COVERAGE-001), and the film crew's agent suite's pack
       // copies and its disk reading (film-crew step 7, decision 63), and its settling (debt D205's suites' row).
-      // And the film evals' shared scorers (docs/plans/film-crew.md R53, step 10), which no score.ts glob reaches.
+      // And the film evals' shared scorers (docs/plans/archive/film-crew.md R53, step 10), which no score.ts glob reaches.
       // And asha's own VM's image warmer (asha-vm step 6's short review, R1-COV-001), which no src glob reaches.
       // And the Image Generation app's board and the placement scenario's red-region measure (the correction loop's
       // short unit-test review, R1-COV-001), which no glob reached. And the critic's ladder eval's cases, requests and
@@ -68,6 +68,10 @@ export default defineConfig({
         'modules/app_image_generation/src/board.ts',
         'tests/studio/centroid.ts',
         'evals/image-critic/*.ts',
+        // The stage stub's placement (the short unit-test review of c7f0edae9, R1-COV-001), which no glob reached.
+        'tools/stage-e2e/place-stub.mts',
+        // The placement of a test application beside it (chat P2 T5c), likewise.
+        'tools/stage-e2e/place-test-app.mts',
       ],
       // An image's main.ts is the SDK wiring alone (the client, the log, the serve) and runs only inside its
       // container — never under vitest, by design; its logic lives in the importable modules beside it, which the

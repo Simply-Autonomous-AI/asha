@@ -1,7 +1,7 @@
 // Which host pack a line of coldHostCache's answer is about (tests/helpers/host-packs.ts): `pack <id>'s …`, or the
 // `fill it first: … path=modules/<id> --yes` that closes it. Shared by tests/unit/host-packs-helper.test.ts and its
 // internal twin, which split that answer between the packs the public export ships and those it leaves out
-// (docs/plans/oss-release.md R12; tests/helpers/oss-tree.ts).
+// (docs/plans/archive/oss-release.md R12; tests/helpers/oss-tree.ts).
 
 import { internalOnly } from './oss-tree.js';
 

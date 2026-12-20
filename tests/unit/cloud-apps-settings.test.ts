@@ -1,4 +1,4 @@
-// An application's launch switch at the machine (docs/plans/applications.md, Version 1, R64; A46's settings half): the
+// An application's launch switch at the machine (docs/plans/archive/applications.md, Version 1, R64; A46's settings half): the
 // file's exact shape at 0600, off unless stored on for this binding, a corrupt file refused, the relay's read off and
 // logged where it cannot be read, and the command's words.
 
@@ -70,6 +70,24 @@ describe("the relay's read of the switch (R63)", () => {
     await expect(read()).resolves.toBe(false);
     expect(logger.entries.map((each) => [each.level, each.event])).toEqual([
       ['error', 'cloud.apps_settings_unreadable'],
+    ]);
+  });
+
+  it('logs a damaged file once while it stays damaged, read at every 2 s tick, and again after it was read well (T9 review, M1)', async () => {
+    const dir = await folder();
+    const files = new AppsFiles(dir);
+    const logger = new RecordingLogger();
+    const read = appsSwitch(files, () => Promise.resolve(HOST), logger);
+    await writeFile(join(dir, 'apps.json'), 'not json');
+    expect(await Promise.all([read(), read(), read()])).toEqual([false, false, false]);
+    await files.write({ hostId: HOST, on: true });
+    await expect(read()).resolves.toBe(true);
+    await writeFile(join(dir, 'apps.json'), 'still not json');
+    await expect(read()).resolves.toBe(false);
+    await expect(read()).resolves.toBe(false);
+    expect(logger.entries.map((each) => each.event)).toEqual([
+      'cloud.apps_settings_unreadable',
+      'cloud.apps_settings_unreadable',
     ]);
   });
 });

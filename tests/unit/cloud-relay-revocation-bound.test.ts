@@ -5,7 +5,7 @@
 //
 // The case is the worst one the plan allows for: the cloud's `end` notice never arrives. The tab holds the freshest token
 // the cloud minted before the revocation and heartbeats with it; the cloud mints nothing after. The host holds a session
-// to the last token it accepted and closes it at that token's expiry (R19), so the last frame it can send is bounded by
+// to the latest-expiring token it accepted and closes it at that token's expiry (R19), so the last frame it can send is bounded by
 // the token's life, the 5 s the cloud allows at an expiry (R2) and the 5 s the host takes to close (R19):
 // life + 5 + 5, which is 310 s for a token of 300 s. The token's life is a parameter of the run: the gate uses 3 s so
 // that it stays fast, and `ASHA_REVOCATION_TOKEN_LIFE_SECONDS=300` repeats the run at the real life, about 5 minutes.
@@ -123,6 +123,7 @@ function world(): World {
         published.push({ channel: lane.channel, kind: kind.kind, event, at: Date.now() });
         return true;
       },
+      waiting: () => 0,
       remove: () => undefined,
     }),
     renewForGrants: () => Promise.resolve(true),

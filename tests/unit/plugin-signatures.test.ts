@@ -55,7 +55,7 @@ function signatureProblem(
 
 /**
  * A file of the repository; a probe record its copy under tests/fixtures/probes/ (tests/fixtures/README.md), the
- * copy a published clone holds (docs/plans/oss-release.md R12).
+ * copy a published clone holds (docs/plans/archive/oss-release.md R12).
  */
 const readRepo = (path: string): string | undefined => {
   const file = join(

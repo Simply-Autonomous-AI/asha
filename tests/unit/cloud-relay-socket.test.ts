@@ -1,5 +1,7 @@
 // The host's AppSync Events client, its publish budget and its relay-token request (Cloud Connect 2, the web plan's
-// R17, R23, R40, R41, R42, R49, R52; A19's host half, A23's unit half). The socket is a fake that records every message
+// R17, R23, R40, R41, R42, R49, R52; A19's host half, A23's unit half), and the late handler of a channel left, which
+// takes its events for `LATE_DELIVERY_MS` (the stage run stg-mxstckac-a6c4c4), and an event for a subscription it does
+// not route logged once for its id (the stage run stg-mxsuaig2-0c3319). The socket is a fake that records every message
 // the client sends and lets the test speak AppSync's half; the clock is a fake that runs timers as time is advanced.
 
 import { generateKeyPairSync } from 'node:crypto';
@@ -11,6 +13,7 @@ import { hstOfHostId, parseGrant, relayTokenRequest } from '../../src/daemon/clo
 import { kindOf, type FrameKind } from '../../src/daemon/cloud/relay-frames.js';
 import {
   FRAMES_PER_REQUEST,
+  LATE_DELIVERY_MS,
   PublishScheduler,
   REQUESTS_PER_SECOND,
   RelayConnection,
@@ -208,6 +211,45 @@ describe('the connection to the Event API', () => {
     expect(events).toHaveLength(2);
   });
 
+  it('logs an event for a subscription it does not hold, once for each, never the event (the stage run stg-mxsuaig2-0c3319)', async () => {
+    const log = new RecordingLogger();
+    const { socket, connection } = await connected(log);
+    const subscribing = connection.subscribe('/in/a/h/s', 'tok', () => undefined);
+    socket.say({ type: 'subscribe_success', id: ID1 });
+    await subscribing;
+    connection.unsubscribe('/in/a/h/s');
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ secret: 'x1' }) });
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ secret: 'x2' }) });
+    socket.say({ type: 'data', id: ID2, event: JSON.stringify({ secret: 'x3' }) });
+    expect(
+      log.entries
+        .filter((entry) => entry.event === 'cloud.relay_event_unrouted')
+        .map(({ level, fields }) => ({ level, ...fields })),
+    ).toEqual([
+      { level: 'warn', socket: 'doorbell', left: true },
+      { level: 'warn', socket: 'doorbell', left: false },
+    ]);
+    expect(JSON.stringify(log.entries)).not.toContain('secret');
+  });
+
+  it('hands an event of a channel left to its late handler, never to its own, for LATE_DELIVERY_MS, then to nothing', async () => {
+    const { clock, socket, connection } = await connected();
+    const events: unknown[] = [];
+    const late: unknown[] = [];
+    const subscribing = connection.subscribe('/in/a/h/s', 'tok', (event) => events.push(event));
+    socket.say({ type: 'subscribe_success', id: ID1 });
+    await subscribing;
+    connection.unsubscribe('/in/a/h/s', (event) => late.push(event));
+    expect(socket.sent[2]).toEqual({ type: 'unsubscribe', id: ID1 });
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ n: 3 }) });
+    await clock.advance(LATE_DELIVERY_MS - 1);
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ n: 4 }) });
+    await clock.advance(1);
+    socket.say({ type: 'data', id: ID1, event: JSON.stringify({ n: 5 }) });
+    expect(events).toEqual([]);
+    expect(late).toEqual([{ n: 3 }, { n: 4 }]);
+  });
+
   it("reads a refusal's code, and a subscribe with no answer in 10 s is no_answer, never retried", async () => {
     const { clock, socket, connection } = await connected();
     const capped = connection.subscribe('/in/a/h/s', 'tok', () => undefined);
@@ -233,11 +275,56 @@ describe('the connection to the Event API', () => {
       events: ['e1', 'e2'],
       authorization: AUTH,
     });
-    socket.say({ type: 'publish_success', id: ID1, successful: [], failed: [] });
+    const successful = [
+      { identifier: 'a', index: 0 },
+      { identifier: 'b', index: 1 },
+    ];
+    socket.say({ type: 'publish_success', id: ID1, successful, failed: [] });
     await expect(first).resolves.toEqual({ ok: true });
     const second = connection.publish('/out/a/h/s', ['e3'], 'tok');
     socket.say({ type: 'publish_success', id: ID2, failed: [{ identifier: '0', message: 'ThrottlingException' }] });
     await expect(second).resolves.toEqual({ ok: false, code: 'throttled' });
+  });
+
+  it('says how many events AppSync took when its answer names fewer than were sent', async () => {
+    const { socket, connection } = await connected();
+    const first = connection.publish('/out/a/h/s', ['e1', 'e2'], 'tok');
+    socket.say({ type: 'publish_success', id: ID1, successful: [{ identifier: 'a', index: 0 }], failed: [] });
+    await expect(first).resolves.toEqual({ ok: true, accepted: 1 });
+    const second = connection.publish('/out/a/h/s', ['e3'], 'tok');
+    socket.say({ type: 'publish_success', id: ID2, successful: [], failed: [] });
+    await expect(second).resolves.toEqual({ ok: true, accepted: 0 });
+  });
+
+  it('takes an answer that names no list as every event taken, and one that names both as a refusal of the rest', async () => {
+    const { socket, connection } = await connected();
+    const bare = connection.publish('/out/a/h/s', ['e1', 'e2'], 'tok');
+    socket.say({ type: 'publish_success', id: ID1 });
+    await expect(bare).resolves.toEqual({ ok: true });
+    const mixed = connection.publish('/out/a/h/s', ['e3', 'e4', 'e5'], 'tok');
+    const successful = [
+      { identifier: 'a', index: 0 },
+      { identifier: 'c', index: 2 },
+    ];
+    const failed = [{ identifier: 'b', index: 1, message: 'ThrottlingException' }];
+    socket.say({ type: 'publish_success', id: ID2, successful, failed });
+    await expect(mixed).resolves.toEqual({ ok: false, code: 'throttled', accepted: 2 });
+  });
+
+  it("logs AppSync's word that an event could not be delivered, with its error types and nothing else", async () => {
+    const logger = new RecordingLogger();
+    const { socket } = await connected(logger);
+    const errors = [{ errorType: 'MessageProcessingError', message: 'There was an error processing the message' }];
+    socket.say({ type: 'broadcast_error', id: ID1, errors });
+    socket.say({ type: 'broadcast_error', id: ID1 });
+    expect(logger.entries.filter((entry) => entry.event === 'cloud.relay_broadcast_error')).toEqual([
+      {
+        level: 'warn',
+        event: 'cloud.relay_broadcast_error',
+        fields: { socket: 'doorbell', errors: ['MessageProcessingError'] },
+      },
+      { level: 'warn', event: 'cloud.relay_broadcast_error', fields: { socket: 'doorbell', errors: [] } },
+    ]);
   });
 
   it("is lost when silent past connection_ack's bound, a keep-alive resetting it; a close asked for is not a loss", async () => {
@@ -615,6 +702,118 @@ describe("the connection's one publish budget (R41, A19)", () => {
     await clock.advance(10_000);
     expect(calls).toHaveLength(6);
     expect(publish.counts).toEqual({ retried: 5, dropped: 1 });
+  });
+
+  it('tells the lane how each request ended: accepted, refused and to be retried, and dropped after the last attempt', async () => {
+    const { clock, calls, publish } = scheduler(0.5);
+    const told: unknown[] = [];
+    const handle = publish.add({ ...lane('/out/a'), answered: (report) => told.push(report) });
+    handle.enqueue(HEARTBEAT_ACK, 'e1');
+    await clock.advance(40);
+    (calls[0] as Call).answer({ ok: true });
+    await clock.advance(0);
+    expect(told).toEqual([{ kinds: ['heartbeat_ack'], accepted: 1, code: null, attempt: 1, ms: 40, dropped: false }]);
+    // Two frames in one request of which AppSync says it took one: told so, and not retried.
+    handle.enqueue(HEARTBEAT_ACK, 'e2');
+    handle.enqueue(OPEN_KIND, 'e3');
+    handle.enqueue(HEARTBEAT_ACK, 'e4');
+    (calls[1] as Call).answer({ ok: true });
+    await clock.advance(0);
+    (calls[2] as Call).answer({ ok: true, accepted: 1 });
+    await clock.advance(0);
+    expect(told.slice(1)).toEqual([
+      { kinds: ['heartbeat_ack'], accepted: 1, code: null, attempt: 1, ms: 0, dropped: false },
+      { kinds: [OPEN_KIND.kind, 'heartbeat_ack'], accepted: 1, code: null, attempt: 1, ms: 0, dropped: false },
+    ]);
+    // Six throttled attempts: five to be retried, the sixth dropped, which nothing said before.
+    handle.enqueue(HEARTBEAT_ACK, 'e5');
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      (calls[2 + attempt] as Call).answer({ ok: false, code: 'throttled' });
+      // Exactly the retry's delay: half its ceiling, so each attempt is answered the instant it is sent.
+      await clock.advance(retryCeilingMs(attempt) / 2);
+    }
+    expect(told.slice(3)).toEqual(
+      [1, 2, 3, 4, 5, 6].map((attempt) => ({
+        kinds: ['heartbeat_ack'],
+        accepted: 0,
+        code: 'throttled',
+        attempt,
+        ms: 0,
+        dropped: attempt === 6,
+      })),
+    );
+  });
+
+  it.each(['capped', 'lost', 'unauthorized'] as const)(
+    'tells the lane of a request refused %s as dropped, before it is stopped',
+    async (code) => {
+      const { clock, calls, publish } = scheduler();
+      const order: unknown[] = [];
+      const handle = publish.add({
+        channel: '/out/a',
+        token: () => 'tok',
+        asked: () => order.push('asked'),
+        answered: (report) => order.push(report),
+        stop: (why) => order.push(`stop ${why}`),
+      });
+      handle.enqueue(HEARTBEAT_ACK, 'e1');
+      await clock.advance(25);
+      (calls[0] as Call).answer({ ok: false, code });
+      await clock.advance(60_000);
+      expect(order).toEqual([
+        'asked',
+        { kinds: ['heartbeat_ack'], accepted: 0, code, attempt: 1, ms: 25, dropped: true },
+        `stop ${code}`,
+      ]);
+    },
+  );
+
+  it('gives up the frames of a request with no answer and serves the lane on, but stops one that carried a frame it cannot do without', async () => {
+    const { clock, calls, publish } = scheduler();
+    const order: unknown[] = [];
+    const handle = publish.add({
+      ...lane('/out/a'),
+      settled: (each) => order.push(...each),
+      stop: (why) => order.push(`stop ${why}`),
+    });
+    handle.enqueue(HEARTBEAT_ACK, 'e1');
+    handle.enqueue(HEARTBEAT_ACK, 'e2');
+    expect(handle.waiting('heartbeat_ack')).toBe(1);
+    (calls[0] as Call).answer({ ok: false, code: 'no_answer' });
+    await clock.advance(0);
+    expect(order).toEqual(['e1']);
+    expect([calls.length, handle.waiting('heartbeat_ack')]).toEqual([2, 0]);
+    (calls[1] as Call).answer({ ok: true });
+    await clock.advance(0);
+    expect([order, publish.counts]).toEqual([['e1', 'e2'], { retried: 0, dropped: 1 }]);
+    handle.enqueue({ ...HEARTBEAT_ACK, kind: 'ch_reply', whenFull: 'close' }, 'e3');
+    (calls[2] as Call).answer({ ok: false, code: 'no_answer' });
+    await clock.advance(0);
+    expect(order).toEqual(['e1', 'e2', 'e3', 'stop no_answer']);
+  });
+
+  it('tells the lane how many frames of a refused request AppSync took', async () => {
+    const { clock, calls, publish } = scheduler();
+    const told: unknown[] = [];
+    const handle = publish.add({ ...lane('/out/a'), answered: (report) => told.push(report) });
+    handle.enqueue(HEARTBEAT_ACK, 'e1');
+    (calls[0] as Call).answer({ ok: false, code: 'capped', accepted: 1 });
+    await clock.advance(0);
+    expect(told).toEqual([{ kinds: ['heartbeat_ack'], accepted: 1, code: 'capped', attempt: 1, ms: 0, dropped: true }]);
+  });
+
+  it('tells the lane of a request answered after the lane was taken out, its refusal as dropped', async () => {
+    const { clock, calls, publish } = scheduler();
+    const told: unknown[] = [];
+    const handle = publish.add({ ...lane('/out/a'), answered: (report) => told.push(report) });
+    handle.enqueue(HEARTBEAT_ACK, 'e1');
+    handle.remove();
+    (calls[0] as Call).answer({ ok: false, code: 'throttled' });
+    await clock.advance(10_000);
+    expect(calls).toHaveLength(1);
+    expect(told).toEqual([
+      { kinds: ['heartbeat_ack'], accepted: 0, code: 'throttled', attempt: 1, ms: 0, dropped: true },
+    ]);
   });
 
   it('never retries capped or already_subscribed: the session is told and the frames dropped', async () => {

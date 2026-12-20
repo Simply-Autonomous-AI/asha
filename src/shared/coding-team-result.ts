@@ -1,4 +1,4 @@
-// The coding team's result lines (docs/plans/coding-team.md R17): the one line a run ends with, written by the
+// The coding team's result lines (docs/plans/archive/coding-team.md R17): the one line a run ends with, written by the
 // director from its own record, and read by the daemon at the copy-out, which treats as accepted only a line that is
 // exactly one of R17's three `accepted:` forms, with whole numbers where they have <N>, <M> and <L> (R5). A result that
 // is not accepted is never fast-forwarded (R7). Wired into nothing yet: the director's protocol and the copy-out's team

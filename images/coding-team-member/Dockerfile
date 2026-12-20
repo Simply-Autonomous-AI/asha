@@ -1,4 +1,4 @@
-# A coding team's model member (docs/plans/coding-team.md R11, R12, R34): opencode at v1.19.4 and the build notes' 33
+# A coding team's model member (docs/plans/archive/coding-team.md R11, R12, R34): opencode at v1.19.4 and the build notes' 33
 # Alpine files — coding-agent's 17 (git, ripgrep, bash among them) and the team's 16 for Python 3, pip and zsh — each
 # vendored by its pinned sha256 into the build context's vendor/ by the harness's staging (image.json's `vendor`),
 # installed here with no network. No USER line: the SDK runs as root and spawns each consult's opencode as uid 1001
@@ -14,7 +14,7 @@
 # has one, named for the HOME (/home/opencode) and SHELL (/bin/bash) coding-agent R8 gives its environment.
 #
 # Base pinned by digest (node:24-alpine, Node v24.22.3 on Alpine 3.24.4, read from Docker Hub by `docker pull` in asha's VM
-# 2026-11-30; docs/plans/node-24-upgrade.md R5, ahead of the other images, which stay on node:22-alpine until its step 6).
+# 2026-11-30; docs/plans/archive/node-24-upgrade.md R5, ahead of the other images, which stay on node:22-alpine until its step 6).
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json && mkdir -p /workspace && chown node:node /workspace

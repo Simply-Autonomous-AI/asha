@@ -62,6 +62,7 @@ async function runAgent(): Promise<void> {
   const environment = readAgentEnvironment(process.env);
   // Spans to the harness; an export failure is one JSON line on stdout, in the agent's log.
   const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
+  const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
   const client = new HarnessClient({
     environment,
     chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
@@ -70,7 +71,7 @@ async function runAgent(): Promise<void> {
     filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
     streamIdleTimeoutMs: 45_000,
     // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
-    fetch: createHarnessFetch(harnessHttpAgent()),
+    fetch: createHarnessFetch(harnessHttpAgent(), log),
     telemetry,
   });
 
@@ -118,7 +119,7 @@ async function runAgent(): Promise<void> {
         workspace: '/workspace',
         // The channel's file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
         channelSpace: '/channel',
-        log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() }),
+        log,
         // On SIGTERM, the bound on finishing started work; shorter than the harness's stop grace.
         drainMs: AGENT_DRAIN_MS,
         onJoined: ({ handle, channel }) => {

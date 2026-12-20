@@ -198,7 +198,7 @@ describe('bundleArchive', () => {
   });
 });
 
-// docs/plans/coding-team.md step 7: one tar writer. The documents' and the bundle's archives write their headers with
+// docs/plans/archive/coding-team.md step 7: one tar writer. The documents' and the bundle's archives write their headers with
 // the shared writer (src/shared/tar-write.ts, Answered 36), and their bytes are those archive.ts's own header writer
 // made before the move: each digest below was recorded from that writer at 2026-11-27's tree, before the change.
 describe('the archives and the one tar writer', () => {

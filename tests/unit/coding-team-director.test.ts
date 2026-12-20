@@ -1,4 +1,4 @@
-// The coding team's director (docs/plans/coding-team.md R4, A4's git half): the director's git list, every call built
+// The coding team's director (docs/plans/archive/coding-team.md R4, A4's git half): the director's git list, every call built
 // by one function, argument for argument; the clone of the bundle into /director/git and /repo, then the chown; the
 // lstat search for an entry named .git at any depth under /repo before every git call, which makes no git call while
 // one exists; and the gitlinks of the index. Run once against the host's real git in a temporary folder: the list

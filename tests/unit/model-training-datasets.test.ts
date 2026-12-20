@@ -1,4 +1,4 @@
-// A public dataset (docs/plans/model-training-team.md R20, R20a; A18): its licence, decided by rule from two members'
+// A public dataset (docs/plans/archive/model-training-team.md R20, R20a; A18): its licence, decided by rule from two members'
 // readings (the director's half), and the daemon's stage against a fake dataset host — its repository-id rule
 // (Answered 36), its measure check (Answered 30), its file and size refusals before any download, the verification of
 // each file against the host's listing, the promotion by one rename and the refusal of a second (Answered 29).
@@ -135,7 +135,7 @@ describe('a recipe’s datasets key (model-training-team R20, A18)', () => {
     }).toThrow(
       new DefinitionError(
         'recipes/curator.json',
-        'datasets is only for a recipe whose image says "scripted": true; image "agent" does not: no model is offered the dataset routes (docs/plans/model-training-team.md R20)',
+        'datasets is only for a recipe whose image says "scripted": true; image "agent" does not: no model is offered the dataset routes (docs/plans/archive/model-training-team.md R20)',
       ),
     );
   });

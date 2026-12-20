@@ -1,17 +1,31 @@
-// The public export and its pre-push hook (docs/plans/oss-release.md R1–R3, R35, R39; A1, A3, A26, A30), on a fixture
+// The public export and its pre-push hook (docs/plans/archive/oss-release.md R1–R3, R35, R39; A1, A3, A26, A30), on a fixture
 // internal repository: its refusals, each writing nothing; release 1 as a new repository of exactly the shipped
 // entries, modes, blobs and symlink, one commit and an annotated tag by the publishing identity, no internal object,
 // no remote; release 2 on a clone of a bare copy of release 1, one commit more, pushed without --force once the plan
 // records the gates and the day's consent; the hook's every refusal; and the signers file's every refusal.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { EXPORTED_FROM, ExportRefused, PUBLISHER, exportRelease, type ExportProps } from '../../tools/oss/export.mjs';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { ManifestInvalid } from '../../tools/oss/manifest.mjs';
 import { localDate, pushAllowed } from '../../tools/oss/pre-push.mjs';
 
@@ -25,6 +39,7 @@ const git = (cwd: string, ...args: string[]): string =>
 /** The plan's Status table with these rows, as the hook reads it. */
 const plan = (rows: readonly string[]): string =>
   `# Public release\n\n## Status {#status}\n\n| Status | Date | Note |\n|---|---|---|\n${rows.join('\n')}\n\n## Context\n`;
+const PLAN_FILE = 'docs/plans/archive/oss-release.md';
 const GATES = [
   '| gate G1 | 2026-11-01 | filed |',
   '| gate G2 | 2026-11-02 | orgs |',
@@ -41,7 +56,7 @@ function internalRepo(manifest: { ship: string[]; exclude: string[] } = MANIFEST
     'src/a.ts': 'export const a = 1;\n',
     run: '#!/bin/sh\necho run\n',
     'private/notes.txt': 'internal\n',
-    'docs/plans/oss-release.md': plan(planRows),
+    [PLAN_FILE]: plan(planRows),
   };
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(repo, path, '..'), { recursive: true });
@@ -72,6 +87,30 @@ const refusal = (run: () => unknown): string => {
   throw new Error('not refused');
 };
 const lsTree = (cwd: string, rev = 'HEAD'): string[] => git(cwd, 'ls-tree', '-r', rev).split('\n');
+
+/** A copy of the folder `dir` in a new temporary folder, links kept as they are, modes and times kept. */
+function copyOf(dir: string): string {
+  const to = join(temp(), basename(dir));
+  cpSync(dir, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+  return to;
+}
+
+/** One hash over every entry under `dir`: its path, its mode, and its bytes or its link target. */
+function digest(dir: string): string {
+  const hash = createHash('sha256');
+  const walk = (path: string): void => {
+    for (const name of readdirSync(path).toSorted(byCodeUnit)) {
+      const entry = join(path, name);
+      const stat = lstatSync(entry);
+      hash.update(`${entry.slice(dir.length)}\0${String(stat.mode)}\0`);
+      if (stat.isSymbolicLink()) hash.update(readlinkSync(entry));
+      else if (stat.isDirectory()) walk(entry);
+      else hash.update(readFileSync(entry));
+    }
+  };
+  walk(dir);
+  return hash.digest('hex');
+}
 
 describe("the export's refusals, each writing nothing (oss-release R1, A1)", () => {
   it('a dirty internal tree', () => {
@@ -142,7 +181,7 @@ describe("the export's refusals, each writing nothing (oss-release R1, A1)", () 
     git(repo, 'commit', '-q', '-m', 'a pack with a notice');
     const out = join(temp(), 'out');
     expect(refusal(() => exportRelease(props(repo, out)))).toBe(
-      'the pack(s) pack_x carry a notice the licence agreement must show at the first launch that uses them (docs/plans/licence-agreement.md R2), and the tree shipped leaves out src/daemon/licences/index.ts: ship it, or leave each pack out',
+      'the pack(s) pack_x carry a notice the licence agreement must show at the first launch that uses them (docs/plans/archive/licence-agreement.md R2), and the tree shipped leaves out src/daemon/licences/index.ts: ship it, or leave each pack out',
     );
     mkdirSync(join(repo, 'src', 'daemon', 'licences'), { recursive: true });
     writeFileSync(join(repo, 'src', 'daemon', 'licences', 'index.ts'), 'export {};\n');
@@ -157,11 +196,30 @@ describe("the export's refusals, each writing nothing (oss-release R1, A1)", () 
 });
 
 describe('release 1, then release 2 (oss-release R1–R3, R35; A1, A3, A26)', () => {
-  it('release 1: exactly the shipped entries — modes, blobs, the symlink — one commit and tag by the publisher, no internal object, no remote', () => {
+  /**
+   * Release 1 of the fixture internal repository, made once and copied (each git command is a process, about 10 ms alone
+   * and ten times that on a loaded machine): the internal repository at one clean commit, whose plan holds the three gates
+   * and no consent; the export of it in `first`; and a bare copy of that in `bare`. The tests that go on from them copy
+   * what they change, and the last hook checks that none of the three was written to.
+   */
+  let base: { repo: string; first: string; bare: string; done: ReturnType<typeof exportRelease>; digests: string[] };
+  const digests = (): string[] => [base.repo, base.first, base.bare].map(digest);
+  beforeAll(() => {
     const repo = internalRepo();
-    const out = join(temp(), 'asha');
+    const first = join(temp(), 'asha');
+    const done = exportRelease(props(repo, first));
+    const bare = join(temp(), 'public.git');
+    git(first, 'clone', '-q', '--bare', first, bare);
+    base = { repo, first, bare, done, digests: [] };
+    base.digests = digests();
+  });
+  afterAll(() => {
+    expect(digests()).toEqual(base.digests);
+  });
+
+  it('release 1: exactly the shipped entries — modes, blobs, the symlink — one commit and tag by the publisher, no internal object, no remote', () => {
+    const { repo, first: out, done } = base;
     const internal = git(repo, 'rev-parse', 'HEAD');
-    const done = exportRelease(props(repo, out));
     expect([done.first, done.tag, done.files, done.internal]).toEqual([true, 'v1.2.3', 5, internal]);
     const shipped = (line: string): boolean => !/\t(?:private|docs)\//.test(line);
     expect(lsTree(out)).toEqual(lsTree(repo).filter(shipped));
@@ -181,15 +239,13 @@ describe('release 1, then release 2 (oss-release R1–R3, R35; A1, A3, A26)', ()
   });
 
   it('release 2 on a clone of release 1: one commit more, its co-author named, pushed without --force once the consent is recorded', () => {
-    const repo = internalRepo(MANIFEST, [...GATES, `| publish consent | ${localDate()} | v1.2.4, the owner |`]);
-    const first = join(temp(), 'asha');
-    exportRelease(props(repo, first));
-    const bare = join(temp(), 'public.git');
-    git(first, 'clone', '-q', '--bare', first, bare);
+    const repo = copyOf(base.repo);
+    const bare = copyOf(base.bare);
     const clone = join(temp(), 'asha');
     git(temp(), 'clone', '-q', bare, clone);
     writeFileSync(join(repo, 'src', 'b.ts'), 'export const b = 2;\n');
     writeFileSync(join(repo, 'package.json'), '{ "name": "asha", "version": "1.2.4" }\n');
+    writeFileSync(join(repo, PLAN_FILE), plan([...GATES, `| publish consent | ${localDate()} | v1.2.4, the owner |`]));
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'more internal work');
     const signers = join(temp(), 'signers.txt');
@@ -208,9 +264,7 @@ describe('release 1, then release 2 (oss-release R1–R3, R35; A1, A3, A26)', ()
   });
 
   it('the installed hook refuses a push the plan has not consented to, naming why', () => {
-    const repo = internalRepo();
-    const out = join(temp(), 'asha');
-    exportRelease(props(repo, out));
+    const out = copyOf(base.first);
     const bare = join(temp(), 'public.git');
     git(temp(), 'init', '-q', '--bare', bare);
     git(out, 'remote', 'add', 'origin', bare);

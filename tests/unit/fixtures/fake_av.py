@@ -9,7 +9,7 @@ It implements exactly what python/video/encode.py touches, and records each enco
 - **reading**: `av.open(path)` with `metadata`, `streams.video` and `streams.audio`, a stream's `average_rate`,
   `frames`, `time_base` and `codec_context` (`name`, `width`, `height`, `pix_fmt`, `sample_rate`, `layout`,
   `extradata`), `decode` yielding frames with `to_ndarray`, and `demux` yielding packets;
-- **writing by stream copy** (docs/plans/film-crew.md R23): `add_stream_from_template`, a packet's `stream`, `pts`,
+- **writing by stream copy** (docs/plans/archive/film-crew.md R23): `add_stream_from_template`, a packet's `stream`, `pts`,
   `dts` and `duration`, and `container.mux` of packets, which refuses a stream whose decode times do not rise, as
   FFmpeg's muxer does.
 

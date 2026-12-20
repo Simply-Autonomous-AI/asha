@@ -13,7 +13,7 @@
 // one past each, with a `maxTokens` of 0 or one that is not an integer and assistant tool calls that are not an array
 // refused; `classify`'s mapping of eleven more refusals, each by its message; a channel stream refused for a token no
 // running agent holds; an agent joined as a channel member carrying its recipe's `singleConsult`
-// (`docs/plans/nonneural-3d-modeler.md` R15a); a launch granting a pack command readying the runtime before its
+// (`docs/plans/archive/nonneural-3d-modeler.md` R15a); a launch granting a pack command readying the runtime before its
 // environment image is looked up (R4, R19); the launch's memory rule (R11) — peaks that fit, one byte over, the
 // reference Mac's 33.9 and 45.9 GiB, a solo launch refused before anything starts, and a team summed as one launch: two
 // models that each fit alone refused together naming the member whose start takes the sum over, two members on one
@@ -21,22 +21,25 @@
 // host environment; a launch granting a pack command acquiring no module slot — no network, egress proxy or module
 // container (R4–R6); a launch waiting at the boot's tree-module ensure before its module checks, the ensure's progress
 // among its events, the checks run only once it settles, and one arriving after it settles not waiting at all
-// (`docs/plans/boot-module-ensure.md` R2); `chatCall` and `chatBounds` for the OpenAI-compatible route
+// (`docs/plans/archive/boot-module-ensure.md` R2); `chatCall` and `chatBounds` for the OpenAI-compatible route
 // (`openai-compatible-endpoint.md` R2, R5, R12): the span id, the figures and llama-server's finish reason, a
 // provider's none; each delta to the route's sink after the channel's watchers.; a module tool call's `tool_start` and
 // `tool_done` on the channel's watchers — an ok call, a module's `{ok: false}`, a plugin command, a reservation
 // refused, an approved consequential call's empty summary — and none for a call refused before it is made
-// (`docs/plans/portal-agent-activity.md` A3, A4); a laddered pack command (`docs/plans/image-generation.md` R4–R6;
+// (`docs/plans/archive/portal-agent-activity.md` A3, A4); a laddered pack command (`docs/plans/archive/image-generation.md` R4–R6;
 // A2–A5): the offer's ladder whole, its budget on fake machine sizes solo and over a team, a container environment's
 // its `limits.memoryGiB`, a rung whose models are absent or the install did not take offered `fits: false`, a call over
 // the budget refused `insufficient_resources` with R5's detail and logged once, nothing run, one not downloaded refused
 // `module_unavailable`, and the memory rule at the floor one byte either side; a laddered call's `tool_start` carrying
 // its rung's `seconds` and its server's steps as `tool_progress`, at most one a second, none after its `tool_done`
-// (`docs/plans/image-generation.md` R25, A20); the transcript's model exchange — an answered call's thinking and finish
+// (`docs/plans/archive/image-generation.md` R25, A20); the transcript's model exchange — an answered call's thinking and finish
 // reason, a failed one's streamed text, thinking and tool arguments — and its module calls
 // (`docs/plans/archive/inspectable-logs.md` R2, R3; A2, A3) A recipe that names no model (the web plan stage-e2e.md,
 // G3): refused on an image that is not scripted, before any container starts; on a scripted one launched with no model
-// fetched or served and its model shown `none`; its agent's chat call and chat bounds refused, naming the recipe.
+// fetched or served and its model shown `none`; its agent's chat call and chat bounds refused, naming the recipe. A team
+// launch an application's API document fails (chat step 7, finding 11), as the real supervisor fails it with the
+// refusal as the cause of its `TeamLaunchFailed`: one error line in all, the registry's, with the rollback said at warn
+// and `launch.failed` not logged, none at error for the daemon's stop, and the lines of any other failure as before.
 
 import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -51,6 +54,7 @@ import {
   AgentStartFailed,
   AgentSupervisor,
   type AgentSupervisorProps,
+  ApiLaunchRefused,
   IdentityInUse,
   InsufficientResources,
   PersistMismatch,
@@ -61,7 +65,6 @@ import {
   parseChatRequest,
   parseEmbedRequest,
   MAX_EMBED_TEXTS,
-  NoAgentToRead,
   MemoryEgressForbidden,
   memoryRuleRefusal,
   exposesFiles,
@@ -75,7 +78,7 @@ import {
   PendingFull,
   UnknownHandle,
 } from '../../src/daemon/channel/index.js';
-import { ChannelFileSpaces, FileSpaceUnavailable } from '../../src/daemon/files/index.js';
+import { ChannelFileSpaces, FileSpaceUnavailable, SpaceBusy } from '../../src/daemon/files/index.js';
 import { EngineFailed } from '../../src/daemon/engine-store/index.js';
 import type { JobRecord } from '../../src/daemon/jobs/record.js';
 import {
@@ -116,14 +119,19 @@ import {
   REQUEST_CLOSED,
 } from '../../src/daemon/model-gateway/index.js';
 import { ModelServerFailed, ModelServerRefused } from '../../src/daemon/model-server/index.js';
+import { ApiCalls } from '../../src/daemon/apps/api-calls.js';
+import { streamTeamLaunch } from '../../src/daemon/server.js';
 import { ModelCacheCorrupt, ModelDigestMismatch, ModelFetchFailed } from '../../src/daemon/model-store/index.js';
 import { LockHeld } from '../../src/daemon/process/pid-lock.js';
+import { formsWhenChanged, redact } from '../../src/daemon/modules/redact.js';
 import { present } from '../../src/shared/assert-present.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import {
   type ChannelMessage,
+  type ApiCallEvent,
   type Delivery,
   type EmbedResponse,
+  type LaunchEvent,
   type ModuleToolOffer,
   type OnlinePhase,
   type TraceParent,
@@ -287,6 +295,8 @@ async function setup(
     readonly pythonHostEnv?: (plugin: InstalledModule, envId: string) => Promise<HostEnvironment>;
     readonly pythonServer?: PythonCaller;
     readonly transcript?: TranscriptSink;
+    /** The daemon's secrets as they are at each ask, which the supervisor's `redacted` reads; none unless given. */
+    readonly secrets?: () => readonly string[];
     /** colima's memory in GiB; 8 unless a test says otherwise. */
     readonly vmMemoryGiB?: number;
     /** Other colima VMs running beside asha's, in GiB (asha-vm R10); none unless given. */
@@ -295,7 +305,7 @@ async function setup(
     readonly vmAllocations?: () => Promise<VmAllocations>;
     /** `llama-server --version` as read (model-ladder R7); 0.7.0 unless a test says otherwise. */
     readonly llamaServerVersion?: () => Promise<LlamaServerVersion>;
-    /** What the host servers hold (docs/plans/film-crew.md R33); the test modules' own fake, unless a test keeps one. */
+    /** What the host servers hold (docs/plans/archive/film-crew.md R33); the test modules' own fake, unless a test keeps one. */
     readonly hostHoldings?: HostHoldings;
     /** The engines' store and lookup (model-builds R11, R13); none unless a test gives them. */
     readonly engines?: NonNullable<AgentSupervisorProps['engines']>;
@@ -368,6 +378,8 @@ async function setup(
     ...(options.hostHoldings === undefined ? {} : { hostHoldings: options.hostHoldings }),
   });
   const runModels = new RecordingRunModels();
+  // As the composition root makes it: every form of the secrets held now, made again only when they change.
+  const forms = formsWhenChanged(() => options.secrets?.() ?? []);
   const supervisor = new AgentSupervisor({
     definitions: new Definitions(root, options.packs ?? []),
     store,
@@ -404,6 +416,7 @@ async function setup(
     resources: options.resources ?? FITS_EVERY_LAUNCH,
     jobs: NO_JOBS_TO_RESET,
     runModels,
+    redacted: (text) => redact(text, forms()),
     ...(options.transcript === undefined ? {} : { transcript: options.transcript }),
     ...(options.engines === undefined ? {} : { engines: options.engines }),
     ...(options.folders === undefined ? {} : { folders: options.folders }),
@@ -449,6 +462,7 @@ async function setup(
     channels,
     main,
     modules,
+    files,
     supervisor,
     phases,
     announcements,
@@ -1355,8 +1369,10 @@ describe('AgentSupervisor.ensureOnline', () => {
     expect(spec.image).toBe(`asha-image-greeter-image:${image0.sourceDigest.slice('sha256:'.length)}`);
     expect(spec.image).toMatch(/^asha-image-greeter-image:[0-9a-f]{64}$/);
     expect(spec.logFile).toBe(join(t.home, 'logs', 'agents', `${spec.name}.log`));
-    expect(Object.keys(spec.env).sort(byCodeUnit)).toEqual(['ASHA_AGENT_TOKEN', 'ASHA_URL']);
+    expect(Object.keys(spec.env).sort(byCodeUnit)).toEqual(['ASHA_AGENT_TOKEN', 'ASHA_URL', 'TZ']);
     expect(spec.env['ASHA_URL']).toBe('http://host.test:4321');
+    // The host's zone, so the agent's clock reads the server's local date (the owner, 2026-12-19; time-zone.ts).
+    expect(spec.env['TZ']).toBe(new Intl.DateTimeFormat('en-US').resolvedOptions().timeZone);
     expect(spec.env['ASHA_AGENT_TOKEN']).toMatch(/^[0-9a-f]{64}$/);
     expect(t.supervisor.isAgentToken(t.token())).toBe(true);
     expect(t.supervisor.list()).toEqual([
@@ -1658,6 +1674,7 @@ describe('AgentSupervisor.ensureOnline', () => {
     expect(Object.keys(present(u.runtime.starts[0], 'u.runtime.starts[0]').env).sort(byCodeUnit)).toEqual([
       'ASHA_AGENT_TOKEN',
       'ASHA_URL',
+      'TZ',
     ]);
     // One launch, whole, and nothing else: no container stopped, no line at warn or error.
     expect(u.runtime.calls).toEqual(firstLaunchCalls('main', present(u.runtime.starts[0], 'u.runtime.starts[0]')));
@@ -1700,7 +1717,7 @@ describe('AgentSupervisor.ensureOnline', () => {
         },
       ],
       'class_forbidden',
-      'selects tool "run", which image "greeter-image" (images/greeter-image/image.json) declares with class "command": a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module (docs/plans/extension-modules.md R28–R33) and grant it',
+      'selects tool "run", which image "greeter-image" (images/greeter-image/image.json) declares with class "command": a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module (docs/plans/archive/extension-modules.md R28–R33) and grant it',
     ],
     [
       'a network tool',
@@ -1715,7 +1732,7 @@ describe('AgentSupervisor.ensureOnline', () => {
         },
       ],
       'class_forbidden',
-      'selects tool "fetch_url", which image "greeter-image" (images/greeter-image/image.json) declares with class "network": a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module (docs/plans/extension-modules.md R28–R33) and grant it',
+      'selects tool "fetch_url", which image "greeter-image" (images/greeter-image/image.json) declares with class "network": a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module (docs/plans/archive/extension-modules.md R28–R33) and grant it',
     ],
     [
       'twelve tools',
@@ -1775,9 +1792,9 @@ describe('AgentSupervisor lifecycle', () => {
   it.each([
     ['names singleConsult', { ...FIXTURE_RECIPE, singleConsult: true as const }, true, false, false, undefined],
     ['does not name it', FIXTURE_RECIPE, false, false, false, undefined],
-    // docs/plans/film-crew.md R3a: the member record carries selfDelivery, as it carries singleConsult.
+    // docs/plans/archive/film-crew.md R3a: the member record carries selfDelivery, as it carries singleConsult.
     ['names selfDelivery', { ...FIXTURE_RECIPE, selfDelivery: true as const }, false, true, false, undefined],
-    // docs/plans/coding-team.md R27: and progressBound, so its statuses restart its bound.
+    // docs/plans/archive/coding-team.md R27: and progressBound, so its statuses restart its bound.
     ['names progressBound', { ...FIXTURE_RECIPE, progressBound: true as const }, false, false, true, undefined],
     // The teams audit's PAT-0: and maxConsultsPerCallee, which the channel counts its consults by; absent otherwise.
     ['names maxConsultsPerCallee', { ...FIXTURE_RECIPE, maxConsultsPerCallee: 3 }, false, false, false, 3],
@@ -3647,10 +3664,13 @@ describe('classify', () => {
     [new StateInsideGitTree('/opt/asha/state'), 'state_inside_git_tree'],
     [new PendingFull('x'), 'pending_full'],
     [new FileSpaceUnavailable('main', 'volume', 'x'), 'container_runtime'],
-    [new NoAgentToRead('main'), 'bad_request'],
     // A team's failure is its member's: the reason is the cause's.
     [new TeamLaunchFailed('t', 'm', new AgentStartFailed('a', 'x')), 'agent_start'],
     [new TeamLaunchFailed('t', 'm', new UnknownImage('i')), 'unknown_image'],
+    // An application's API member whose document the daemon would not take (docs/plans/chat.md, step 7), by its own reason.
+    [new ApiLaunchRefused('api_invalid', 'x'), 'api_invalid'],
+    [new ApiLaunchRefused('api_version', 'x'), 'api_version'],
+    [new TeamLaunchFailed('t', 'm', new ApiLaunchRefused('api_version', 'x')), 'api_version'],
     [new TypeError('boom'), 'internal'],
   ])('maps %s to %s', (error, reason) => {
     expect(classify(error)).toBe(reason);
@@ -4736,10 +4756,13 @@ describe('launching a team (collaborating-agents R5, R11; A9)', () => {
       `team crew: member "solo" did not start: agent ${name} did not come online: container exited with code 1 before coming online; its log: ${logFile}`,
     );
     expect(t.supervisor.list()).toEqual([]);
-    // The failed member's container killed, once, after its start: nothing else asked of the runtime.
+    // The failed member's container killed, once, after its start, and the space made for the launch removed with it.
+    const space = 'asha-abcd1234-0123abcd-main';
     expect(t.runtime.calls).toEqual([
       ...firstLaunchCalls('main', present(t.runtime.starts[0], 't.runtime.starts[0]')),
       `stop ${name} kill`,
+      `removeContainer ${space}-files`,
+      `removeVolume ${space}`,
     ]);
     expect([t.runtime.stops, t.runtime.stopModes]).toEqual([[name], ['kill']]);
     // A solo launch after the failed team: the restored board is gone — its read sees no entries.
@@ -4988,6 +5011,200 @@ describe('launching a team (collaborating-agents R5, R11; A9)', () => {
         fields: { team: 'crew', channel: 'main', member: 'second', stopping: ['first-1'], error: cause },
       },
     ]);
+  });
+
+  // An application's API member is whole only once the daemon has taken its API document (docs/plans/chat.md, step 7,
+  // design 5.3): the team's launch waits for the sink's `joined`, and a refusal rolls the team back as any member's
+  // failure does, naming the member and classed by its own reason.
+  it("a member whose API document the sink refuses stops the members already started, and the launch fails with the refusal's own reason", async () => {
+    const t = await teamSetup(
+      [
+        { name: 'first', recipe: 'boss.json' },
+        { name: 'second', recipe: 'boss.json' },
+      ],
+      { 'boss.json': member('boss') },
+    );
+    t.connectOnStart('greet');
+    const refusal = new ApiLaunchRefused('api_version', 'its manifest names API major 1 and its agent serves major 2');
+    const asked: string[] = [];
+    const sink = {
+      ...t.sink,
+      joined: (agent: { handle: string }) => {
+        asked.push(agent.handle);
+        return agent.handle === 'second-1' ? Promise.reject(refusal) : Promise.resolve();
+      },
+    };
+    const error = await t.supervisor.launchTeam('crew', t.main, sink).catch((e: unknown) => e);
+    expect(error).toEqual(new TeamLaunchFailed('crew', 'second', refusal));
+    expect(classify(error)).toBe('api_version');
+    // Each member was asked, in order, once it was online; the refused one was never launched, and the first, launched,
+    // was rolled back with it.
+    expect(asked).toEqual(['first-1', 'second-1']);
+    expect(t.events).toEqual([
+      'member first boss',
+      'announced first-1',
+      'launched first-1',
+      'member second boss',
+      'announced second-1',
+    ]);
+    // Both were online, so both are drained: the refused member is stopped as every member the team had started.
+    expect(t.runtime.stops).toEqual([
+      present(t.runtime.starts[0], 't.runtime.starts[0]').name,
+      present(t.runtime.starts[1], 't.runtime.starts[1]').name,
+    ]);
+    expect(t.runtime.stopModes).toEqual(['drain', 'drain']);
+    expect(t.supervisor.list()).toEqual([]);
+    // Said, with the members it stops, but not as a second error: the registry that refused the document logged that, once.
+    expect(logged(t.logger, 'team.launch_failed')).toEqual([
+      {
+        level: 'warn',
+        event: 'team.launch_failed',
+        fields: { team: 'crew', channel: 'main', member: 'second', stopping: ['first-1', 'second-1'], error: refusal },
+      },
+    ]);
+  });
+
+  // One failed launch is one error line, in the shape the supervisor really produces (chat step 7, finding 11): its
+  // rollback fails the team with a `TeamLaunchFailed` whose cause is the refusal, after logging `team.launch_failed`,
+  // and the launch's stream logs `launch.failed` for what it was thrown. Here the real supervisor, the real registry as
+  // its sink's gate and the real stream of the launch share one logger.
+  describe('a launch an API document fails, as the supervisor fails it (chat step 7, finding 11)', () => {
+    async function apiLaunch(onAsked: (apiCalls: ApiCalls, ask: ApiCallEvent, token: string) => void): Promise<{
+      readonly t: Awaited<ReturnType<typeof teamSetup>>;
+      readonly events: LaunchEvent[];
+      readonly launched: boolean;
+    }> {
+      const t = await teamSetup([{ name: 'chat', recipe: 'boss.json' }], { 'boss.json': member('boss') });
+      const apiCalls = new ApiCalls({
+        now: () => 0,
+        random: (bytes) => Buffer.alloc(bytes, 7),
+        setTimer: () => () => undefined,
+        teamRuns: () => true,
+        memberHandles: () => [],
+        logger: t.logger,
+      });
+      t.runtime.onStart = (spec) => {
+        queueMicrotask(() => {
+          const token = present(spec.env['ASHA_AGENT_TOKEN'], 'ASHA_AGENT_TOKEN env var');
+          const agent = t.supervisor.connect(token, 'chat', () => undefined);
+          // As the daemon's stream for an agent does: its API member is attached once it has connected.
+          apiCalls.attach(token, {
+            slug: 'chat',
+            channel: agent.channel,
+            handle: agent.handle,
+            member: 'chat',
+            major: 1,
+            write: (event) => {
+              if (event.type === 'api_call') onAsked(apiCalls, event, token);
+            },
+          });
+          t.supervisor.post(token, { kind: 'status', text: 'Hi' });
+        });
+      };
+      const events: LaunchEvent[] = [];
+      const launched = await streamTeamLaunch(
+        { supervisor: t.supervisor, logger: t.logger, apiCalls },
+        t.main,
+        'crew',
+        (event) => events.push(event),
+        {},
+      );
+      return { t, events, launched };
+    }
+
+    const errorLines = (t: { readonly logger: RecordingLogger }): string[] =>
+      t.logger.entries.filter((entry) => entry.level === 'error').map((entry) => entry.event);
+
+    it("is one error line when the agent describes an API that is no good: the registry's, and the caller is told why", async () => {
+      const { t, events, launched } = await apiLaunch((apiCalls, ask, token) => {
+        queueMicrotask(() => apiCalls.answer(token, ask.id, { status: 500 }));
+      });
+      expect(launched).toBe(false);
+      expect(errorLines(t)).toEqual(['api.document_refused']);
+      // The rollback is still said, with whom it stopped, and not as an error; the launch logs nothing more.
+      expect(logged(t.logger, 'team.launch_failed').map((entry) => [entry.level, entry.fields['stopping']])).toEqual([
+        ['warn', ['chat-1']],
+      ]);
+      expect(logged(t.logger, 'launch.failed')).toEqual([]);
+      expect(events.at(-1)).toEqual({
+        type: 'error',
+        reason: 'api_invalid',
+        detail:
+          'team crew: member "chat" did not start: the application chat: its agent answered the request for its API with status 500',
+      });
+      expect(t.supervisor.list()).toEqual([]);
+    });
+
+    it('is no error line at all when the daemon stops while the document is asked for: the caller is told, and the rollback is said below an error', async () => {
+      const { t, events, launched } = await apiLaunch((apiCalls) => {
+        queueMicrotask(() => {
+          apiCalls.stop();
+        });
+      });
+      expect(launched).toBe(false);
+      expect(errorLines(t)).toEqual([]);
+      expect(logged(t.logger, 'team.launch_failed').map((entry) => entry.level)).toEqual(['warn']);
+      expect(logged(t.logger, 'launch.failed')).toEqual([]);
+      expect(events.at(-1)).toMatchObject({
+        type: 'error',
+        reason: 'api_invalid',
+        detail: 'team crew: member "chat" did not start: the application chat: the daemon is stopping',
+      });
+      expect(t.supervisor.list()).toEqual([]);
+    });
+
+    it("keeps the error lines it has for a failure that is no API refusal: the exit, the supervisor's rollback and the launch's", async () => {
+      const t = await teamSetup([{ name: 'chat', recipe: 'boss.json' }], { 'boss.json': member('boss') });
+      t.runtime.onStart = (spec) => {
+        queueMicrotask(() => {
+          t.runtime.exit(spec.name, 1);
+        });
+      };
+      const apiCalls = new ApiCalls({
+        now: () => 0,
+        random: (bytes) => Buffer.alloc(bytes, 7),
+        setTimer: () => () => undefined,
+        teamRuns: () => true,
+        memberHandles: () => [],
+        logger: t.logger,
+      });
+      const events: LaunchEvent[] = [];
+      expect(
+        await streamTeamLaunch(
+          { supervisor: t.supervisor, logger: t.logger, apiCalls },
+          t.main,
+          'crew',
+          (event) => events.push(event),
+          {},
+        ),
+      ).toBe(false);
+      // What it has always logged: the exit it saw, the rollback and the launch.
+      expect(errorLines(t)).toEqual(['agent.exited_unexpectedly', 'team.launch_failed', 'launch.failed']);
+      expect(events.at(-1)).toMatchObject({ type: 'error', reason: 'agent_start' });
+    });
+  });
+
+  it('a sink with no `joined`, and a `joined` that answers nothing for a member, launch as they always did', async () => {
+    const t = await teamSetup(
+      [
+        { name: 'first', recipe: 'boss.json' },
+        { name: 'second', recipe: 'boss.json' },
+      ],
+      { 'boss.json': member('boss') },
+    );
+    t.connectOnStart('greet');
+    const asked: string[] = [];
+    const sink = {
+      ...t.sink,
+      joined: (agent: { handle: string }) => {
+        asked.push(agent.handle);
+        return undefined;
+      },
+    };
+    await t.supervisor.launchTeam('crew', t.main, sink);
+    expect(asked).toEqual(['first-1', 'second-1']);
+    expect(t.supervisor.list().map((agent) => agent.handle)).toEqual(['first-1', 'second-1']);
+    await t.supervisor.stopAll('test done');
   });
 
   it('a rollback that cannot stop a member names it in the failure, still online (review finding 16)', async () => {
@@ -5852,13 +6069,13 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
   }
 
   /** A greeter granted `fixture_tool/lookup` (free unless `manifestExtra` says otherwise), its module container captured. */
-  async function toolSetup(manifestExtra: Record<string, unknown> = {}) {
+  async function toolSetup(manifestExtra: Record<string, unknown> = {}, secrets: () => readonly string[] = () => []) {
     const home = await mkdtemp(join(tmpdir(), 'asha-modulecall-'));
     const local = await installedModule(home, toolModuleManifest(manifestExtra));
     const t = await setup(
       { ...FIXTURE_RECIPE, messageTimeoutMs: 5_000 + TURN_OVERHEAD_MS, modules: ['fixture_tool/lookup'] },
       { tools: [] },
-      { installed: new Map([['fixture_tool', local]]), home },
+      { installed: new Map([['fixture_tool', local]]), home, secrets },
     );
     let container: FakeAttached | undefined;
     t.runtime.onAttached = (c) => {
@@ -6187,6 +6404,43 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
     ]);
   });
 
+  it("gives its conversation's thread to the line of each module call, and none when the conversation has none (chat step 11, R53)", async () => {
+    const recorded: ModuleCallRecord[] = [];
+    const t = await toolSetup();
+    (t.supervisor as unknown as { props: { transcript: Partial<TranscriptSink> } }).props.transcript = {
+      moduleCall: (call) => recorded.push(call),
+    };
+    const call = async (thread: string | undefined) => {
+      const input = t.main.postToConversation({
+        from: 'user-1',
+        kind: 'input',
+        text: 'hi',
+        ...(thread === undefined ? {} : { thread }),
+      });
+      const parent = { traceId: traceIdFor(input.conversation), spanId: 'c'.repeat(16) };
+      const before = t.container().requests().length;
+      const done = t.supervisor.moduleCall(
+        t.token(),
+        { tool: 'fixture_tool__lookup', arguments: { word: 'harbor' } },
+        parent,
+      );
+      await until(() => {
+        expect(t.container().requests()).toHaveLength(before + 1);
+      });
+      const request = present(t.container().requests().at(-1), "the module's request");
+      t.container().respond({ id: request['id'], ok: true, result: 'a harbor town' });
+      await done;
+      return input.conversation;
+    };
+    const threaded = await call('week-42');
+    const plain = await call(undefined);
+    expect(recorded.map((c) => [c.conversation, c.thread])).toEqual([
+      [threaded, 'week-42'],
+      [plain, undefined],
+    ]);
+    expect('thread' in present(recorded[1], 'the second call')).toBe(false);
+  });
+
   it("publishes a tool_start, then one tool_done, for each call to the channel's watchers: an ok call, then a module's {ok: false} (portal-agent-activity R3, R4)", async () => {
     const t = await toolSetup();
     const events = toolEvents(t.main);
@@ -6216,6 +6470,104 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
       ...toolCall('fixture_tool', 'lookup', 'word harbor', 'ok', present(calls[0], 'the first call')),
       ...toolCall('fixture_tool', 'lookup', 'word "two words"', 'not_found', present(calls[2], 'the second call')),
     ]);
+  });
+
+  describe("a tool call's summary is made from its arguments with the daemon's secrets taken out first (chat part 2, T7; R192)", () => {
+    /** A quote, a backslash, three lines, letters past ASCII: each is changed by the summary's flattening or quoting. */
+    const ESCAPED = 'pass"wo\\rd-line-one\nline-two-of-it\nline-three-clé-über-長い';
+    /** Longer than the summary's 80 characters for one string: cut in its middle today. */
+    const LONG = `long-${'0123456789abcdef'.repeat(6)}-end`;
+    /** Short, and put just before the cut. */
+    const NEAR = 'near-secret-9f8e7d6c';
+    /** Lookup's arguments widened by a list of words: a nested value. */
+    const WITH_WORDS = {
+      tools: [
+        {
+          name: 'lookup',
+          description: 'Look a word up.',
+          classes: [],
+          timeoutMs: 5_000,
+          parameters: {
+            type: 'object',
+            properties: {
+              word: { type: 'string', description: 'The word' },
+              words: { type: 'array', items: { type: 'string' }, description: 'More words' },
+              pin: { type: 'integer', description: 'A number' },
+            },
+            required: ['word'],
+          },
+        },
+      ],
+    };
+
+    /** The `tool_start` summary of one ok call of lookup with `args`. */
+    async function summaryOf(t: Awaited<ReturnType<typeof toolSetup>>, args: Record<string, unknown>): Promise<string> {
+      const events = toolEvents(t.main);
+      const promise = t.supervisor.moduleCall(t.token(), { tool: 'fixture_tool__lookup', arguments: args }, t.parent);
+      const before = t.container().requests().length;
+      await until(() => {
+        expect(t.container().requests()).toHaveLength(before + 1);
+      });
+      const request = present(t.container().requests().at(-1), "the module's request");
+      t.container().respond({ id: request['id'], ok: true, result: 'found' });
+      await promise;
+      const start = present(
+        events.find((e) => e.type === 'tool_start'),
+        'the tool_start',
+      );
+      return start.summary;
+    }
+
+    it('takes a secret out of a top-level string whole, however the summary would flatten, quote or cut it, and shows a list only by its count', async () => {
+      const secrets: string[] = [];
+      const t = await toolSetup(WITH_WORDS, () => secrets);
+      // Set after the supervisor is made: the summary reads the secrets as they are at the call.
+      secrets.push(ESCAPED, LONG, NEAR);
+      const seen: WatchEvent[] = [];
+      t.main.watchAll((e) => {
+        seen.push(e);
+      });
+      expect(await summaryOf(t, { word: ESCAPED })).toBe('word "[redacted]"');
+      expect(await summaryOf(t, { word: `see ${LONG} now` })).toBe('word "see [redacted] now"');
+      // The near one begins four characters before the 80-character cut.
+      const lead = 'x'.repeat(75);
+      expect(await summaryOf(t, { word: `${lead}${NEAR}` })).toBe(`word "${lead}[red…"`);
+      expect(await summaryOf(t, { word: 'harbor', words: [ESCAPED, LONG] })).toBe('word harbor, words [2 items]');
+      // Written JSON-escaped inside a string, and a secret of digits alone as a number (security review 3).
+      expect(await summaryOf(t, { word: `args ${JSON.stringify({ k: ESCAPED })}` })).toBe(
+        'word "args {\\"k\\":\\"[redacted]\\"}"',
+      );
+      secrets.push('73519046');
+      expect(await summaryOf(t, { word: 'harbor', pin: 73519046 })).toBe('word harbor, pin [redacted]');
+      for (const secret of [ESCAPED, LONG, NEAR])
+        for (const part of secret.split('\n'))
+          expect(JSON.stringify([seen, t.logger.entries])).not.toContain(part.slice(0, 6));
+    });
+
+    it("refuses a secret as an argument's key before any tool event, naming it only to the agent that sent it", async () => {
+      const t = await toolSetup(WITH_WORDS, () => [NEAR]);
+      const events = toolEvents(t.main);
+      const response = await t.supervisor.moduleCall(
+        t.token(),
+        { tool: 'fixture_tool__lookup', arguments: { word: 'harbor', [NEAR]: 'x' } },
+        t.parent,
+      );
+      expect(response).toEqual({
+        status: 400,
+        body: { error: `fixture_tool__lookup: unknown argument "${NEAR}"`, reason: 'bad_request' },
+      });
+      expect(events).toEqual([]);
+      expect(JSON.stringify(t.logger.entries)).not.toContain(NEAR);
+    });
+
+    it("logs a tool name that holds a secret with the secret taken out (module.failed's tool and error)", async () => {
+      const t = await toolSetup({}, () => [NEAR]);
+      await t.supervisor.moduleCall(t.token(), { tool: `x_${NEAR}`, arguments: {} }, t.parent);
+      const failed = logged(t.logger, 'module.failed');
+      expect(failed.map((e) => e.fields['tool'])).toEqual(['x_[redacted]']);
+      expect(JSON.stringify(failed)).not.toContain(NEAR.slice(0, 8));
+      expect(String(failed[0]?.fields['error'])).toContain('grants no x_[redacted]');
+    });
   });
 
   it('publishes no tool event for a call refused before it is made: a bad body, a tool not granted, a schema refusal', async () => {
@@ -6756,6 +7108,52 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
       return { ...t, enabled, container: () => present(container, 'the module container'), parent: t.delivered() };
     }
 
+    it('capability_off: an optional metered module not enabled is offered with its words, answered by the daemon, never started (docs/plans/chat.md, "Capabilities")', async () => {
+      const home = await mkdtemp(join(tmpdir(), 'asha-off-'));
+      const manifest = toolModuleManifest({
+        cost: {
+          model: 'metered',
+          perCall: { unit: 'credit', units: 1, unitUsd: 0.01, url: 'https://x.example/p', read: '2026-10-01' },
+          approved: { by: 'the owner', date: '2026-10-01', capUsd: 5 },
+        },
+      });
+      const local = await installedModule(home, manifest);
+      const t = await setup(
+        {
+          ...FIXTURE_RECIPE,
+          messageTimeoutMs: 5_000 + TURN_OVERHEAD_MS,
+          modules: ['fixture_tool/lookup'],
+          // Read by the recipe parser like any field; the fixture's type does not list it.
+          ...({ optionalModules: ['fixture_tool'] } as object),
+        },
+        { tools: [] },
+        { installed: new Map([['fixture_tool', local]]), home },
+      );
+      const started: string[] = [];
+      t.runtime.onAttached = (c) => {
+        if (c.spec.labels['asha.module'] !== undefined) started.push(c.spec.labels['asha.module']);
+      };
+      t.connectOnStart();
+      await t.supervisor.launchNew('greeter', t.main, t.quiet);
+      const response = await t.supervisor.moduleCall(
+        t.token(),
+        { tool: 'fixture_tool__lookup', arguments: { word: 'x' } },
+        t.delivered(),
+      );
+      expect(response).toEqual({
+        status: 200,
+        body: {
+          ok: false,
+          reason: 'capability_off',
+          detail:
+            "This tool is disabled on this server: its provider is not set up. Tell the person it is disabled, and that the server's owner can turn it on from the application's page.",
+        },
+      });
+      expect(started).toEqual([]);
+      expect(t.supervisor.launchedWithout(t.main.name, 'fixture_tool')).toBe(true);
+      expect(t.supervisor.spend()).toEqual([]);
+    });
+
     it('budget_exceeded: reserved and refused before the module is ever called', async () => {
       const t = await meteredSetup({ conversation: 0, day: 5, month: 5 });
       const events = toolEvents(t.main);
@@ -6990,7 +7388,7 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
         ok: false,
         reason: 'images_unsupported',
         detail:
-          'the request carries 1 image(s), and provider model vendor.small-model-v1 pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)',
+          'the request carries 1 image(s), and provider model vendor.small-model-v1 pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)',
       });
       // Refused before the vendor: the provider's container sent nothing, and nothing reserved or charged.
       expect(t.container().requests()).toEqual([]);
@@ -7012,7 +7410,7 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
             cachedTokens: null,
             reason: 'images_unsupported',
             error: new Error(
-              'images_unsupported: the request carries 1 image(s), and provider model vendor.small-model-v1 pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)',
+              'images_unsupported: the request carries 1 image(s), and provider model vendor.small-model-v1 pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)',
             ),
           },
         },
@@ -7023,7 +7421,7 @@ describe('the module call pipeline: moduleCall, approvals, metering and enableMo
       const t = await hostedSetup();
       const response = await t.supervisor.chat(t.token(), { ...CHAT, audio: ['/channel/a.wav'] }, t.parent, OPEN);
       const detail =
-        'the request carries 1 sound(s), and provider model vendor.small-model-v1 has no serve.audio (docs/plans/film-crew.md R35)';
+        'the request carries 1 sound(s), and provider model vendor.small-model-v1 has no serve.audio (docs/plans/archive/film-crew.md R35)';
       expect(response).toEqual({ ok: false, reason: 'audio_unsupported', detail });
       expect(t.container().requests()).toEqual([]);
       expect(t.supervisor.spend()).toEqual([{ module: 'fixture_provider', day: 0, dayCap: 5, month: 0, monthCap: 5 }]);
@@ -7724,47 +8122,42 @@ describe('the channel file space of a launch (docs/plans/archive/agent-files.md 
 });
 
 describe('AgentSupervisor.prepareSpace (agent-files R3a, R7)', () => {
-  it('a channel with no agent online and no recipe: NoAgentToRead, creating nothing', async () => {
-    const t = await setup();
-    const error = await t.supervisor.prepareSpace(t.main, undefined, t.quiet).catch((e: unknown) => e);
-    // Whole: its class, the channel it names, and its message.
-    expect(error).toEqual(new NoAgentToRead('main'));
-    expect((error as Error).message).toBe('no agent on channel main to read the file');
-    expect(classify(error)).toBe('bad_request');
-    expect(t.runtime.calls).toEqual([]);
-  });
+  // The owner, 2026-12-11: "Uploading files ... should NOT require that any team is running." (applications R81a): the
+  // daemon keeps a person's file itself, so the route that is asked before it makes no space.
+  it.each([
+    ['nobody on the channel', undefined],
+    ['a recipe whose agent the message launches', 'greeter'],
+  ] as const)(
+    'with no space, and %s: nothing held, the default bounds, and nothing made, built or started',
+    async (_name, recipe) => {
+      const t = await setup();
+      expect(await t.supervisor.prepareSpace(t.main, recipe, t.quiet)).toEqual({
+        bytes: 0,
+        entries: 0,
+        cloudAgents: [],
+        bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
+      });
+      expect([t.runtime.calls, t.runtime.images, t.store.ensured, t.files.exists('main')]).toEqual([[], [], [], false]);
+    },
+  );
 
-  it("with a recipe and no space: the runtime made ready and the recipe's image ensured, each a phase, then the space created and measured; cloudAgents empty while nothing is cloud-granted", async () => {
+  it("answers nothing held for a space a team's start or stop holds past the lock's wait, or that goes meanwhile; any other failure is thrown", async () => {
     const t = await setup();
-    const phases: [string, string][] = [];
-    const ready = await t.supervisor.prepareSpace(t.main, 'greeter', { phase: (p, d) => phases.push([p, d]) });
-    expect(ready).toEqual({
-      bytes: 0,
-      entries: 0,
-      cloudAgents: [],
-      bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
-    });
-    expect(phases).toEqual([
-      ['container_runtime', 'ready'],
-      ['image', 'asha-image-greeter-image built'],
-    ]);
-    // The runtime made ready, then the space created from the recipe's image and measured — and nothing started.
-    const tag = `asha-image-greeter-image:${present(t.runtime.images[0], 't.runtime.images[0]').sourceDigest.slice('sha256:'.length)}`;
-    const volume = 'asha-abcd1234-0123abcd-main';
-    expect(t.runtime.calls).toEqual([
-      'ensureReady 4321',
-      `createVolume ${volume}`,
-      `volumeLabel ${volume} asha.space`,
-      `createHolder ${volume}-files ${tag} ${volume}`,
-      `copyIn ${volume}-files`,
-      `copyIn ${volume}-files input ended, end blocks present`,
-      `copyIn ${volume}-files exit 0`,
-      `copyOut ${volume}-files /channel`,
-      `listSpace ${volume} "" 10000`,
-    ]);
-    // No model and no agent: a space needs only an image.
-    expect(t.store.ensured).toEqual([]);
-    expect(t.runtime.starts).toEqual([]);
+    t.connectOnStart();
+    await t.supervisor.ensureOnline('greeter', t.main, t.quiet);
+    const usage = vi.spyOn(t.files, 'usage');
+    const held = async () => {
+      const { bytes, entries } = await t.supervisor.prepareSpace(t.main, undefined, t.quiet);
+      return [bytes, entries];
+    };
+    usage.mockRejectedValueOnce(new SpaceBusy('main', 60_000));
+    expect(await held()).toEqual([0, 0]);
+    const broken = new Error('docker went away');
+    usage.mockRejectedValueOnce(broken);
+    await expect(held()).rejects.toBe(broken);
+    usage.mockRejectedValueOnce(broken);
+    vi.spyOn(t.files, 'exists').mockReturnValueOnce(true).mockReturnValueOnce(false);
+    expect(await held()).toEqual([0, 0]);
   });
 
   it('with an agent online and a space: measured only, no phase', async () => {
@@ -8407,14 +8800,14 @@ describe('an embedding request, checked (parseEmbedRequest)', () => {
   });
 });
 
-describe('a recipe selecting look_at (docs/plans/nonneural-3d-modeler.md R10; A10)', () => {
+describe('a recipe selecting look_at (docs/plans/archive/nonneural-3d-modeler.md R10; A10)', () => {
   it('fails the launch naming both, when its model pins no mmproj, before anything starts', async () => {
     const u = await setup({ ...FIXTURE_RECIPE, tools: ['look_at'] });
     u.connectOnStart();
     const error = await u.supervisor.ensureOnline('greeter', u.main, u.sink).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(u.root, 'recipes', 'greeter.json')}: it selects look_at, and its model tiny-model pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
+      `${join(u.root, 'recipes', 'greeter.json')}: it selects look_at, and its model tiny-model pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)`,
     );
     expect(u.runtime.calls).toEqual([]);
     expect(u.modelServer.served).toEqual([]);
@@ -8456,7 +8849,7 @@ describe('a recipe selecting look_at (docs/plans/nonneural-3d-modeler.md R10; A1
   });
 });
 
-describe('a recipe selecting listen_to (docs/plans/film-crew.md R35; A8)', () => {
+describe('a recipe selecting listen_to (docs/plans/archive/film-crew.md R35; A8)', () => {
   /** The fixture's tiny-model entry with an mmproj, and `serve` over its own, in `u`'s catalogue. */
   async function withProjector(u: Awaited<ReturnType<typeof setup>>, serve: Record<string, unknown>): Promise<void> {
     const catalogue = join(u.root, 'catalogue', `${FIXTURE_RECIPE.model}.json`);
@@ -8486,7 +8879,7 @@ describe('a recipe selecting listen_to (docs/plans/film-crew.md R35; A8)', () =>
     const error = await u.supervisor.ensureOnline('greeter', u.main, u.sink).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(u.root, 'recipes', 'greeter.json')}: it selects listen_to, and its model tiny-model has no serve.audio (docs/plans/film-crew.md R35)`,
+      `${join(u.root, 'recipes', 'greeter.json')}: it selects listen_to, and its model tiny-model has no serve.audio (docs/plans/archive/film-crew.md R35)`,
     );
     expect(u.runtime.calls).toEqual([]);
     expect(u.modelServer.served).toEqual([]);
@@ -8506,7 +8899,7 @@ describe('a recipe selecting listen_to (docs/plans/film-crew.md R35; A8)', () =>
       ok: false,
       reason: 'audio_unsupported',
       detail:
-        "the request carries 1 sound(s), and tiny-model's catalogue entry has no serve.audio (docs/plans/film-crew.md R35)",
+        "the request carries 1 sound(s), and tiny-model's catalogue entry has no serve.audio (docs/plans/archive/film-crew.md R35)",
     });
     expect(u.modelFetch.requests).toEqual([]);
   });
@@ -8629,20 +9022,20 @@ describe('a recipe’s maxTokens against its model’s context (the R26 code rev
 });
 
 // The Video Generation team's case reads its pack's module.json: tests/unit/agents-tree.test.ts, since the public
-// export leaves the pack out (docs/plans/oss-release.md R12).
-describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)', () => {
+// export leaves the pack out (docs/plans/archive/oss-release.md R12).
+describe('the launch memory rule (docs/plans/archive/nonneural-3d-modeler.md R11; A11)', () => {
   const G = 2 ** 30;
   it('other colima VMs running beside asha’s are counted in the sum and named after colima’s figure (asha-vm R10; A16)', () => {
     const vision = [{ name: 'vision', peakGiB: 12 }];
     // 12 GiB of peaks beside asha's 9 and 8 of other VMs: 29, on a machine that holds 4 + 29 less one byte.
     expect(memoryRuleRefusal(vision, { colimaGiB: 9, otherVmsGiB: 8, hwMemsizeBytes: (4 + 29) * G - 1 })).toBe(
-      `the launch would hold 29 GiB resident (vision 12 GiB, colima 9 GiB, other colima VMs 8 GiB), over the machine's ${String(33 - 1 / G)} GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+      `the launch would hold 29 GiB resident (vision 12 GiB, colima 9 GiB, other colima VMs 8 GiB), over the machine's ${String(33 - 1 / G)} GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
     );
     // Exactly fitting with them counted; and the same launch with none fits a machine 8 GiB smaller.
     expect(memoryRuleRefusal(vision, { colimaGiB: 9, otherVmsGiB: 8, hwMemsizeBytes: 33 * G })).toBeUndefined();
     expect(memoryRuleRefusal(vision, { colimaGiB: 9, otherVmsGiB: 0, hwMemsizeBytes: 25 * G })).toBeUndefined();
     expect(memoryRuleRefusal(vision, { colimaGiB: 9, otherVmsGiB: 8, hwMemsizeBytes: 25 * G })).toBe(
-      "the launch would hold 29 GiB resident (vision 12 GiB, colima 9 GiB, other colima VMs 8 GiB), over the machine's 25 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 29 GiB resident (vision 12 GiB, colima 9 GiB, other colima VMs 8 GiB), over the machine's 25 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
   });
 
@@ -8654,7 +9047,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
         hwMemsizeBytes: 24 * G - 1,
       }),
     ).toBe(
-      `the launch would hold 20 GiB resident (vision 12 GiB, colima 8 GiB), over the machine's ${String(24 - 1 / G)} GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+      `the launch would hold 20 GiB resident (vision 12 GiB, colima 8 GiB), over the machine's ${String(24 - 1 / G)} GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
     );
   });
 
@@ -8667,7 +9060,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
     const refusal = refusalWithNoOtherVm([{ name: 'vision', peakGiB: 12 }], 8, (4 + 8 + 12) * G - 1);
     // The machine named by its hw.memsize in GiB, exactly: one byte under 24 GiB, not rounded up to the 24 that fits.
     expect(refusal).toBe(
-      "the launch would hold 20 GiB resident (vision 12 GiB, colima 8 GiB), over the machine's 23.999999999068677 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 20 GiB resident (vision 12 GiB, colima 8 GiB), over the machine's 23.999999999068677 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
   });
 
@@ -8691,7 +9084,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
       48 * G,
     );
     expect(withMesh).toBe(
-      "the launch would hold 45.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 11 GiB, modeler_3d/mesh 12 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 45.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 11 GiB, modeler_3d/mesh 12 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
   });
 
@@ -8706,14 +9099,14 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
       { name: 'image_generation/images', peakGiB: 50 },
     ];
     expect(refusalWithNoOtherVm(team, 8, 48 * G)).toBe(
-      "the launch would hold 91.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, image_generation/images 50 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 91.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, image_generation/images 50 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
     // The studio: hw.memsize 549755813888 (512 GiB), colima at 96 GiB.
     expect(refusalWithNoOtherVm(team, 96, 549_755_813_888)).toBeUndefined();
     // 179.9 GiB of peaks and colima, so the least machine that holds them is 197,461,121,434 bytes (4 GiB more, rounded up).
     expect(refusalWithNoOtherVm(team, 96, 197_461_121_434)).toBeUndefined();
     expect(refusalWithNoOtherVm(team, 96, 197_461_121_433)).toBe(
-      "the launch would hold 179.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, image_generation/images 50 GiB, colima 96 GiB), over the machine's 183.8999999994412 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 179.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, image_generation/images 50 GiB, colima 96 GiB), over the machine's 183.8999999994412 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
   });
 
@@ -8723,7 +9116,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
     const error = await u.supervisor.ensureOnline('greeter', u.main, u.sink).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(u.root, 'recipes', 'greeter.json')}: the launch would hold 9 GiB resident (tiny-model 1 GiB, colima 8 GiB), over the machine's 12.999999999068677 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+      `${join(u.root, 'recipes', 'greeter.json')}: the launch would hold 9 GiB resident (tiny-model 1 GiB, colima 8 GiB), over the machine's 12.999999999068677 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
     );
     expect(u.runtime.calls).toEqual([]);
     expect(u.modelServer.served).toEqual([]);
@@ -8754,7 +9147,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
     const error = await beside.supervisor.ensureOnline('greeter', beside.main, beside.sink).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(beside.root, 'recipes', 'greeter.json')}: the launch would hold 18 GiB resident (tiny-model 1 GiB, colima 9 GiB, other colima VMs 8 GiB), over the machine's 14 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+      `${join(beside.root, 'recipes', 'greeter.json')}: the launch would hold 18 GiB resident (tiny-model 1 GiB, colima 9 GiB, other colima VMs 8 GiB), over the machine's 14 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
     );
     expect(beside.runtime.calls).toEqual([]);
   });
@@ -8834,7 +9227,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
         'crew',
         'big',
         new ModuleRefused(
-          `${teamFile}: the launch would hold 19 GiB resident (tiny-model 1 GiB, big-model 2 GiB, colima 8 GiB, other colima VMs 8 GiB), over the machine's 22 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+          `${teamFile}: the launch would hold 19 GiB resident (tiny-model 1 GiB, big-model 2 GiB, colima 8 GiB, other colima VMs 8 GiB), over the machine's 22 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
         ),
       ),
     );
@@ -8963,7 +9356,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
         'crew',
         'big',
         new ModuleRefused(
-          `${teamFile}: the launch would hold 11 GiB resident (tiny-model 1 GiB, big-model 2 GiB, colima 8 GiB), over the machine's 14 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+          `${teamFile}: the launch would hold 11 GiB resident (tiny-model 1 GiB, big-model 2 GiB, colima 8 GiB), over the machine's 14 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
         ),
       ),
     );
@@ -9082,7 +9475,7 @@ describe('the launch memory rule (docs/plans/nonneural-3d-modeler.md R11; A11)',
         'crew',
         'mesher',
         new ModuleRefused(
-          `${teamFile}: the launch would hold 45.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 11 GiB, pack_test/mesh 12 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+          `${teamFile}: the launch would hold 45.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 11 GiB, pack_test/mesh 12 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
         ),
       ),
     );
@@ -9162,7 +9555,7 @@ describe("a launch granting a pack command awaits the runtime's readiness before
 
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(t.root, 'recipes', 'greeter.json')}: it grants pack_test/spec_write, and environment csg of pack pack_test has no built image: asha --install-module path=<the folder holding module pack_test> --yes builds it (docs/plans/nonneural-3d-modeler.md R4)`,
+      `${join(t.root, 'recipes', 'greeter.json')}: it grants pack_test/spec_write, and environment csg of pack pack_test has no built image: asha --install-module path=<the folder holding module pack_test> --yes builds it (docs/plans/archive/nonneural-3d-modeler.md R4)`,
     );
     expect(t.runtime.calls).toEqual(['ensureReady 4321', 'imagePresent asha-env-pack_test-csg']);
   });
@@ -9193,7 +9586,7 @@ describe("a launch granting a pack command awaits the runtime's readiness before
   });
 });
 
-describe("a launch waits for the boot's tree-module ensure (docs/plans/boot-module-ensure.md R2)", () => {
+describe("a launch waits for the boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md R2)", () => {
   const granting = { ...FIXTURE_RECIPE, messageTimeoutMs: 5_000 + TURN_OVERHEAD_MS, modules: ['fixture_tool/lookup'] };
 
   it('the module checks run only after the ensure settles, its progress among the launch events', async () => {
@@ -9230,7 +9623,7 @@ describe("a launch waits for the boot's tree-module ensure (docs/plans/boot-modu
     expect(asked).toEqual([['fixture_tool/lookup']]);
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(u.root, 'recipes', 'greeter.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/host-pack-auto-install.md R5)`,
+      `${join(u.root, 'recipes', 'greeter.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)`,
     );
     expect(u.runtime.calls).toEqual([]);
   });
@@ -9251,7 +9644,7 @@ describe("a launch waits for the boot's tree-module ensure (docs/plans/boot-modu
     expect(asked).toEqual([['fixture_tool/lookup']]);
     expect(error).toStrictEqual(
       new ModuleRefused(
-        `${join(u.root, 'recipes', 'greeter.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/host-pack-auto-install.md R5)`,
+        `${join(u.root, 'recipes', 'greeter.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)`,
       ),
     );
     // Refused before the runtime: nothing started.
@@ -9259,7 +9652,7 @@ describe("a launch waits for the boot's tree-module ensure (docs/plans/boot-modu
   });
 });
 
-describe('the licence agreement at every launch (docs/plans/licence-agreement.md R3; A2)', () => {
+describe('the licence agreement at every launch (docs/plans/archive/licence-agreement.md R3; A2)', () => {
   const NOT_AGREED_TAIL = ': launch from the portal or a terminal to agree, or add --accept-all-licenses';
   const recipeOf = (id: string, over: Record<string, unknown> = {}) =>
     JSON.stringify({ ...FIXTURE_RECIPE, id, description: `The ${id}.`, prompt: `you are the ${id}.`, ...over });
@@ -9552,7 +9945,7 @@ describe('the licence agreement at every launch (docs/plans/licence-agreement.md
     const error = await t.supervisor.prepareSpace(t.main, 'granter', t.sinks.solo).catch((e: unknown) => e);
     expect(error).toStrictEqual(
       new ModuleRefused(
-        `${join(t.root, 'recipes', 'granter.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/host-pack-auto-install.md R5)`,
+        `${join(t.root, 'recipes', 'granter.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)`,
       ),
     );
     expect([t.happened(), t.sinks.calls]).toEqual([
@@ -9764,7 +10157,7 @@ describe('the licence agreement at every launch (docs/plans/licence-agreement.md
         'pair',
         'looker',
         new ModuleRefused(
-          `${join(dir, 'looker.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/host-pack-auto-install.md R5)`,
+          `${join(dir, 'looker.json')}: it grants fixture_tool/lookup, and module fixture_tool is not installed: asha --install-module path=<the folder holding module fixture_tool> --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)`,
         ),
       ),
     );
@@ -9776,7 +10169,7 @@ describe('the licence agreement at every launch (docs/plans/licence-agreement.md
   });
 });
 
-describe("a laddered pack command at launch and at call (docs/plans/image-generation.md R4–R6; A2's launch half, A3, A4, A5's launch half)", () => {
+describe("a laddered pack command at launch and at call (docs/plans/archive/image-generation.md R4–R6; A2's launch half, A3, A4, A5's launch half)", () => {
   const G = 2 ** 30;
   const TEAM_SINK = {
     member: () => undefined,
@@ -10114,10 +10507,10 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
     // 4 + 8 + 33.9 + 15 = 60.9 GiB: 65,390,877,081.6 bytes, so 65,390,877,082 holds it and one byte less does not.
     expect(refusalWithNoOtherVm(team, 8, 65_390_877_082)).toBeUndefined();
     expect(refusalWithNoOtherVm(team, 8, 65_390_877_081)).toBe(
-      "the launch would hold 56.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, pack_test/o1 15 GiB, colima 8 GiB), over the machine's 60.89999999944121 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 56.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, pack_test/o1 15 GiB, colima 8 GiB), over the machine's 60.89999999944121 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
     expect(refusalWithNoOtherVm(team, 8, 48 * G)).toBe(
-      "the launch would hold 56.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, pack_test/o1 15 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)",
+      "the launch would hold 56.9 GiB resident (qwen3-8b-q4_k_m 14.9 GiB, qwen3-vl-8b-instruct-q4_k_m 19 GiB, pack_test/o1 15 GiB, colima 8 GiB), over the machine's 48 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)",
     );
     expect(refusalWithNoOtherVm(team, 96, 512 * G)).toBeUndefined();
   });
@@ -10239,7 +10632,7 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
           pipeline: 'big',
           needsGiB: 51,
           hasGiB: 47,
-          // The record carries the refusal's own detail (docs/plans/film-crew.md R33): a scripted agent is told only the reason.
+          // The record carries the refusal's own detail (docs/plans/archive/film-crew.md R33): a scripted agent is told only the reason.
           detail:
             "pipeline big needs 51 GiB resident; this launch has 47 GiB for it (60 GiB less the system's 4, colima's 8, tiny-model 1 GiB)",
         },
@@ -10420,7 +10813,7 @@ describe("a laddered pack command at launch and at call (docs/plans/image-genera
       },
     );
 
-  // docs/plans/film-crew.md R33, on a host environment's ladder (P3 (v) refused a container environment's rung, whose
+  // docs/plans/archive/film-crew.md R33, on a host environment's ladder (P3 (v) refused a container environment's rung, whose
   // budget is its own limits): the studio's figures, faked.
   it("a host rung is refused when another host environment's server holds its last rung over its floor, with the exact breakdown in the refusal and the log; one that fits beside it is admitted; and the first is admitted once that server has exited (film-crew R33)", async () => {
     const home = await mkdtemp(join(tmpdir(), 'asha-ladder-held-'));
@@ -10978,6 +11371,41 @@ describe('the model exchange the transcript gets (docs/plans/archive/inspectable
     expect(t.modelFetch.requests).toEqual([]);
   });
 
+  it("gives its conversation's thread to the exchange, and none when the conversation has none (chat step 11, R53)", async () => {
+    const recorded: ModelExchange[] = [];
+    const transcript: TranscriptSink = {
+      channelEvent: () => undefined,
+      conversationEnded: () => undefined,
+      modelExchange: (exchange) => recorded.push(exchange),
+      moduleCall: () => undefined,
+    };
+    const t = await setup(FIXTURE_RECIPE, { tools: [] }, { transcript });
+    t.connectOnStart();
+    await t.supervisor.ensureOnline('greeter', t.main, t.sink);
+    (t.supervisor as unknown as { props: { fetch: typeof fetch } }).props.fetch = llamaServer(() =>
+      sseResponse({ content: ['hello'] }),
+    ).fetch;
+    const chat = async (thread: string | undefined) => {
+      const input = t.main.postToConversation({
+        from: 'user-1',
+        kind: 'input',
+        text: 'hi',
+        ...(thread === undefined ? {} : { thread }),
+      });
+      const parent = { traceId: traceIdFor(input.conversation), spanId: 'c'.repeat(16) };
+      await t.supervisor.chat(t.token(), { messages: [{ role: 'user', content: 'hi' }], maxTokens: 8 }, parent, OPEN);
+      return input.conversation;
+    };
+    const threaded = await chat('week-42');
+    const plain = await chat(undefined);
+    await storeSettled();
+    expect(recorded.map((e) => [e.conversation, e.thread])).toEqual([
+      [threaded, 'week-42'],
+      [plain, undefined],
+    ]);
+    expect('thread' in present(recorded[1], 'the second exchange')).toBe(false);
+  });
+
   const IDS = {
     channel: 'main',
     conversation: 'm2',
@@ -11053,7 +11481,7 @@ describe('the model exchange the transcript gets (docs/plans/archive/inspectable
   });
 });
 
-describe('a model ladder at a launch (docs/plans/model-ladder.md R4, R5, R7, R8; A5, A7, A8)', () => {
+describe('a model ladder at a launch (docs/plans/archive/model-ladder.md R4, R5, R7, R8; A5, A7, A8)', () => {
   const RUNGS = [
     { model: 'big-model', peakGiB: 340, passed: true },
     { model: 'mid-model', peakGiB: 41, passed: true },
@@ -11258,7 +11686,7 @@ describe('a model ladder at a launch (docs/plans/model-ladder.md R4, R5, R7, R8;
     const error = await t.supervisor.ensureOnline('greeter', t.main, t.sink).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ModuleRefused);
     expect((error as Error).message).toBe(
-      `${join(t.root, 'recipes', 'greeter.json')}: it selects look_at, and its model mid-model pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
+      `${join(t.root, 'recipes', 'greeter.json')}: it selects look_at, and its model mid-model pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)`,
     );
     expect([t.runtime.starts, t.modelServer.served]).toEqual([[], []]);
   });
@@ -11403,7 +11831,7 @@ describe("a recipe's datasets key at launch (model-training-team R20)", () => {
     const DATASETS = { ...FIXTURE_RECIPE, datasets: true } as typeof FIXTURE_RECIPE;
     const model = await setup(DATASETS, { tools: [] });
     await expect(model.supervisor.ensureOnline('greeter', model.main, model.quiet)).rejects.toThrow(
-      'recipes/greeter.json: datasets is only for a recipe whose image says "scripted": true; image "greeter-image" does not: no model is offered the dataset routes (docs/plans/model-training-team.md R20)',
+      'recipes/greeter.json: datasets is only for a recipe whose image says "scripted": true; image "greeter-image" does not: no model is offered the dataset routes (docs/plans/archive/model-training-team.md R20)',
     );
     expect(model.runtime.starts).toEqual([]);
     const scripted = await setup(DATASETS, { tools: [], scripted: true });
@@ -11482,14 +11910,18 @@ describe('a folder task at launch (coding-agent R13, R14)', () => {
     };
     await t.supervisor.ensureOnline('greeter', t.main, t.quiet);
     expect(t.runtime.starts.map((s) => s.folder)).toEqual([{ memoryGiB: 2, cpus: 1 }]);
-    // The container's environment whole (coding-agent R6, A9): the daemon's own address and the run's token, and no
-    // model server's address, port or key.
+    // The container's environment whole (coding-agent R6, A9): the daemon's own address, the run's token and the host's
+    // time zone (time-zone.ts), and no model server's address, port or key.
     const start = present(t.runtime.starts[0], 't.runtime.starts[0]');
     // The token is the run's own, issued at random: 32 bytes of hex, the one the supervisor holds for this agent.
     const issued = present(start.env['ASHA_AGENT_TOKEN'], 'the token');
     expect(issued).toMatch(/^[0-9a-f]{64}$/);
     expect(t.supervisor.isAgentToken(issued)).toBe(true);
-    expect(start.env).toStrictEqual({ ASHA_URL: 'http://host.test:4321', ASHA_AGENT_TOKEN: issued });
+    expect(start.env).toStrictEqual({
+      ASHA_URL: 'http://host.test:4321',
+      ASHA_AGENT_TOKEN: issued,
+      TZ: new Intl.DateTimeFormat('en-US').resolvedOptions().timeZone,
+    });
     const container = start.name;
     // The welcome whole: the task beside the context size and the model's two silence bounds, the gateway's for an
     // entry naming neither (coding-agent R4), no chatTimeoutMs, and the recipe carrying the task too.
@@ -11757,7 +12189,7 @@ describe("a folder member's launch (coding-agent R10, R11, A10)", () => {
   });
 });
 
-// A data folder team's hold on its folder and its jobs' roots (docs/plans/model-training-team.md R21, A19's launch
+// A data folder team's hold on its folder and its jobs' roots (docs/plans/archive/model-training-team.md R21, A19's launch
 // half): given back once its launch has settled and its last member is gone, and once only; the root job for its team's
 // own pack's jobs alone.
 

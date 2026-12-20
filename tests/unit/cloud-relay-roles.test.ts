@@ -88,6 +88,7 @@ describe("a frame of a kind the session's role may not send (R20; A9)", () => {
           published.push({ kind: kind.kind, event });
           return true;
         },
+        waiting: () => 0,
         remove: () => {
           calls.push(`remove ${lane.channel}`);
         },

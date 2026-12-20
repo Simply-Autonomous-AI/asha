@@ -57,7 +57,7 @@ const REALTIME_HOST = /^[a-z0-9]{1,64}\.appsync-realtime-api\.us-west-2\.amazona
 /**
  * Each stage's data bucket's virtual-hosted name in `us-west-2`, in the shape infra gives it: `sa-<stage>-data-` and the
  * company's AWS account, 12 digits. The account is not in this source (the public export holds none,
- * docs/plans/oss-release.md R9): the mint names the whole host, and this shape only refuses a name of another stage,
+ * docs/plans/archive/oss-release.md R9): the mint names the whole host, and this shape only refuses a name of another stage,
  * another region or another family. Matches `"sa-beta-data-123456789012.s3.us-west-2.amazonaws.com"` for beta; rejects
  * it for prod, and `"sa-beta-data-12345678901.s3.us-west-2.amazonaws.com"`.
  */

@@ -14,6 +14,8 @@ import { createRequire } from 'node:module';
 import type { IncomingMessage } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 
+import { taken } from './publish-taken.js';
+
 /** The part of `ws`'s WebSocket this stand-in uses. */
 interface ServerSocket {
   send(text: string): void;
@@ -69,6 +71,8 @@ export class LoopbackAppSync {
   private readonly held = new Map<Socket, { readonly end: Socket['end']; readonly destroy: Socket['destroy'] }>();
   /** The `Authorization` each connection's handshake carried in its `header-` subprotocol. */
   readonly authorizations: string[] = [];
+  /** Told of each event published and each subscription taken, as it comes: what a test waits on, never the clock. */
+  private readonly listeners = new Set<() => void>();
 
   private constructor(private readonly server: Server) {
     server.on('connection', (socket, request) => {
@@ -128,6 +132,7 @@ export class LoopbackAppSync {
     else if (type === 'subscribe') {
       this.subscriptions.set(String(message['channel']), { socket, id });
       socket.send(JSON.stringify({ type: 'subscribe_success', id }));
+      this.tell();
     } else if (type === 'unsubscribe') {
       [...this.subscriptions]
         .filter(([, held]) => held.id === id)
@@ -137,9 +142,23 @@ export class LoopbackAppSync {
       const channel = String(message['channel']);
       const events = (message['events'] as readonly unknown[]).map(String);
       this.published.push(...events.map((event) => ({ channel, event })));
-      const successful = events.map((_event, index) => ({ identifier: `${id}-${String(index)}`, index }));
-      socket.send(JSON.stringify({ type: 'publish_success', id, successful, failed: [] }));
+      socket.send(JSON.stringify({ type: 'publish_success', id, successful: taken(message), failed: [] }));
+      this.tell();
     }
+  }
+
+  private tell(): void {
+    [...this.listeners].forEach((listener) => {
+      listener();
+    });
+  }
+
+  /** `listener` told after each publish and each subscription, until the returned function is called. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /** Whether a connection holds a subscription to `channel`. */

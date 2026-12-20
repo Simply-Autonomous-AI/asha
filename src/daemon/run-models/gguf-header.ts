@@ -1,4 +1,4 @@
-// A GGUF file's header metadata, read with no tensor data (docs/plans/model-training-team.md R33 (4), (5)): the fields
+// A GGUF file's header metadata, read with no tensor data (docs/plans/archive/model-training-team.md R33 (4), (5)): the fields
 // by which the daemon checks that a run's file is its base's — the architecture, its block count and embedding length,
 // the file type, the count of the tokenizer's tokens — and the sha256 of the chat template the file embeds. At most
 // GGUF_HEADER_MAX_BYTES of metadata are read, within the caller's bound; the tensor infos and data that follow are never

@@ -166,7 +166,7 @@ describe('what the unit suite leaves out for the platform (D277)', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('uses each key of MACOS_ONLY in a shipped test but the two only internal tests use (D277 names each, and they are used: tests/unit/host-platform-tree.test.ts)', () => {
+  it('uses each key of MACOS_ONLY in a shipped test but those only internal tests use (D277 names each, and they are used: tests/unit/host-platform-tree.test.ts)', () => {
     const sources = sourcesOfOthers()
       .filter(({ file }) => shipsPublicly(`tests/unit/${file}`))
       .map(({ text }) => text)

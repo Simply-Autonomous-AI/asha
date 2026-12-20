@@ -1,4 +1,4 @@
-// A TeamPack `container` environment's image (docs/plans/nonneural-3d-modeler.md R5): the environment's tag is computed from
+// A TeamPack `container` environment's image (docs/plans/archive/nonneural-3d-modeler.md R5): the environment's tag is computed from
 // the lock, the wheels' declared hashes and the pack's checks/ — before any download — so an install skips the
 // download and the build when colima already holds the tag (R2 (c), the gate's network-free install); and a build
 // installs the downloaded wheels with --no-index, reaching no network (the base image's own build aside, which the

@@ -1,4 +1,4 @@
-// The egress proxy's control channel (docs/plans/extension-modules.md R6 (e)), which main.ts serves on this process's
+// The egress proxy's control channel (docs/plans/archive/extension-modules.md R6 (e)), which main.ts serves on this process's
 // standard streams. The daemon drives the proxy over stdin, one JSON line per order:
 //
 //   {"op":"listen","address":"<its address on a module network>","module":"<id>","hosts":[...]}

@@ -9,15 +9,17 @@
 // it came (a slow kind never holds up another), handed on when its kind's bucket next has a token, and the `last`
 // kind, the sender's last word, only once every frame held before it was handed on. Kinds that depend on each other
 // (`together`: an `inf_req` and its own `inf_part` pieces and `inf_cancel`) wait as one line in the order they came, so
-// none overtakes a held one it depends on (the review .qa/reviews/2026-12-06-short-review-receivers-hold.md M1). At
-// most `holdLimit` frames of a kind wait; one more is a sender past any rate, and `flooded` ends the session, which logs
-// why. A frame whose handing on throws stops the hold and is `failed`: the receiver logs it and ends the session (L5).
+// none overtakes a held one it depends on (the review .qa/reviews/2026-12-06-short-review-receivers-hold.md M1). The kinds
+// of one registry group (`FrameKind.group`: `ch_action` with `api_req` and `api_cancel`, the Part 2 list S1) are one
+// bucket in `KindRates`, one count here and one line, in the order they came. At most `holdLimit` frames of a kind, or of
+// a group, wait; one more is a sender past any rate, and `flooded` ends the session, which logs why. A frame whose
+// handing on throws stops the hold and is `failed`: the receiver logs it and ends the session (L5).
 //
 // The host's receive side of tab frames (`relay-sessions.ts`) and the connector's of host frames
 // (`../../connector/session.ts`) each keep one per session; the website's `Session` does the same (web `1812be7`).
 
 import type { Schedule } from '../refusal-log/index.js';
-import { holdLimit, type FrameKind, type KindRates } from './relay-frames.js';
+import { bucketOf, holdLimit, type FrameKind, type KindRates } from './relay-frames.js';
 
 export interface RateHoldDeps<T> {
   readonly now: () => number;
@@ -30,12 +32,21 @@ export interface RateHoldDeps<T> {
   readonly last?: string;
   /** Kinds that wait as one, in the order they came: a frame of a group waits while an earlier one of it is held. */
   readonly together?: readonly (readonly string[])[];
+  /**
+   * What a frame that must wait keeps of itself, a smaller form of the same type (never called for one handed on at once):
+   * a request whose body would cost many times its bytes as objects waits as its text. `restore` makes it whole again.
+   */
+  readonly keep?: (frame: T) => T;
+  /** A kept frame as it was, when its turn has come, just before `deliver`; a throw is a failure as `deliver`'s is. */
+  readonly restore?: (frame: T) => T;
   /** A frame whose turn has come, in order. */
   readonly deliver: (frame: T, kind: FrameKind) => void;
   /** One more of `kind` than `limit` waiting: the receiver ends the session and logs why. */
   readonly flooded: (kind: FrameKind, limit: number) => void;
   /** `deliver` threw for a frame of `kind`: the hold has stopped; the receiver logs it and ends the session. */
   readonly failed: (kind: FrameKind, error: unknown) => void;
+  /** A frame of `kind` now waits its turn, `waiting` of its kind (or its registry group) with it: the receiver logs it. */
+  readonly held?: (frame: T, kind: FrameKind, waiting: number) => void;
 }
 
 interface Held<T> {
@@ -46,9 +57,9 @@ interface Held<T> {
 /** One session's frames waiting for their kinds' turns. */
 export class RateHold<T> {
   private held: Held<T>[] = [];
-  /** Held frames of each kind: the bound. */
+  /** Held frames of each kind, or of each registry group: the bound. */
   private readonly heldOf = new Map<string, number>();
-  /** Held frames of each line, a kind or its `together` group: the order. */
+  /** Held frames of each line, a kind or its `together` group or its registry group: the order. */
   private readonly heldIn = new Map<string, number>();
   private readonly lineOf = new Map<string, string>();
   private cancelRelease: (() => void) | undefined;
@@ -76,7 +87,7 @@ export class RateHold<T> {
    */
   take(kind: FrameKind, frame: T): void {
     if (this.stopped) return;
-    const waiting = this.heldOf.get(kind.kind) ?? 0;
+    const waiting = this.heldOf.get(bucketOf(kind)) ?? 0;
     const line = this.line(kind);
     if (
       (this.heldIn.get(line) ?? 0) === 0 &&
@@ -92,10 +103,30 @@ export class RateHold<T> {
       this.deps.flooded(kind, limit);
       return;
     }
-    this.held.push({ kind, frame });
-    this.heldOf.set(kind.kind, waiting + 1);
+    const kept = this.kept(frame, kind);
+    if (kept === undefined) return;
+    this.held.push({ kind, frame: kept.frame });
+    this.heldOf.set(bucketOf(kind), waiting + 1);
     this.heldIn.set(line, (this.heldIn.get(line) ?? 0) + 1);
+    this.deps.held?.(frame, kind, waiting + 1);
     this.releaseLater();
+  }
+
+  /**
+   * Takes out the held frames `wanted` names (it is given each as it is kept) and returns them, in the order they waited:
+   * a request whose cancel came. They count no more against the bound, and their line goes on without them.
+   */
+  drop(wanted: (frame: T) => boolean): T[] {
+    if (this.stopped) return [];
+    const gone = this.held.filter((each) => wanted(each.frame));
+    if (gone.length === 0) return [];
+    this.held = this.held.filter((each) => !gone.includes(each));
+    gone.forEach(({ kind }) => {
+      this.heldOf.set(bucketOf(kind), (this.heldOf.get(bucketOf(kind)) ?? 1) - 1);
+      this.heldIn.set(this.line(kind), (this.heldIn.get(this.line(kind)) ?? 1) - 1);
+    });
+    this.releaseLater();
+    return gone.map((each) => each.frame);
   }
 
   /** The session ended: nothing more is handed on, and the timer is cancelled. */
@@ -108,15 +139,29 @@ export class RateHold<T> {
     this.cancelRelease = undefined;
   }
 
-  /** A kind's line: its `together` group, or the kind itself. */
+  /** A kind's line: its `together` group, or its registry group, or the kind itself. */
   private line(kind: FrameKind): string {
-    return this.lineOf.get(kind.kind) ?? kind.kind;
+    return this.lineOf.get(kind.kind) ?? bucketOf(kind);
   }
 
-  /** Hands a frame on; a throw stops the hold and is the receiver's to log, never a timer's uncaught exception (L5). */
-  private hand(frame: T, kind: FrameKind): void {
+  /** What a frame keeps while it waits: itself, or what `keep` makes of it. Undefined when `keep` threw: the hold has failed. */
+  private kept(frame: T, kind: FrameKind): { readonly frame: T } | undefined {
     try {
-      this.deps.deliver(frame, kind);
+      return { frame: this.deps.keep === undefined ? frame : this.deps.keep(frame) };
+    } catch (error) {
+      this.stop();
+      this.deps.failed(kind, error);
+      return undefined;
+    }
+  }
+
+  /**
+   * Hands a frame on, restored first when it waited; a throw stops the hold and is the receiver's to log, never a timer's
+   * uncaught exception (L5).
+   */
+  private hand(frame: T, kind: FrameKind, waited = false): void {
+    try {
+      this.deps.deliver(waited && this.deps.restore !== undefined ? this.deps.restore(frame) : frame, kind);
     } catch (error) {
       this.stop();
       this.deps.failed(kind, error);
@@ -150,10 +195,10 @@ export class RateHold<T> {
     }
     const [due] = this.held.splice(at, 1);
     if (due === undefined) throw new Error('a held frame was not where its place said');
-    this.heldOf.set(due.kind.kind, (this.heldOf.get(due.kind.kind) ?? 1) - 1);
+    this.heldOf.set(bucketOf(due.kind), (this.heldOf.get(bucketOf(due.kind)) ?? 1) - 1);
     const line = this.line(due.kind);
     this.heldIn.set(line, (this.heldIn.get(line) ?? 1) - 1);
-    this.hand(due.frame, due.kind);
+    this.hand(due.frame, due.kind, true);
     this.release();
   }
 

@@ -1,4 +1,4 @@
-// What an application's image uploaded from the website shares on the host (docs/plans/applications.md, "Uploads from
+// What an application's image uploaded from the website shares on the host (docs/plans/archive/applications.md, "Uploads from
 // the website", R80 to R82; the web repository's plan direct-uploads.md as amended 2026-12-09, `amend-sdk`): the file's
 // description read with its exact checks, the image signature, the post's bound and a size in words; and, through the
 // relay with the world's fake fetch route and GET, an image's `up_s3` answered from the session's queue, refused while
@@ -18,15 +18,18 @@ import {
   sizeWords,
   UPLOAD_CALL_MS,
   uploadCallMs,
+  type DaemonRefused,
+  uploadRefusedWords,
   type UploadsControl,
 } from '../../src/daemon/cloud/app-uploads.js';
 import { readUpS3 } from '../../src/daemon/cloud/app-uploads-s3.js';
 import { readTabFrame } from '../../src/daemon/cloud/relay-frames.js';
 import type { AppsResponse } from '../../src/shared/protocol.js';
-import { world, type World } from '../helpers/channel-relay-world.js';
+import { message, SECRET, world, type World } from '../helpers/channel-relay-world.js';
 
 const UPLOAD_ID = '0123456789abcdef0123456789abcdef';
 const APP = 'image-generation';
+const CHANNEL = 'app-image-generation';
 const BUCKET = 'sa-beta-data-123456789012.s3.us-west-2.amazonaws.com';
 
 function fail(why: string): never {
@@ -44,7 +47,7 @@ function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** The daemon over loopback: one ready application, and each space and upload it was asked for, with the bytes. */
+/** The daemon over loopback: one ready application, and each upload it was sent, with the bytes. */
 class FakeControl implements Pick<AppsControl, 'apps'>, UploadsControl {
   readonly calls: string[] = [];
   readonly bytes: Buffer[] = [];
@@ -71,14 +74,6 @@ class FakeControl implements Pick<AppsControl, 'apps'>, UploadsControl {
     });
   }
 
-  space(
-    channel: string,
-    boundMs: number,
-  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
-    this.calls.push(`space ${channel} ${String(boundMs)}`);
-    return Promise.resolve({ ok: true });
-  }
-
   async upload(
     channel: string,
     user: string,
@@ -89,7 +84,7 @@ class FakeControl implements Pick<AppsControl, 'apps'>, UploadsControl {
       readonly bytes: () => AsyncIterable<Uint8Array>;
     },
     boundMs: number,
-  ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }> {
+  ): Promise<{ readonly ok: true; readonly upload: string } | DaemonRefused> {
     this.calls.push(`upload ${channel} ${user} ${file.name} ${String(file.size)} ${file.sha256} ${String(boundMs)}`);
     const chunks: Buffer[] = [];
     for await (const chunk of file.bytes()) chunks.push(Buffer.from(chunk));
@@ -109,6 +104,17 @@ describe('what an upload shares on the host (R80, R81)', () => {
       '1000.0 MB',
       '1.00 GB',
       '1.27 GB',
+    ]);
+  });
+
+  it('says a refusal of the daemon in a sentence to act on: its own words where they are one, else where to look', () => {
+    const words = (reason: string): string => uploadRefusedWords({ ok: false, reason, detail: 'the detail' });
+    expect(['space_bytes', 'too_many_uploads', 'holds_asha_secret'].map(words)).toEqual(
+      Array.from({ length: 3 }, () => 'the detail'),
+    );
+    expect(['stopping', 'copy_failed'].map(words)).toEqual([
+      'The server is stopping. Attach the image again once it has started.',
+      'The server could not take the image (copy_failed). Its log says why.',
     ]);
   });
 
@@ -158,18 +164,19 @@ describe("a say with the session's upload (R82)", () => {
       sha256: sha256(file),
     });
     w.relay.heard(sid);
-    w.relay.frame(sid, { kind: 'up_s3', up: up ?? fail('the ready did not read') });
+    w.relay.frame(sid, { kind: 'up_s3', up: up ?? fail('the ready did not read') }, 0);
     for (let turn = 0; turn < 20; turn += 1) await w.clock.advance(0);
   }
 
   /** The relay with an application and the direct path, its settings changed first by `change`, and two owner sessions. */
   async function setUp(change: (settings: ChannelSettings) => ChannelSettings = (same) => same): Promise<void> {
     w = world();
+    // The application's own channel, its team's entry on it.
+    w.daemon.agents = [{ handle: 'hewo-1', channel: CHANNEL, recipe: 'director', image: 'i' }];
     control = new FakeControl();
     w.applications = {
       control: {
         apps: (boundMs) => control.apps(boundMs),
-        space: (channel, boundMs) => control.space(channel, boundMs),
         upload: (channel, user, file, boundMs) => control.upload(channel, user, file, boundMs),
         appRun: () => Promise.reject(new Error('no run in these tests')),
         file: () => Promise.reject(new Error('no file in these tests')),
@@ -242,16 +249,22 @@ describe("a say with the session's upload (R82)", () => {
     ]);
   });
 
-  it("answers the upload from the session's queue, and carries its id as attachments once", async () => {
+  it("answers the upload from the session's queue, and carries its id as attachments with every message that names it", async () => {
     await upload('s1', 'u1');
     expect(w.frames('s1', 'app_res')).toEqual([
       { k: 'app_res', rid: 'u1', ok: true, upload: UPLOAD_ID, name: 'mug.png' },
     ]);
-    await w.act('s1', 7, { a: 'say', channel: 'chat', text: 'make it red', to: 'hewo-1', upload: UPLOAD_ID });
-    await w.act('s1', 8, { a: 'say', channel: 'chat', text: 'again', to: 'hewo-1', upload: UPLOAD_ID });
-    expect(w.daemon.bodies).toEqual([
-      { channel: 'chat', user: 'local-user', message: 'make it red', to: 'hewo-1', attachments: UPLOAD_ID },
-    ]);
+    await w.act('s1', 7, { a: 'say', channel: CHANNEL, text: 'make it red', to: 'hewo-1', upload: UPLOAD_ID });
+    await w.act('s1', 8, { a: 'say', channel: CHANNEL, text: 'now blue', to: 'hewo-1', upload: UPLOAD_ID });
+    expect(w.daemon.bodies).toEqual(
+      ['make it red', 'now blue'].map((message) => ({
+        channel: CHANNEL,
+        user: 'local-user',
+        message,
+        to: 'hewo-1',
+        attachments: UPLOAD_ID,
+      })),
+    );
   });
 
   it('answers an upload whose session ended to the session that sends its ready again, each answer logged as queued (upload-10mb-failure; R25)', async () => {
@@ -284,26 +297,138 @@ describe("a say with the session's upload (R82)", () => {
     ]);
   });
 
-  it("refuses an unknown id and another session's id as bad frames, counted", async () => {
+  // The live session drops and reconnects in ordinary use: one may come between the attach and Generate.
+  it('carries an upload an earlier session of the same person finished (R82 as amended 2026-12-11)', async () => {
     await upload('s1', 'u1');
-    await w.act('s1', 7, { a: 'say', channel: 'chat', text: 'x', to: 'hewo-1', upload: 'f'.repeat(32) });
-    await w.act('s2', 8, { a: 'say', channel: 'chat', text: 'x', to: 'hewo-1', upload: UPLOAD_ID });
-    expect(w.daemon.bodies).toEqual([]);
+    w.relay.closed('s1');
+    w.open('s3', { role: 'owner', cal: 'cal-s1' });
+    w.relay.heard('s3');
+    await w.act('s3', 1, { a: 'say', channel: CHANNEL, text: 'make it red', to: 'hewo-1', upload: UPLOAD_ID });
+    expect(w.daemon.bodies).toEqual([
+      { channel: CHANNEL, user: 'local-user', message: 'make it red', to: 'hewo-1', attachments: UPLOAD_ID },
+    ]);
+  });
+
+  const GONE = { k: 'ch_reply', ok: false, why: 'refused', detail: 'upload_gone' };
+
+  it.each([
+    [
+      'the daemon no longer holds the image',
+      { ok: false, detail: 'upload_gone' },
+      { why: 'refused', detail: 'upload_gone' },
+    ],
+    ['the daemon refuses it otherwise', { ok: false, detail: 'status 503' }, { why: 'refused', detail: 'status 503' }],
+    ['the daemon cannot be reached', { ok: false, error: new Error('ECONNREFUSED') }, { why: 'failed' }],
+    ['its stream ends before it is posted', { ok: true }, { why: 'failed' }],
+  ] as const)('answers a say when %s', async (_name, end, reply) => {
+    await upload('s1', 'u1');
+    await w.act('s1', 7, { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1', upload: UPLOAD_ID });
+    w.daemon.posts[0]?.onEnd(end);
+    await w.clock.advance(1_000);
+    expect(w.frames('s1', 'ch_reply')).toEqual([{ k: 'ch_reply', id: 7, ok: false, ...reply }]);
+  });
+
+  // The website waits 10 s for an answer, and the file is copied into the team's space before the message is posted.
+  it('answers a say as taken at 7 s while its file is still copied, once: posted after it, or not, which its channel is told and the log', async () => {
+    await upload('s1', 'u1');
+    await w.act('s1', 6, { a: 'subscribe', channel: CHANNEL, details: false });
+    await w.clock.advance(1_000);
+    const before = w.frames('s1', 'ch_reply').length;
+    const say = { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1', upload: UPLOAD_ID } as const;
+    await w.act('s1', 7, say);
+    await w.act('s1', 8, say);
+    await w.clock.advance(6_999);
+    expect(w.frames('s1', 'ch_reply').slice(before)).toEqual([]);
+    await w.clock.advance(1_001);
+    const taken = [7, 8].map((id) => ({ k: 'ch_reply', id, ok: true }));
+    expect(w.frames('s1', 'ch_reply').slice(before)).toEqual(taken);
+    w.daemon.posts[0]?.onEvent({
+      type: 'posted',
+      message: message({ channel: CHANNEL }) as never,
+      working: ['hewo-1'],
+    });
+    w.daemon.posts[1]?.onEvent({ type: 'error', reason: 'attachment_failed', detail: `the disk is full ${SECRET}` });
+    w.daemon.posts[1]?.onEnd({ ok: true });
+    await w.clock.advance(1_000);
+    expect(w.frames('s1', 'ch_reply').slice(before)).toEqual(taken);
+    expect(w.frames('s1', 'ch_event').map((each) => JSON.parse(String(each['body'])) as unknown)).toEqual([
+      { type: 'error', reason: 'attachment_failed', detail: 'your message was not sent: the disk is full [redacted]' },
+    ]);
+    expect(w.logger.entries.filter((each) => each.event === 'cloud.channel_post_failed')).toEqual([
+      {
+        level: 'error',
+        event: 'cloud.channel_post_failed',
+        fields: { action: 'say', error: new Error('a message answered as taken was not sent: attachment_failed') },
+      },
+    ]);
+  });
+
+  it.each([
+    ['posted', [], { type: 'posted', message: message({ channel: CHANNEL }) as never, working: ['hewo-1'] }],
+    [
+      'refused',
+      ['a message answered as taken was not sent: attachment_failed'],
+      { type: 'error', reason: 'attachment_failed', detail: 'the disk is full' },
+    ],
+  ] as const)(
+    'goes on with a message answered as taken when its session closes, until it is %s; one not yet answered is hung up on',
+    async (_name, said, event) => {
+      await upload('s1', 'u1');
+      const say = { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1', upload: UPLOAD_ID } as const;
+      await w.act('s1', 7, say);
+      await w.clock.advance(7_000);
+      await w.act('s1', 8, say);
+      w.relay.closed('s1');
+      expect(w.daemon.posts.map((post) => post.open)).toEqual([true, false]);
+      w.daemon.posts[0]?.onEvent(event);
+      expect(w.daemon.posts.map((post) => post.open)).toEqual([false, false]);
+      const failed = w.logger.entries.filter((each) => each.event === 'cloud.channel_post_failed');
+      expect(failed.map((each) => (each.fields['error'] as Error).message)).toEqual(said);
+    },
+  );
+
+  it('answers a say its stream refuses before it is posted, and one that says nothing for 10 minutes, once each', async () => {
+    await w.act('s1', 7, { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1' });
+    w.daemon.posts[0]?.onEvent({ type: 'error', reason: 'unknown_handle', detail: 'no agent "hewo-1"' });
+    w.daemon.posts[0]?.onEnd({ ok: true });
+    await w.clock.advance(1_000);
+    await w.act('s1', 9, { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1' });
+    w.daemon.posts[1]?.onEvent({ type: 'error', reason: 'not_awaiting', detail: 'no question waits' });
+    await w.clock.advance(1_000);
+    w.relay.heard('s1');
+    await w.act('s1', 8, { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1' });
+    for (let spent = 0; spent < 600_000; spent += 20_000) {
+      w.relay.heard('s1');
+      await w.clock.advance(20_000);
+    }
+    expect(w.frames('s1', 'ch_reply')).toEqual([
+      { k: 'ch_reply', id: 7, ok: false, why: 'refused', detail: 'unknown_handle' },
+      { k: 'ch_reply', id: 9, ok: false, why: 'not_awaiting' },
+      { k: 'ch_reply', id: 8, ok: false, why: 'failed' },
+    ]);
+  });
+
+  // Whether an id is this person's, for this channel and still kept is the daemon's to say (applications R81a): it answers
+  // `upload_gone`, as above. An operator never uploads, so one that names an upload is refused here.
+  it("refuses an operator's say that names an upload, counted and answered, the daemon never asked", async () => {
+    await upload('s1', 'u1');
+    w.open('op', { role: 'operator', cal: 'b'.repeat(40) });
+    w.relay.heard('op');
+    await w.act('op', 7, { a: 'say', channel: CHANNEL, text: 'x', to: 'hewo-1', upload: UPLOAD_ID });
+    expect([w.daemon.bodies, w.frames('op', 'ch_reply')]).toEqual([[], [{ ...GONE, id: 7 }]]);
     expect(
-      w.logger.entries.filter(
-        (each) => each.event === 'cloud.channel_dropped' && each.fields['reason'] === 'bad-upload',
-      ),
-    ).toHaveLength(2);
+      w.logger.entries.filter((each) => each.event === 'cloud.channel_dropped').map((each) => each.fields['reason']),
+    ).toEqual(['bad-upload']);
   });
 
   it('reads a say with an upload of the daemon id form, and drops one of any other form', () => {
     const say = (upload: unknown): unknown =>
       readTabFrame(
-        Buffer.from(JSON.stringify({ k: 'ch_action', id: 1, a: 'say', channel: 'chat', text: 'x', upload })),
+        Buffer.from(JSON.stringify({ k: 'ch_action', id: 1, a: 'say', channel: CHANNEL, text: 'x', upload })),
       );
     expect(say(UPLOAD_ID)).toMatchObject({
       ok: true,
-      frame: { kind: 'ch_action', id: 1, action: { a: 'say', channel: 'chat', text: 'x', upload: UPLOAD_ID } },
+      frame: { kind: 'ch_action', id: 1, action: { a: 'say', channel: CHANNEL, text: 'x', upload: UPLOAD_ID } },
     });
     expect(say('X'.repeat(32))).toEqual({ ok: false, why: 'malformed' });
     expect(say(1)).toEqual({ ok: false, why: 'malformed' });

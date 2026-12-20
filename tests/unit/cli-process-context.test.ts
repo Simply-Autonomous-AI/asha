@@ -2,7 +2,7 @@
 // R1-COVERAGE-002): what main.ts wires — the daemon's spawn, the ps read, the portal's opener, and every value runCli
 // is given — each driven against a fake process and fake child processes, its exact calls asserted.
 
-import type { ExecFileException, SpawnOptions } from 'node:child_process';
+import { execFile, spawn, type ExecFileException, type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { fstatSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
@@ -15,9 +15,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pathExists } from '../../src/cli/interactive.js';
 import {
   cliContext,
+  commandRunner,
   portalOpener,
   processCommandReader,
   serverSpawner,
+  terminalRunner,
   type CliAdapters,
   type CliProcess,
 } from '../../src/cli/process-context.js';
@@ -212,6 +214,72 @@ describe('portalOpener: macOS open, given only the path', () => {
   });
 });
 
+// What the service's commands run launchctl, brew and sudo through (docs/plans/archive/persistent-macos.md R7), over real
+// processes but for the ends a real one cannot be driven to at once.
+describe('commandRunner: a command to its end, bounded', () => {
+  const run = commandRunner(execFile);
+
+  it('gives its exit code and all it printed, a failing one as data', async () => {
+    expect(await run('/bin/sh', ['-c', 'echo out; echo err >&2'], 10_000)).toEqual({
+      code: 0,
+      stdout: 'out\n',
+      stderr: 'err\n',
+    });
+    expect(await run('/bin/sh', ['-c', 'echo no >&2; exit 113'], 10_000)).toEqual({
+      code: 113,
+      stdout: '',
+      stderr: 'no\n',
+    });
+  });
+
+  it('rejects for one that cannot start, and one killed at its bound, naming it', async () => {
+    await expect(run('/no/such', ['a'], 10_000)).rejects.toThrow('/no/such a failed: spawn /no/such ENOENT');
+    await expect(run('/bin/sleep', ['30'], 50)).rejects.toThrow('/bin/sleep 30 failed: timed out after 50 ms');
+  });
+});
+
+describe('terminalRunner: a command that may ask the person something, bounded', () => {
+  const run = terminalRunner(spawn);
+
+  it('gives its exit code, and hands it its input whole', async () => {
+    const file = join(await mkdtemp(join(tmpdir(), 'asha-cli-terminal-')), 'a b');
+    const text = `${'x'.repeat(200_000)}\n`;
+    expect(await run('/bin/sh', ['-c', 'umask 022 && /bin/cat >"$0"', file], 10_000, { input: text })).toBe(0);
+    expect([await readFile(file, 'utf8'), (await stat(file)).mode & 0o777]).toEqual([text, 0o644]);
+  });
+
+  it('gives the exit code of one that ended without reading its input', async () => {
+    expect(await run('/bin/sh', ['-c', 'exit 1'], 10_000, { input: 'x'.repeat(200_000) })).toBe(1);
+  });
+
+  it('lets a command with no input have the terminal’s own, and its errors, never its output', async () => {
+    const child = new Child(9);
+    const { calls, spawn: recorded } = recordingSpawn(child);
+    const code = terminalRunner(recorded)('/usr/bin/sudo', ['x'], 10_000);
+    child.emit('exit', 3, null);
+    expect(await code).toBe(3);
+    expect(calls).toEqual([
+      { command: '/usr/bin/sudo', args: ['x'], options: { stdio: ['inherit', 'ignore', 'inherit'] } },
+    ]);
+  });
+
+  it('rejects for one that cannot start, one ended by a signal, and one past its bound, which it kills', async () => {
+    await expect(run('/no/such', [], 10_000)).rejects.toThrow('spawn /no/such ENOENT');
+    await expect(run('/bin/sh', ['-c', 'kill -9 $$'], 10_000)).rejects.toThrow('/bin/sh was ended by SIGKILL');
+    const child = new Child(9);
+    await expect(terminalRunner(recordingSpawn(child).spawn)('/usr/bin/sudo', [], 20)).rejects.toThrow(
+      '/usr/bin/sudo timed out after 20 ms',
+    );
+    expect(child.calls).toEqual(['kill SIGKILL']);
+  });
+
+  it('one that waits for a person is told of at its bound, never killed, and gives its own exit code', async () => {
+    const late: string[] = [];
+    const code = await run('/bin/sh', ['-c', 'sleep 0.3; exit 4'], 50, { late: () => late.push('late') });
+    expect([code, late]).toEqual([4, ['late']]);
+  });
+});
+
 describe('cliContext: what runCli is given by this process', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -308,6 +376,17 @@ describe('cliContext: what runCli is given by this process', () => {
       homeDir: homedir(),
     });
     expect(cliContext(proc, { self: '/asha/main.js', root }, adapters(false)).input.isTerminal).toBe(false);
+  });
+
+  it('gives the service the system’s own launchd folder and domain, this user, and SIGUSR2', async () => {
+    const root = await builtRoot('1.0.0');
+    const { proc, listeners } = fakeProcess({ stdout: false, stderr: false });
+    const { service } = cliContext(proc, { self: '/asha/main.js', root }, adapters(false));
+    const { uid, username, homedir: folder } = userInfo();
+    expect([service.domain, service.plistDir]).toEqual(['system', '/Library/LaunchDaemons']);
+    expect(service.user()).toMatchObject({ uid, username, homedir: folder });
+    service.restartSignal(() => undefined)();
+    expect(listeners.map((each) => each.event)).toEqual(['on SIGUSR2', 'off SIGUSR2']);
   });
 
   it("reads stdin's lines through readLines, only once a command asks for them", async () => {

@@ -1,4 +1,4 @@
-# The model training team's scripted director (docs/plans/model-training-team.md R12, R25; its build notes "The
+# The model training team's scripted director (docs/plans/archive/model-training-team.md R12, R25; its build notes "The
 # director"): it consults no model, starts every job, holds the ledger and decides from numbers. Until step 5's item 2
 # builds the director's turns, src/main.ts refuses every delivery by name, and no recipe names this image.
 #

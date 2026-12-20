@@ -1,4 +1,4 @@
-// Installing and removing the decision model (docs/plans/decider-tool.md R15, R15b): the summary and the `yes`
+// Installing and removing the decision model (docs/plans/archive/decider-tool.md R15, R15b): the summary and the `yes`
 // question before anything runs, every part staged and promoted by one rename under the model cache's lock, a race's
 // promotion kept, a failing step leaving the promoted parts in place, and a removal that renames-then-deletes and
 // names what it freed.

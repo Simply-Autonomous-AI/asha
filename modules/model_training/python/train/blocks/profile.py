@@ -1,4 +1,4 @@
-# A base's profile as a block reads it (docs/plans/model-training-team.md R9, R37; its build notes "A base's profile"):
+# A base's profile as a block reads it (docs/plans/archive/model-training-team.md R9, R37; its build notes "A base's profile"):
 # `bases/<id>.json` of the pack, the file the director also reads. `score` reads its `toolCall` and `stop`, which say how
 # a reply's calls are read; `validate-evals` reads its `servedAs`. A block never guesses a profile: a base with no file,
 # one that is not JSON, or one without the fields asked for fails the job naming the base and the field. It also reads

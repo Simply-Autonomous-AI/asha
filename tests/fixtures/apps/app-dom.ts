@@ -1,88 +1,49 @@
-// The fake DOM the kit's and the Image Generation page's DOM tests run on (tests/unit/app-kit-*.dom.test.ts,
-// app-image-page.dom.test.ts): the portal's fake (tests/helpers/fake-dom.ts) grown by what a page that mounts and
-// unmounts needs — listeners that can be removed (and counted, so a test proves unmount removed them), an element's
-// measured size, a canvas with a recording context, and a window with a hash, animation frames run by the test, a
-// reduced-motion answer, and size and visibility observers the test fires. As in the portal's fake, a DOM use the page
-// grows that this lacks fails as a TypeError.
+// The fake DOM the kit's, the Image Generation page's and the Chat page's DOM tests run on
+// (tests/unit/app-kit-*.dom.test.ts, app-image-page.dom.test.ts, chat-fake-dom.dom.test.ts): the portal's fake
+// (tests/helpers/fake-dom.ts) grown by what a page that mounts and unmounts needs — listeners that can be removed (and
+// counted, so a test proves unmount removed them) on elements, the document and the window, which receive the event
+// with its target, an element's measured size, a canvas with a recording context, and a window with a hash, animation
+// frames run by the test, a reduced-motion answer, and size and visibility observers the test fires. As in the portal's
+// fake, a DOM use the page grows that this lacks fails as a TypeError, and a standard behaviour it takes less of is an
+// error that says so.
 
 import { recordingContext, type DrawCall } from '../../helpers/fake-canvas.js';
-import { FakeDocument, FakeElement, FakeEvent } from '../../helpers/fake-dom.js';
+import {
+  FakeDocument,
+  FakeElement,
+  FakeEvent,
+  ListenerRegistry,
+  dispatchFake,
+  type FakeEngine,
+  type FakeRect,
+  type FakeTarget,
+} from '../../helpers/fake-dom.js';
 
 /** An event with a pointer's position, for a splitter's drag. */
 export class FakePointerEvent extends FakeEvent {
   constructor(
     type: string,
-    readonly clientX: number,
-    readonly clientY: number,
+    clientX: number,
+    clientY: number,
     readonly pointerId = 1,
   ) {
-    super(type);
+    super(type, { clientX, clientY });
   }
 }
 
-type Handler = (event: FakeEvent) => void;
+type Listener = Parameters<FakeTarget['addEventListener']>[1];
+type ListenerOptions = Parameters<FakeTarget['addEventListener']>[2];
 
-/** Listeners by type, which can be added, removed, counted and run: what each fake below that is listened to holds. */
-class Listeners<H extends (...args: never[]) => void> {
-  private readonly byType = new Map<string, H[]>();
-
-  add(type: string, handler: H): void {
-    this.byType.set(type, [...this.of(type), handler]);
-  }
-
-  remove(type: string, handler: H): void {
-    this.byType.set(
-      type,
-      this.of(type).filter((h) => h !== handler),
-    );
-  }
-
-  of(type: string): readonly H[] {
-    return this.byType.get(type) ?? [];
-  }
-}
-
-/** An element whose listeners can be removed, with a size a test sets. */
+/**
+ * An element: everything the portal's fake has (listeners that can be removed and counted, boxes a test sets, focus,
+ * the selectors), and what the pages of the applications read: pointer capture, an image's loaded state, and lookups by
+ * class and tag.
+ */
 export class AppElement extends FakeElement {
-  rect = { width: 0, height: 0 };
-  offsetWidth = 0;
   readonly captured: number[] = [];
-  private readonly handlers = new Listeners<Handler>();
-
-  override addEventListener(type: string, handler: Handler): void {
-    this.handlers.add(type, handler);
-  }
-
-  removeEventListener(type: string, handler: Handler): void {
-    this.handlers.remove(type, handler);
-  }
-
-  override dispatch(event: FakeEvent): FakeEvent {
-    for (const handler of this.handlers.of(event.type)) handler(event);
-    return event;
-  }
-
-  /** How many listeners of `type` are registered now. */
-  listening(type: string): number {
-    return this.handlers.of(type).length;
-  }
-
-  getBoundingClientRect(): { readonly width: number; readonly height: number } {
-    return this.rect;
-  }
 
   setPointerCapture(id: number): void {
     this.captured.push(id);
-  }
-
-  /** Whether this element is in the document, as the DOM's own property says. */
-  get isConnected(): boolean {
-    return this.ownerDocument.documentElement.descendants().includes(this);
-  }
-
-  /** Every descendant of this tag, in document order, as the DOM's own method gives them. */
-  getElementsByTagName(tag: string): AppElement[] {
-    return this.byTag(tag);
   }
 
   /** An image's loaded state and size, which a test sets: nothing loads a picture here. */
@@ -97,9 +58,7 @@ export class AppElement extends FakeElement {
 
   /** Every descendant of this tag, in document order. */
   byTag(tag: string): AppElement[] {
-    return this.descendants().filter(
-      (d): d is AppElement => d instanceof AppElement && d.tagName === tag.toUpperCase(),
-    );
+    return this.getElementsByTagName(tag).filter((d): d is AppElement => d instanceof AppElement);
   }
 }
 
@@ -127,35 +86,117 @@ export class AppCanvas extends AppElement {
 
 /** A document that makes AppElements, with a window and a visibility state. */
 export class AppDocument extends FakeDocument {
-  defaultView: AppWindow | null = null;
+  override defaultView: AppWindow | null = null;
   hidden = false;
-  private readonly handlers = new Listeners<() => void>();
+
+  protected override makeElement(tag: string, namespace: string): AppElement {
+    return new AppElement(this, tag, namespace);
+  }
 
   override createElement(tag: string): AppElement {
     return tag === 'canvas' ? new AppCanvas(this, this.canvasContext()) : new AppElement(this, tag);
   }
 
-  addEventListener(type: string, handler: () => void): void {
-    this.handlers.add(type, handler);
-  }
-
-  removeEventListener(type: string, handler: () => void): void {
-    this.handlers.remove(type, handler);
-  }
-
-  listening(type: string): number {
-    return this.handlers.of(type).length;
+  /** What a page reads to know whether it is on screen: `hidden` when the test said the page is. */
+  get visibilityState(): 'hidden' | 'visible' {
+    return this.hidden ? 'hidden' : 'visible';
   }
 
   /** The page's visibility changes. */
   setHidden(hidden: boolean): void {
     this.hidden = hidden;
-    for (const handler of this.handlers.of('visibilitychange')) handler();
+    this.dispatchEvent(new FakeEvent('visibilitychange'));
+  }
+}
+
+/** What a ResizeObserver hands its callback for one element: its content box and its border box. */
+interface FakeResizeEntry {
+  readonly target: FakeElement;
+  readonly contentRect: FakeRect;
+  readonly contentBoxSize: readonly { readonly inlineSize: number; readonly blockSize: number }[];
+  readonly borderBoxSize: readonly { readonly inlineSize: number; readonly blockSize: number }[];
+}
+
+type ResizeCallback = (entries: FakeResizeEntry[], observer: FakeResizeObserver) => void;
+
+/**
+ * A ResizeObserver as the DOM's: `observe` starts a watch whose last reported size is 0 by 0, so an element is reported
+ * when its size is first not that and each time it changes; nothing is reported until the test runs the window's
+ * observers (`runResizeObservers`, the browser's rendering step), and then one callback holds the entries of every
+ * element that changed. The border box is the box the test gave the element in `rect`; the content box is the `content`
+ * it gave, else the same. (The window's `resizeCallbacks` still
+ * hold a function for each observer that forces its callback, as before.)
+ */
+export class FakeResizeObserver {
+  private readonly watched = new Map<FakeElement, { width: number; height: number }>();
+
+  constructor(
+    private readonly win: AppWindow,
+    private readonly callback: ResizeCallback,
+  ) {
+    if (typeof (callback as unknown) !== 'function') {
+      throw new TypeError('ResizeObserver: the callback is not a function');
+    }
+    win.observers.add(this);
+    win.resizeCallbacks.push(() => {
+      this.callback(
+        [...this.watched.keys()].map((target) => this.entryOf(target)),
+        this,
+      );
+    });
+  }
+
+  observe(target: unknown, options?: { readonly box?: string }): void {
+    if (!(target instanceof FakeElement)) throw new TypeError('ResizeObserver.observe: the target is not an Element');
+    if (options?.box !== undefined && options.box !== 'content-box') {
+      throw new Error(`ResizeObserver.observe: the fake DOM models the content box only, not ${options.box}`);
+    }
+    // Observing an element again starts over, so it is reported again at its present size.
+    this.watched.delete(target);
+    this.watched.set(target, { width: 0, height: 0 });
+  }
+
+  unobserve(target: unknown): void {
+    if (target instanceof FakeElement) this.watched.delete(target);
+  }
+
+  disconnect(): void {
+    this.watched.clear();
+    this.win.observers.delete(this);
+    this.win.disconnected += 1;
+  }
+
+  private entryOf(target: FakeElement): FakeResizeEntry {
+    const border = target.getBoundingClientRect();
+    const { width, height } = target.contentSize();
+    const contentRect = { x: 0, y: 0, width, height, top: 0, left: 0, right: width, bottom: height };
+    return {
+      target,
+      contentRect,
+      contentBoxSize: [{ inlineSize: width, blockSize: height }],
+      borderBoxSize: [{ inlineSize: border.width, blockSize: border.height }],
+    };
+  }
+
+  /** The browser's rendering step for this observer: the callback, with the elements whose size changed. */
+  deliver(): void {
+    const changed = [...this.watched].filter(([target, last]) => {
+      const { width, height } = target.contentSize();
+      return width !== last.width || height !== last.height;
+    });
+    if (changed.length === 0) return;
+    const entries = changed.map(([target, last]) => {
+      const entry = this.entryOf(target);
+      last.width = entry.contentRect.width;
+      last.height = entry.contentRect.height;
+      return entry;
+    });
+    this.callback(entries, this);
   }
 }
 
 /** A window: its document, hash, frames, reduced-motion answer, observers and listeners, all run by the test. */
-export class AppWindow {
+export class AppWindow implements FakeTarget {
   readonly document = new AppDocument();
   readonly location = { hash: '' };
   devicePixelRatio = 1;
@@ -174,11 +215,21 @@ export class AppWindow {
   readonly resizeCallbacks: (() => void)[] = [];
   readonly visibleCallbacks: ((entries: readonly { readonly isIntersecting: boolean }[]) => void)[] = [];
   disconnected = 0;
+  /** The listeners of this window; the events its document's elements send up end here. */
+  readonly registry = new ListenerRegistry();
+  /** The resize observers made here and not disconnected. */
+  readonly observers = new Set<FakeResizeObserver>();
+  /** The window's ResizeObserver: one class, whose instances the test fires with `runResizeObservers`. */
+  readonly ResizeObserver: new (callback: ResizeCallback) => FakeResizeObserver;
   private nextId = 1;
-  private readonly handlers = new Listeners<() => void>();
 
   constructor() {
     this.document.defaultView = this;
+    this.ResizeObserver = resizeObserverOf(this);
+  }
+
+  eventParent(): FakeTarget | null {
+    return null;
   }
 
   matchMedia(query: string): { readonly matches: boolean } {
@@ -196,54 +247,55 @@ export class AppWindow {
     this.frames.delete(id);
   }
 
-  /** Runs every frame requested before this call, at `now`. */
+  /**
+   * Runs the document's rendering step (the focus fixup, scroll events and queued tasks: `FakeDocument.renderingStep`),
+   * then every frame requested before this call, at `now`.
+   */
   runFrames(now: number): void {
+    this.document.renderingStep();
     const due = [...this.frames.values()];
     this.frames.clear();
     for (const callback of due) callback(now);
   }
 
-  addEventListener(type: string, handler: () => void): void {
-    this.handlers.add(type, handler);
+  addEventListener(type: string, handler: Listener, options?: ListenerOptions): void {
+    this.registry.add(type, handler, options);
   }
 
-  removeEventListener(type: string, handler: () => void): void {
-    this.handlers.remove(type, handler);
+  removeEventListener(type: string, handler: Listener, options?: ListenerOptions): void {
+    this.registry.remove(type, handler, options);
   }
 
   listening(type: string): number {
-    return this.handlers.of(type).length;
+    return this.registry.count(type);
+  }
+
+  dispatchEvent(event: FakeEvent): boolean {
+    return dispatchFake(this, event);
+  }
+
+  /** Runs the window's handlers of `event.type` with it; returns the event. */
+  dispatch(event: FakeEvent): FakeEvent {
+    dispatchFake(this, event);
+    return event;
   }
 
   /** The hash changes, as a click on a link to it or the back button does. */
   go(hash: string): void {
     this.location.hash = hash;
-    for (const handler of this.handlers.of('hashchange')) handler();
+    this.dispatchEvent(new FakeEvent('hashchange'));
+  }
+
+  /**
+   * The browser's rendering step for size observers: each reports the elements whose size changed since it last did.
+   */
+  runResizeObservers(): void {
+    for (const observer of [...this.observers]) observer.deliver();
   }
 
   /** The stage comes on or goes off screen. */
   intersect(isIntersecting: boolean): void {
     for (const callback of this.visibleCallbacks) callback([{ isIntersecting }]);
-  }
-
-  get ResizeObserver(): new (callback: () => void) => { observe: (node: unknown) => void; disconnect: () => void } {
-    const record = (callback: () => void): void => {
-      this.resizeCallbacks.push(callback);
-    };
-    const disconnect = (): void => {
-      this.disconnected += 1;
-    };
-    return class {
-      constructor(callback: () => void) {
-        record(callback);
-      }
-      observe(): void {
-        // The test fires the callback itself (resizeCallbacks).
-      }
-      disconnect(): void {
-        disconnect();
-      }
-    };
   }
 
   get IntersectionObserver(): new (callback: (entries: readonly { readonly isIntersecting: boolean }[]) => void) => {
@@ -273,6 +325,31 @@ export class AppWindow {
   asWindow(): Window & typeof globalThis {
     return this as unknown as Window & typeof globalThis;
   }
+}
+
+/**
+ * A window whose document does what a browser does (`FakeDocument.strict()`), playing `engine` where the engines differ
+ * (Chromium unless said). It is the one way into a window for the Chat page's tests (tests/unit/app-chat-*.dom.test.ts),
+ * which a guard in chat-fake-dom.dom.test.ts holds to; the older page tests build `new AppWindow()` and keep what the
+ * old fake allowed.
+ */
+export function strictWindow(options: { readonly engine?: FakeEngine } = {}): AppWindow {
+  const win = new AppWindow();
+  win.document.strict();
+  win.document.engine = options.engine ?? 'chromium';
+  return win;
+}
+
+/**
+ * The ResizeObserver class of one window: the observers it makes are the window's, and `runResizeObservers` reaches
+ * them.
+ */
+function resizeObserverOf(win: AppWindow): new (callback: ResizeCallback) => FakeResizeObserver {
+  return class extends FakeResizeObserver {
+    constructor(callback: ResizeCallback) {
+      super(win, callback);
+    }
+  };
 }
 
 /** A fake element as the DOM's own type. */

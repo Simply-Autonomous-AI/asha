@@ -1,5 +1,5 @@
 // `parseRecipe`, `parseCatalogueEntry` (with `license.id` and `license.source` refused as
-// `docs/plans/licence-agreement.md` R8 and A8 say, and every module's catalogue entry parsed), `Definitions` ; since
+// `docs/plans/archive/licence-agreement.md` R8 and A8 say, and every module's catalogue entry parsed), `Definitions` ; since
 // film-crew step 6 (2026-11-17, decision 48) an image manifest's `scripted`, only `true`, and a scripted image's
 // recipe of 4 selected and 9 granted tools resolved, refused at 13 on any other image; a recipe naming neither `model`
 // nor `modelLadder` read as naming no model, fixed to model null (stage-e2e G3)
@@ -203,7 +203,7 @@ const validEntry = (): {
   toolCallStart: '<tool_call>\n',
 });
 
-describe('parseRecipe: model or modelLadder (docs/plans/model-ladder.md R2, A2)', () => {
+describe('parseRecipe: model or modelLadder (docs/plans/archive/model-ladder.md R2, A2)', () => {
   const withoutModel = { ...validRecipe, model: undefined };
   it('reads modelLadder, its model null; a recipe naming a model has modelLadder null', () => {
     expect(parseRecipe({ ...withoutModel, modelLadder: 'coding' }, 'r.json')).toMatchObject({
@@ -393,7 +393,7 @@ describe('parseRecipe', () => {
   });
 });
 
-describe("parseRecipe, a recipe's modules and roots (docs/plans/extension-modules.md R29, R30)", () => {
+describe("parseRecipe, a recipe's modules and roots (docs/plans/archive/extension-modules.md R29, R30)", () => {
   const notes = { name: 'notes', path: '/data/notes', mode: 'read' };
   const root = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ ...notes, ...over });
 
@@ -424,6 +424,36 @@ describe("parseRecipe, a recipe's modules and roots (docs/plans/extension-module
   ])('refuses modules that are %s', (_, modules, message) => {
     expectError(
       thrownBy(() => parseRecipe({ ...validRecipe, modules }, 'r.json')),
+      DefinitionError,
+      message,
+    );
+  });
+
+  it('reads optionalModules, each a module one of its grants names (docs/plans/chat.md, "Capabilities")', () => {
+    const recipe = parseRecipe(
+      { ...validRecipe, modules: ['web/search', 'web/extract', 'aws/s3_list'], optionalModules: ['web'] },
+      'r.json',
+    );
+    expect(recipe.optionalModules).toEqual(['web']);
+    expect(parseRecipe({ ...validRecipe, modules: ['web/search'] }, 'r.json')).not.toHaveProperty('optionalModules');
+  });
+
+  it.each([
+    [
+      'not a list',
+      'web',
+      'r.json: optionalModules must be a list of module ids, each matching /^[a-z][a-z0-9_]{0,31}$/',
+    ],
+    [
+      'a grant, not a module',
+      ['web/search'],
+      'r.json: optionalModules must be a list of module ids, each matching /^[a-z][a-z0-9_]{0,31}$/',
+    ],
+    ['a module named twice', ['web', 'web'], 'r.json: optionalModules names "web" twice'],
+    ['a module no grant names', ['aws'], 'r.json: optionalModules names "aws", which no grant of its modules names'],
+  ])('refuses optionalModules that are %s', (_, optionalModules, message) => {
+    expectError(
+      thrownBy(() => parseRecipe({ ...validRecipe, modules: ['web/search'], optionalModules }, 'r.json')),
       DefinitionError,
       message,
     );
@@ -508,9 +538,9 @@ describe("parseRecipe, a recipe's optional fields: documents, persist, restart, 
       launch: { recipes: ['a', 'b.c', 'd-e'], maxPerConversation: 3 },
       nestedCalls: true,
       singleConsult: true,
-      // docs/plans/film-crew.md R3a: kept only when true, as each flag is.
+      // docs/plans/archive/film-crew.md R3a: kept only when true, as each flag is.
       selfDelivery: true,
-      // docs/plans/coding-team.md R27: messageTimeoutMs bounds the time between its statuses.
+      // docs/plans/archive/coding-team.md R27: messageTimeoutMs bounds the time between its statuses.
       progressBound: true,
     });
     expect('selfDelivery' in parseRecipe(validRecipe, 'r.json')).toBe(false);
@@ -868,7 +898,7 @@ describe('parseCatalogueEntry', () => {
     expect(parseCatalogueEntry(validEntry(), 'c.json')).toEqual(validEntry());
   });
 
-  // A projector is an optional file of the entry's own, pinned like every file (docs/plans/nonneural-3d-modeler.md R9).
+  // A projector is an optional file of the entry's own, pinned like every file (docs/plans/archive/nonneural-3d-modeler.md R9).
   it('reads mmproj, and serve.contextReason beside it', () => {
     const entry = validEntry();
     entry.files.push({ path: 'mmproj.gguf', size: 10, sha256: 'd'.repeat(64) });
@@ -893,7 +923,7 @@ describe('parseCatalogueEntry', () => {
     });
   });
 
-  // docs/plans/film-crew.md R35: a model hears through its projector; `serve.audio` says it does.
+  // docs/plans/archive/film-crew.md R35: a model hears through its projector; `serve.audio` says it does.
   it('reads serve.audio true beside an mmproj, and has none when the entry names none', () => {
     const entry = validEntry();
     entry.files.push({ path: 'mmproj.gguf', size: 10, sha256: 'd'.repeat(64) });
@@ -913,19 +943,19 @@ describe('parseCatalogueEntry', () => {
       'serve.audio without an mmproj',
       { contextSize: 2048, audio: true, residentPeakGiB: 3.5 },
       false,
-      'c.json: serve.audio needs mmproj: llama-server hears through the multimodal projector (docs/plans/film-crew.md R35)',
+      'c.json: serve.audio needs mmproj: llama-server hears through the multimodal projector (docs/plans/archive/film-crew.md R35)',
     ],
     [
       'serve.audio false',
       { contextSize: 8192, audio: false, residentPeakGiB: 3.5 },
       true,
-      'c.json: serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/film-crew.md R35)',
+      'c.json: serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/archive/film-crew.md R35)',
     ],
     [
       'serve.audio as a string',
       { contextSize: 8192, audio: 'yes', residentPeakGiB: 3.5 },
       true,
-      'c.json: serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/film-crew.md R35)',
+      'c.json: serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/archive/film-crew.md R35)',
     ],
   ])('refuses %s, naming the rule', (_name, serve, withMmproj, message) => {
     const e = validEntry();
@@ -974,7 +1004,7 @@ describe('parseCatalogueEntry', () => {
         mmproj: 'mmproj.gguf',
         serve: { contextSize: 4096, residentPeakGiB: 3.5 },
       }),
-      'c.json: serve.contextSize 4096 with mmproj must be 8,192 or carry serve.contextReason (docs/plans/nonneural-3d-modeler.md R9)',
+      'c.json: serve.contextSize 4096 with mmproj must be 8,192 or carry serve.contextReason (docs/plans/archive/nonneural-3d-modeler.md R9)',
     ],
   ])('refuses %s, naming the rule', (_name, raw, message) => {
     const e = validEntry();
@@ -1201,7 +1231,7 @@ describe('parseCatalogueEntry', () => {
       mutate((e) => {
         e.license.source = source;
       }),
-      `c.json: license.source "${source}" is not https://huggingface.co/Org/Model-GGUF/blob/${'a'.repeat(40)}/ followed by LICENSE, LICENSE.md or README.md: a licence is read from the model's own repository at its pinned revision (docs/plans/licence-agreement.md R1)`,
+      `c.json: license.source "${source}" is not https://huggingface.co/Org/Model-GGUF/blob/${'a'.repeat(40)}/ followed by LICENSE, LICENSE.md or README.md: a licence is read from the model's own repository at its pinned revision (docs/plans/archive/licence-agreement.md R1)`,
     ]),
     // The unit-test review's R2-SEM-007: the entry's repo, a free string, is shown with its invisible characters
     // escaped in the refusal, as the source itself is refused for holding one (R8).
@@ -1211,14 +1241,14 @@ describe('parseCatalogueEntry', () => {
         e.repo = 'Org/\u202eX';
         e.license.source = `https://huggingface.co/Org/X/blob/${'a'.repeat(40)}/LICENSE`;
       }),
-      `c.json: license.source "https://huggingface.co/Org/X/blob/${'a'.repeat(40)}/LICENSE" is not https://huggingface.co/Org/\\u202eX/blob/${'a'.repeat(40)}/ followed by LICENSE, LICENSE.md or README.md: a licence is read from the model's own repository at its pinned revision (docs/plans/licence-agreement.md R1)`,
+      `c.json: license.source "https://huggingface.co/Org/X/blob/${'a'.repeat(40)}/LICENSE" is not https://huggingface.co/Org/\\u202eX/blob/${'a'.repeat(40)}/ followed by LICENSE, LICENSE.md or README.md: a licence is read from the model's own repository at its pinned revision (docs/plans/archive/licence-agreement.md R1)`,
     ],
     [
       'a license.source naming a licence file the entry does not pin',
       mutate((e) => {
         e.license.source = `https://huggingface.co/Org/Model-GGUF/blob/${'a'.repeat(40)}/LICENSE.md`;
       }),
-      'c.json: license.source names LICENSE.md, which files does not pin, so the licence has no fingerprint (docs/plans/licence-agreement.md R1)',
+      'c.json: license.source names LICENSE.md, which files does not pin, so the licence has no fingerprint (docs/plans/archive/licence-agreement.md R1)',
     ],
     [
       'a zero context size',
@@ -1925,7 +1955,7 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
 
   it('parses the manifests of every checked-in image the public export ships', () => {
     // The images it leaves out, the film crew's video-generation-crew, are tests/unit/definitions-tree.test.ts's (the
-    // owner's answer to oss-0-2-8-film-crew; docs/plans/oss-release.md R12).
+    // owner's answer to oss-0-2-8-film-crew; docs/plans/archive/oss-release.md R12).
     const images = readdirSync(join(REPO_ROOT, 'images'), { withFileTypes: true })
       .filter((e) => e.isDirectory() && shipsPublicly(`images/${e.name}/`))
       .map((e) => e.name);
@@ -1934,19 +1964,25 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
     // Image Generation team's scripted director, and video-generation-crew (film-crew R1, R31) the film crew's seven
     // leads, which joined the list in that plan's step 4, replaced the Video Generation team's scripted generator in
     // its step 6 and, in its step 7, the generator's image itself, deleted with the suite's move to the crew. The
-    // Non-neural 3D Modeler's two step-agent images left with its team (docs/plans/nonneural-3d-modeler-removal.md R1).
+    // Non-neural 3D Modeler's two step-agent images left with its team (docs/plans/archive/nonneural-3d-modeler-removal.md R1).
     // coding and suite-coding: the coding agent's image and its agent suite's (docs/plans/archive/coding-agent.md R5, R7, R18).
-    // model-training-director: the model training team's scripted director (docs/plans/model-training-team.md R12),
+    // model-training-director: the model training team's scripted director (docs/plans/archive/model-training-team.md R12),
     // its pure modules built ahead of its turns; scripted, and given the run-model routes by a pack (Answered 60).
-    // coding-team-director: the coding team's scripted director (docs/plans/coding-team.md R13), its pure modules built
+    // coding-team-director: the coding team's scripted director (docs/plans/archive/coding-team.md R13), its pure modules built
     // ahead of its protocol; coding-team-member: the team's six model members' image (R11, R12, R34).
     // suite-jobs: the jobs agent suite's scripted member (docs/plans/archive/resource-scheduler.md A21).
     // suite-app-stage: the web stage suite's scripted stub member, which calls no model (the web plan stage-e2e.md, R12).
+    // suite-app-counter, suite-app-notes: Counter and Notes, the applications the chat framework is proven with
+    // (docs/plans/chat.md, step 12), each one scripted member answering from its own code and serving a REST API of its own,
+    // no model call.
+    // chat: Chat's image (docs/plans/chat.md R27), which erases a person's chats; suite-app-chat: its scripted twin for the
+    // web stage suite, which includes Chat's image to run its own loop (R174, R196).
     // suite-model-training-members: the model training twin's eleven model members (model-training-team Answered 32).
     // suite-coding-team-member: the coding team twin's six model members, opencode a script (coding-team R29).
     // thumbnailer: not an agent, the daemon's one-shot thumbnail image (web plan cloud-connect-artifacts R42), its
     // six vendored npm packages checked by tests/unit/thumbnailer-image.test.ts.
     expect(images.toSorted(byCodeUnit)).toEqual([
+      'chat',
       'coding',
       'coding-team-director',
       'coding-team-member',
@@ -1954,6 +1990,9 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
       'image-generation-director',
       'memory',
       'model-training-director',
+      'suite-app-chat',
+      'suite-app-counter',
+      'suite-app-notes',
       'suite-app-stage',
       'suite-coding',
       'suite-coding-team-member',
@@ -1973,8 +2012,17 @@ describe('image manifests (agent-tools R1, R5, R12)', () => {
       'suite-erase-fails': { tools: [], answerTools: [], ...persists },
       'suite-files': { tools: [], answerTools: [], ...none },
       'suite-jobs': { tools: [], answerTools: [], ...none, scripted: true },
-      'suite-app-stage': { tools: [], answerTools: [], ...none, scripted: true },
+      // The test-only applications' images and the web stage's stub (every suite-app-*) are one scripted member each, with no
+      // tool and no persistence: a new application's image joins by its name, with no line here (chat step 12a).
+      ...Object.fromEntries(
+        images
+          .filter((name) => name.startsWith('suite-app-'))
+          .map((name): [string, ImageManifest] => [name, { tools: [], answerTools: [], ...none, scripted: true }]),
+      ),
+      // Chat's twin: one scripted member like the others, which also erases a person and includes Chat's image.
+      'suite-app-chat': { tools: [], answerTools: [], ...none, eraseUser: true, scripted: true, includes: ['chat'] },
       'suite-model-training-members': { tools: [], answerTools: [], ...none, scripted: true },
+      chat: { tools: [], answerTools: [], ...none, eraseUser: true },
       'image-generation-director': { tools: [], answerTools: [], ...none },
       'model-training-director': { tools: [], answerTools: [], ...none, scripted: true, runModels: true },
       // Their vendored files, and the member's loop tools, each checked by tests/unit/image-workspace.test.ts.
@@ -2191,7 +2239,7 @@ describe('recipe tools (agent-tools R1, R2, R8, R13)', () => {
       expect(error.message).toBe(
         `recipes/demo.json: selects tool "run_it", which image "demo" (images/demo/image.json) declares with class "${toolClass}": ` +
           'a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module ' +
-          '(docs/plans/extension-modules.md R28–R33) and grant it',
+          '(docs/plans/archive/extension-modules.md R28–R33) and grant it',
       );
     },
   );
@@ -2327,7 +2375,7 @@ describe('recipe tools (agent-tools R1, R2, R8, R13)', () => {
         'class_forbidden',
         'recipes/cinematographer.json: selects tool "run_it", which image "crew" (images/crew/image.json) declares with class "command": ' +
           'a tool that runs a command or reaches a network is never an image tool; make it a harness plugin module ' +
-          '(docs/plans/extension-modules.md R28–R33) and grant it',
+          '(docs/plans/archive/extension-modules.md R28–R33) and grant it',
       ],
     ]);
     // The same recipe on an image whose agent calls a model is refused, naming the counts.
@@ -2382,7 +2430,7 @@ describe('recipe tools (agent-tools R1, R2, R8, R13)', () => {
     expectError(
       thrownBy(() => parseImageManifest({ tools: [], runModels: true }, 'images/director/image.json')),
       ImageManifestInvalid,
-      'images/director/image.json: runModels is only for a scripted image: no model is given the run-model routes (docs/plans/model-training-team.md R33)',
+      'images/director/image.json: runModels is only for a scripted image: no model is given the run-model routes (docs/plans/archive/model-training-team.md R33)',
     );
   });
 
@@ -2517,10 +2565,10 @@ describe('parseCatalogueEntry, hosted models (docs/plans/archive/text-to-image.m
 
 describe('the catalogue guard (agent-tools A9)', () => {
   it("every module's checked-in catalogue entry the public export ships parses under R8 too, and its id is its file name (licence-agreement A8)", () => {
-    // image_generation's twenty-three entries, the image-generation ladders' (docs/plans/image-generation.md R7) and
-    // birefnet (P2's method (c), docs/plans/film-crew.md R24a), shipped from 0.2.11; model_training's two bases and
+    // image_generation's twenty-three entries, the image-generation ladders' (docs/plans/archive/image-generation.md R7) and
+    // birefnet (P2's method (c), docs/plans/archive/film-crew.md R24a), shipped from 0.2.11; model_training's two bases and
     // their two servedAs entries (model-training-team Status mt6s, mtP): video_generation, which holds the others, is
-    // left out of the export, and its entries are tests/unit/definitions-tree.test.ts's (docs/plans/oss-release.md R12).
+    // left out of the export, and its entries are tests/unit/definitions-tree.test.ts's (docs/plans/archive/oss-release.md R12).
     const files = moduleCatalogueFiles(REPO_ROOT).filter(([pack]) => shipsPublicly(`modules/${pack}/`));
     expect(files.map(([pack, f]) => `${pack}/${f}`).sort(byCodeUnit)).toEqual([
       'image_generation/birefnet.json',
@@ -2561,8 +2609,9 @@ describe('the catalogue guard (agent-tools A9)', () => {
     const files = readdirSync(join(REPO_ROOT, 'catalogue'))
       .filter((f) => f.endsWith('.json'))
       .sort(byCodeUnit);
-    // The fifteen root entries, named, so an emptied or moved catalogue/ fails here (the unit-test review's R2-ASR-011);
-    // GLM's and GPT-OSS's are model-ladder R21's candidates, DeepSeek's model-builds R18's.
+    // The seventeen root entries, named, so an emptied or moved catalogue/ fails here (the unit-test review's R2-ASR-011);
+    // GLM's and GPT-OSS's are model-ladder R21's candidates, DeepSeek's model-builds R18's, the two Qwen Q4_K_M ones
+    // Chat's comparison's (R249).
     expect(files).toEqual([
       'deepseek-v4.1-flash-1017-ud-q4_k_xl.json',
       'gemma-4-12b-it-q8_0.json',
@@ -2577,6 +2626,8 @@ describe('the catalogue guard (agent-tools A9)', () => {
       'qwen3-embedding-0.6b-q8_0.json',
       'qwen3-vl-8b-instruct-q4_k_m.json',
       'qwen3.5-2b-base.json',
+      'qwen3.6-35b-a3b-q4_k_m.json',
+      'qwen3.8-27b-q4_k_m.json',
       'qwen3.8-27b-q8_0.json',
       'strands-decider-2b-hobson-v19.json',
     ]);
@@ -2587,7 +2638,7 @@ describe('the catalogue guard (agent-tools A9)', () => {
   });
 });
 
-describe('the decision model in the catalogue (docs/plans/decider-tool.md R1, A1)', () => {
+describe('the decision model in the catalogue (docs/plans/archive/decider-tool.md R1, A1)', () => {
   const ADAPTER_ID = 'strands-decider-2b-hobson-v19';
   const BASE_ID = 'qwen3.5-2b-base';
   const adapterRaw = (): Record<string, unknown> =>
@@ -2608,7 +2659,7 @@ describe('the decision model in the catalogue (docs/plans/decider-tool.md R1, A1
     const { adapter, base } = await new Definitions(REPO_ROOT).decider(ADAPTER_ID);
     // Each entry whole (R1: every file with its size and sha256, P0, P7), as the model store verifies a download
     // against it. Each digest is written before its file's name, so no file name (`tokenizer.json`) reads to a secret
-    // scanner as a key naming a value (docs/plans/oss-release.md R6: the test's values are built so no rule matches,
+    // scanner as a key naming a value (docs/plans/archive/oss-release.md R6: the test's values are built so no rule matches,
     // never allowed by a list).
     expect(adapter).toEqual({
       kind: 'decider',
@@ -2769,7 +2820,7 @@ describe('the decision model in the catalogue (docs/plans/decider-tool.md R1, A1
   });
 });
 
-describe("a recipe's decisions (docs/plans/decider-tool.md R10, A10)", () => {
+describe("a recipe's decisions (docs/plans/archive/decider-tool.md R10, A10)", () => {
   const choice = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     kind: 'choice',
     question: 'Which desk?',
@@ -3070,7 +3121,7 @@ describe("a recipe's decisions (docs/plans/decider-tool.md R10, A10)", () => {
   });
 });
 
-describe('the recipe listing (docs/plans/model-ladder.md R12, A12)', () => {
+describe('the recipe listing (docs/plans/archive/model-ladder.md R12, A12)', () => {
   it('gives a laddered recipe model null and its modelLadder, a fixed one its model and modelLadder null', async () => {
     const at = await mkdtemp(join(tmpdir(), 'asha-listing-'));
     await mkdir(join(at, 'recipes'));
@@ -3262,10 +3313,31 @@ describe('a chat entry with an engine (docs/plans/archive/model-builds.md R2, R1
   });
 });
 
-// docs/plans/model-ladder.md R15, A15: the Gemma entry as the build notes pin it, loaded through the daemon's own
+describe('a chat entry may name its slots (R261)', () => {
+  const refusedFor = (raw: unknown): unknown => thrownBy(() => parseCatalogueEntry(raw, 'catalogue/m-1.json'));
+
+  it('reads serve.slots from 1 to 4, and an entry naming none has none', () => {
+    [1, 2, 3, 4].forEach((slots) => {
+      expect(
+        parseCatalogueEntry({ ...validEntry(), serve: { contextSize: 2048, residentPeakGiB: 3.5, slots } }, 'c.json'),
+      ).toEqual({ ...validEntry(), serve: { contextSize: 2048, residentPeakGiB: 3.5, slots } });
+    });
+    expect((parseCatalogueEntry(validEntry(), 'c.json') as { serve: object }).serve).not.toHaveProperty('slots');
+  });
+
+  it.each<[number | string]>([[0], [5], [1.5], ['2']])('refuses serve.slots %j, naming the field', (slots) => {
+    expectError(
+      refusedFor({ ...validEntry(), serve: { contextSize: 2048, residentPeakGiB: 3.5, slots } }),
+      DefinitionError,
+      'catalogue/m-1.json: serve.slots must be a whole number of slots from 1 to 4 (R261)',
+    );
+  });
+});
+
+// docs/plans/archive/model-ladder.md R15, A15: the Gemma entry as the build notes pin it, loaded through the daemon's own
 // definitions from the shipped catalogue. Its window and peak are R24's and asserted by catalogue-window.test.ts; the
 // cached files' sizes and sha256 against these pins are the studio's model store's to check.
-describe('the shipped catalogue: the Gemma entry (docs/plans/model-ladder.md R15, A15)', () => {
+describe('the shipped catalogue: the Gemma entry (docs/plans/archive/model-ladder.md R15, A15)', () => {
   it('loads gemma-4-12b-it-q8_0 with the pins R15 gives, its reason naming R24 and the owner records', async () => {
     const gemma = await new Definitions(REPO_ROOT).chatModel('gemma-4-12b-it-q8_0');
     expect({

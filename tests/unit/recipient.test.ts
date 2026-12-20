@@ -1,4 +1,4 @@
-// A message's default addressee (src/shared/recipient.ts; docs/plans/team-default-recipient.md R3–R6, A4): worked out
+// A message's default addressee (src/shared/recipient.ts; docs/plans/archive/team-default-recipient.md R3–R6, A4): worked out
 // from the channel's online agents alone, the same for the CLI and the portal.
 
 import { describe, expect, it } from 'vitest';

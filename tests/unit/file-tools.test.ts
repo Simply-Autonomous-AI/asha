@@ -427,7 +427,7 @@ describe('/channel (A13)', () => {
     expect(await readdir(t.outside)).toEqual(['secret.txt']);
   });
 
-  // docs/plans/film-crew.md R32: the bounds are the latest the agent's stream gave, read at each write.
+  // docs/plans/archive/film-crew.md R32: the bounds are the latest the agent's stream gave, read at each write.
   it("enforces the channel space's latest bounds: a write past the entries or the bytes it was last told is space_full, and the same write is made once a raise has been heard", async () => {
     let now = { bytes: 10, entries: 2 };
     const t = await setup({ channel: true, channelBounds: () => now });

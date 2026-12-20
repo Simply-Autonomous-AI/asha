@@ -1,7 +1,7 @@
 # Copies of internal records the shipped tests read
 
 The internal repository keeps its probe records (`evals/probes/`), its recorded agent runs (`tests/agents/results/`)
-and its history out of the published tree (docs/plans/oss-release.md R2, R3). A shipped test that reads one reads instead its copy here,
+and its history out of the published tree (docs/plans/archive/oss-release.md R2, R3). A shipped test that reads one reads instead its copy here,
 made by `git show <commit>:<origin>` at the internal commit below (R12), so a published clone runs the same test on
 the same bytes. Each copy is its origin byte for byte, but where the table's last column says otherwise: a recorded
 run's macOS temporary folder, which names the machine it ran on, is written `$TMPDIR/` (R11), as the agent test report

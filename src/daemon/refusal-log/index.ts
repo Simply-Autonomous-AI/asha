@@ -18,7 +18,9 @@ export type RefusalReason =
   | 'token_missing'
   | 'token_invalid'
   | 'host_forbidden'
-  | 'origin_forbidden';
+  | 'origin_forbidden'
+  /** A valid credential on a route it does not reach: an application key off its table, or naming another's (403). */
+  | 'forbidden';
 
 /** Which API a refused path belongs to: `/v1/…`, `/agent/…`, or anything else. */
 export type ApiFamily = 'v1' | 'agent' | 'other';

@@ -1,9 +1,9 @@
-// The gate's handling of the repository's host packs (docs/plans/host-pack-auto-install.md R10, R11), over the real
+// The gate's handling of the repository's host packs (docs/plans/archive/host-pack-auto-install.md R10, R11), over the real
 // tree and a scratch model cache: what a cold cache lacks, named with the one command that fills it, and nothing for a
 // warm one, for the packs the public export ships, image_generation among them from 0.2.11; the run's cache and kept
 // homes; and no venv, no bundle. The video_generation pack's lines of that answer, and a suite home's bundle removed
 // from the shared venv (image_generation's), are in the internal host-packs-helper-tree.test.ts
-// (docs/plans/oss-release.md R12).
+// (docs/plans/archive/oss-release.md R12).
 
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
@@ -140,7 +140,7 @@ describe('coldHostCache (R11)', () => {
   });
 
   it('names the venv and each model a cold cache lacks, then the command that fills it; nothing once warm', async () => {
-    // Every one of image_generation's twenty-three entries (docs/plans/image-generation.md R7, and birefnet), in its
+    // Every one of image_generation's twenty-three entries (docs/plans/archive/image-generation.md R7, and birefnet), in its
     // catalogue's order.
     const imageEntries = await hostCatalogueEntries(join(IMAGE_PACK, 'catalogue'), 'images');
     expect(imageEntries).toHaveLength(23);

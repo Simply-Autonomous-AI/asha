@@ -1,15 +1,16 @@
 // Cloud Connect 3's client of the daemon's own control API over loopback (the web plan cloud-connect-live-channels.md,
-// How it works; R12, R28): the five routes of its Context table, and an application's two (docs/plans/applications.md
-// R63: `/v1/apps` and `/v1/apps/run`, each bounded by the caller's own figure), an upload's two (R81:
-// `/v1/channel/space` and `/v1/channel/files`, each bounded by the caller's own figure, 30 s), a returned file's one
+// How it works; R12, R28): the five routes of its Context table, and an application's two (docs/plans/archive/applications.md
+// R63: `/v1/apps` and `/v1/apps/run`, each bounded by the caller's own figure), an upload's one (R81:
+// `/v1/channel/files`, bounded by the caller's own figure, 30 s and its size), a returned file's one
 // (Version 1.1, R93: `GET /v1/channel/files/<id>`, bounded by the caller's own figure, 30 s), its delete
-// (docs/plans/files-delete-rename.md R11, R14: `DELETE /v1/channel/files/<id>`, bounded by the caller's own figure,
-// 90 s), and no other, each with the control credential, as the
-// local portal is. Every wait is bounded (PRINCIPLES §11): a JSON route by 10 s, a stream's response head by 10 s (the
-// bound cleared once the head is in), and an open stream is read until its reader hangs up or the daemon ends it; a
+// (docs/plans/archive/files-delete-rename.md R11, R14: `DELETE /v1/channel/files/<id>`, bounded by the caller's own figure,
+// 90 s), and no other, each with the credential it is given — the relay's own, never the control credential
+// (docs/plans/chat.md R4) — as the local portal uses its own. Every wait is bounded (PRINCIPLES §11): a JSON route by
+// 10 s, a stream's response head by 10 s (the bound cleared once the head is in), and an open stream is read until its reader hangs up or the daemon ends it; a
 // stream ended by an error reaches the relay's `onEnd`, which logs it through the daemon's log facade.
 
 import { boundedSignal } from '../../shared/abort.js';
+import { timerSchedule, type Schedule } from '../refusal-log/index.js';
 import type {
   AppRunEvent,
   AppRunState,
@@ -17,7 +18,6 @@ import type {
   AgentSummary,
   ConversationEvent,
   HealthResponse,
-  SpaceEvent,
   TelemetryResponse,
   UploadManifestEntry,
   UploadResponse,
@@ -27,8 +27,10 @@ import { defaultRecipient } from '../../shared/recipient.js';
 import { SseDecoder } from '../../shared/sse.js';
 import type { AppLaunchEnd, AppsControl } from './app-requests.js';
 import type { ReadsControl } from './app-reads.js';
+import type { DaemonResponse } from './api-out.js';
+import { relayedRoute, type ApiControl, type RelayCall } from './api-relay.js';
 import type { RemoveAnswer } from './artifacts.js';
-import type { UploadsControl } from './app-uploads.js';
+import type { DaemonRefused, UploadsControl } from './app-uploads.js';
 
 /** How long a JSON route, or a stream's response head, may take. */
 const ANSWER_MS = 10_000;
@@ -42,6 +44,11 @@ const DETAIL_MAX = 64;
  * https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B32%7D%24&testString=00000000000000000000000000000000
  */
 const RETURNED_ID = /^[0-9a-f]{32}$/;
+/**
+ * How long a relayed call's answer, or a stream's head, may take on the wall clock: the bound behind the relay's own,
+ * which runs on its clock and ends the call first (api-relay.ts, `API_CALL_BOUND_MS`).
+ */
+const RELAYED_ANSWER_MS = 60_000;
 
 /**
  * The five routes (R28), then an application's two (applications R63) and an upload's two (R81): the only paths the
@@ -55,7 +62,6 @@ export const CONTROL_ROUTES = [
   '/v1/channel/stop',
   '/v1/apps',
   '/v1/apps/run',
-  '/v1/channel/space',
   '/v1/channel/files',
 ] as const;
 type Route = (typeof CONTROL_ROUTES)[number];
@@ -67,7 +73,7 @@ export type SayBody =
       readonly user: string;
       readonly message: string;
       readonly to?: string;
-      /** An image this session uploaded, carried only for that case (docs/plans/applications.md R82). */
+      /** An image this session uploaded, carried only for that case (docs/plans/archive/applications.md R82). */
       readonly attachments?: string;
     }
   | { readonly channel: string; readonly user: string; readonly message: string; readonly conversation: string };
@@ -87,7 +93,7 @@ export interface ChannelOnline {
   readonly working: ReadonlySet<string>;
   /**
    * The handle a message that names no agent is for, as the portal's To box and the CLI choose it
-   * (docs/plans/team-default-recipient.md R3, R7): the entry member of the one team online. Null where they choose
+   * (docs/plans/archive/team-default-recipient.md R3, R7): the entry member of the one team online. Null where they choose
    * everyone or no one agent: no team online, a team whose entry is everyone, its entry member not online, or more
    * than one candidate.
    */
@@ -121,6 +127,20 @@ async function refusalOf(response: Response): Promise<Refused> {
     // A body that is not JSON keeps the status as its detail: the refusal is still reported (§11).
   }
   return { ok: false, detail: detail.slice(0, DETAIL_MAX) };
+}
+
+/** The refusal of an upload: the daemon's reason word and its sentence, else its status. */
+async function uploadRefusalOf(response: Response): Promise<DaemonRefused> {
+  const status = `status ${String(response.status)}`;
+  const read = { reason: status, detail: status };
+  try {
+    const body = (await response.json()) as { reason?: unknown; error?: unknown };
+    if (typeof body.error === 'string' && body.error !== '') read.detail = body.error;
+    if (typeof body.reason === 'string' && body.reason !== '') read.reason = body.reason;
+  } catch {
+    // A body that is not JSON keeps the status as both: the refusal is still reported (§11).
+  }
+  return { ok: false, reason: read.reason.slice(0, DETAIL_MAX), detail: read.detail };
 }
 
 interface Stream {
@@ -161,12 +181,17 @@ async function readStream(stream: Stream): Promise<void> {
 }
 
 /** The production client: `fetch` to 127.0.0.1 at the daemon's port, with its credential. */
-export class LoopbackControl implements ControlApi, AppsControl, UploadsControl, ReadsControl {
+export class LoopbackControl implements ControlApi, AppsControl, UploadsControl, ReadsControl, ApiControl {
   constructor(
     private readonly props: {
       readonly port: () => number;
       readonly credential: string;
       readonly fetch: typeof fetch;
+      /**
+       * The timer `callAs`'s bound runs on (T8b review 1, I3): the relay's clock in production (cloud/index.ts), a test's
+       * own in a test. Absent, as the clients that make no relayed call leave it, the production timer.
+       */
+      readonly schedule?: Schedule;
     },
   ) {}
 
@@ -339,38 +364,64 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
     };
   }
   /**
-   * `POST /v1/channel/space {channel}` (applications R81), read until its `space_ready` or its `error`, the whole within
-   * `boundMs`: the daemon's refusal (a status, or an error event) as its reason word.
+   * A call a website's page sent through the relay (docs/plans/chat.md, the Part 2 list S1, S-b), made with the session's
+   * relay key `secret` as its bearer, never the relay's credential, and no `Origin`: only a route of
+   * `RELAY_API_ROUTES`, checked again here (it throws for any other, before anything is sent), its target as the page
+   * wrote it and the URL parser keeps it, its body as JSON and its `after` as `last-event-id`. The response's status, its
+   * head in lower case and its body as it arrives, within `signal` and {@link RELAYED_ANSWER_MS} for the head and for an
+   * answer's whole body; a stream, once its head is in, is read until the daemon ends it, `signal` aborts or `stop` is
+   * called.
    */
-  async space(
-    channel: string,
-    boundMs: number,
-  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
-    const response = await this.props.fetch(this.url('/v1/channel/space'), {
-      method: 'POST',
-      headers: this.headers(true),
-      body: JSON.stringify({ channel }),
-      signal: boundedSignal(boundMs),
-    });
-    if (response.status !== OK) return { ok: false, reason: (await refusalOf(response)).detail };
-    if (response.body === null) throw new Error('/v1/channel/space answered with no body');
-    const decoder = new SseDecoder();
-    const text = new TextDecoder();
-    for await (const chunk of response.body) {
-      for (const raw of decoder.push(text.decode(chunk as Uint8Array, { stream: true }))) {
-        const event = raw as SpaceEvent;
-        // Leaving the loop cancels the body's reader: the rest of the stream is not read.
-        if (event.type === 'space_ready' || event.type === 'error')
-          return event.type === 'space_ready' ? { ok: true } : { ok: false, reason: event.reason.slice(0, DETAIL_MAX) };
-      }
+  async callAs(secret: string, call: RelayCall, signal: AbortSignal): Promise<DaemonResponse> {
+    if (relayedRoute(call.method, call.target) === undefined)
+      throw new Error(`${call.method} is not sent to a route the relay does not carry`);
+    const hangUp = new AbortController();
+    const bound = new AbortController();
+    // The bound's words are made now, so its timer holds nothing of the call, its body least (review 1, I5).
+    const late = new Error(`a relayed ${call.method} sent no answer within ${String(RELAYED_ANSWER_MS)} ms`);
+    const clearBound = (this.props.schedule ?? timerSchedule)(() => {
+      bound.abort(late);
+    }, RELAYED_ANSWER_MS);
+    const ended = AbortSignal.any([signal, hangUp.signal, bound.signal]);
+    try {
+      const response = await this.props.fetch(`http://127.0.0.1:${String(this.props.port())}${call.target}`, {
+        method: call.method,
+        headers: {
+          authorization: `Bearer ${secret}`,
+          ...(call.body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(call.after === undefined ? {} : { 'last-event-id': call.after }),
+        },
+        ...(call.body === undefined ? {} : { body: JSON.stringify(call.body) }),
+        redirect: 'manual',
+        signal: ended,
+      });
+      const head: Record<string, string> = {};
+      response.headers.forEach((value, name) => {
+        head[name.toLowerCase()] = value;
+      });
+      const stream =
+        response.status === OK && (head['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() === SSE_TYPE;
+      // A stream is read for as long as it lasts; an answer's whole body stays within the bound.
+      if (stream) clearBound();
+      return {
+        status: response.status,
+        head,
+        chunks: textOf(response.body, clearBound),
+        stop: () => {
+          clearBound();
+          hangUp.abort();
+        },
+      };
+    } catch (error) {
+      clearBound();
+      throw error;
     }
-    throw new Error('/v1/channel/space ended before its space was ready');
   }
 
   /**
    * `POST /v1/channel/files?channel=&user=` (applications R81; agent-files R3a): the manifest's line, then the file's
    * bytes, streamed as they are read and never held whole, within `boundMs`. The upload's id, or the daemon's refusal
-   * as its reason word.
+   * as its reason and its words.
    */
   async upload(
     channel: string,
@@ -382,7 +433,7 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
       readonly bytes: () => AsyncIterable<Uint8Array>;
     },
     boundMs: number,
-  ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }> {
+  ): Promise<{ readonly ok: true; readonly upload: string } | DaemonRefused> {
     const manifest: UploadManifestEntry[] = [{ name: file.name, size: file.size, sha256: file.sha256 }];
     const query = `?${new URLSearchParams({ channel, user }).toString()}`;
     const response = await this.props.fetch(this.url('/v1/channel/files', query), {
@@ -393,7 +444,7 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
       duplex: 'half',
       signal: boundedSignal(boundMs),
     });
-    if (response.status !== OK) return { ok: false, reason: (await refusalOf(response)).detail };
+    if (response.status !== OK) return uploadRefusalOf(response);
     return { ok: true, upload: ((await response.json()) as UploadResponse).upload };
   }
 
@@ -450,6 +501,25 @@ export class LoopbackControl implements ControlApi, AppsControl, UploadsControl,
     if (!Array.isArray(deleted) || !deleted.every((each) => typeof each === 'string' && RETURNED_ID.test(each)))
       return { kind: 'failed', why: 'DELETE /v1/channel/files/<id> answered 200 without its deleted ids' };
     return { kind: 'deleted', ids: deleted as string[] };
+  }
+}
+
+/** A stream's content type (design 5.10): a 200 of it is read as a stream. */
+const SSE_TYPE = 'text/event-stream';
+
+/** A body's text as it arrives, decoded as UTF-8 across its chunks; `done` once it is read, failed or left. */
+async function* textOf(body: ReadableStream<Uint8Array> | null, done: () => void): AsyncIterable<string> {
+  try {
+    if (body === null) return;
+    const text = new TextDecoder();
+    for await (const chunk of body) {
+      const part = text.decode(chunk, { stream: true });
+      if (part !== '') yield part;
+    }
+    const rest = text.decode();
+    if (rest !== '') yield rest;
+  } finally {
+    done();
   }
 }
 

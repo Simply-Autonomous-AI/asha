@@ -110,7 +110,7 @@ export async function prepareSpace(
       body: JSON.stringify({
         channel: request.channel,
         ...(request.recipe === undefined ? {} : { recipe: request.recipe }),
-        // The rungs the message's own launch takes (docs/plans/model-ladder.md R9), as its conversation sends them.
+        // The rungs the message's own launch takes (docs/plans/archive/model-ladder.md R9), as its conversation sends them.
         ...(request.rungs === undefined ? {} : { rungs: request.rungs }),
       }),
       signal: controller.signal,
@@ -150,7 +150,7 @@ export async function prepareSpace(
 }
 
 /**
- * The files that fit the space's bounds by the usage and the bounds `space_ready` reported (R11; docs/plans/film-crew.md
+ * The files that fit the space's bounds by the usage and the bounds `space_ready` reported (R11; docs/plans/archive/film-crew.md
  * R32): strict, any file past them refuses the message (undefined, said); from a line, each that would pass one is
  * said not attached and left out.
  */
@@ -214,10 +214,10 @@ export async function upload(
       return undefined;
     }
     const answer = JSON.parse(text) as UploadResponse;
-    // Every name and path the daemon sends is checked again here (R13).
+    // Every name the daemon sends is checked again here (R13).
     for (const f of answer.files) {
       const problem = fileNameProblem(f.name, { returned: false });
-      if (problem !== undefined || !/^\/channel\/upload-[0-9a-f]{16}\/[^/]+$/.test(f.path))
+      if (problem !== undefined)
         throw new Error(`the daemon answered an upload with a file it may not name: ${JSON.stringify(f)}`);
     }
     return answer;

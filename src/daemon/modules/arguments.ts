@@ -1,9 +1,9 @@
-// A command plugin's arguments (docs/plans/extension-modules.md R31): the agent supplies a JSON object its command's
+// A command plugin's arguments (docs/plans/archive/extension-modules.md R31): the agent supplies a JSON object its command's
 // schema validates, with no unknown field; the harness builds the argument list — the fixed prefix, the options the
 // manifest fixes, then each typed value in the schema's order, after its option when it declares one — as an array,
 // run with no shell. A value beginning with `-` is refused for every type, so no value can add an option; a string or
 // remote value beginning with `file://`, `fileb://` or `@`, by which such tools read a local file, is refused.
-// A `paths` argument (docs/plans/film-crew.md R24b) is a JSON array of channel files, each checked as a read `path`
+// A `paths` argument (docs/plans/archive/film-crew.md R24b) is a JSON array of channel files, each checked as a read `path`
 // is and each a read path of the call; its option, when it declares one, is repeated before each, in the order given.
 // An `engineTool` argument (docs/plans/archive/model-builds.md R26) is the daemon's: the tool's absolute path, at its place.
 // A `job` or `jobs` argument (docs/plans/archive/resource-scheduler.md R15, R15a) is given at a job's start alone: a job id, or
@@ -102,7 +102,7 @@ function pathProblem(value: unknown): string | undefined {
 }
 
 /**
- * A `paths` argument's problem (docs/plans/film-crew.md R24b; helper of {@link valueProblem}): a list of `min` to
+ * A `paths` argument's problem (docs/plans/archive/film-crew.md R24b; helper of {@link valueProblem}): a list of `min` to
  * `max` values, each a `path` value naming a file below `/channel` once normalised — a list reads the channel space
  * only, so a root's file and `/channel` itself are refused here, naming the item.
  */

@@ -1,7 +1,7 @@
 // The two exceptions to "every folder under modules/ is a module". The first is the retired Non-neural 3D Modeler's
-// checker, kept at modules/modeler_3d/ with no module.json (docs/plans/nonneural-3d-modeler-removal.md R4). (The coding
+// checker, kept at modules/modeler_3d/ with no module.json (docs/plans/archive/nonneural-3d-modeler-removal.md R4). (The coding
 // team's pack, held here with its manifest as module.pending.json until its ladder was in the tree, left this list at
-// docs/plans/coding-team.md step 10, Answered 45.) The second is the model training pack while only its `train` environment's scorer is built (docs/plans/model-training-team.md
+// docs/plans/archive/coding-team.md step 10, Answered 45.) The second is the model training pack while only its `train` environment's scorer is built (docs/plans/archive/model-training-team.md
 // Answered 66, the lead's call): modules/model_training/ holds python/train/scorer/, a lock that pins nothing yet and no manifest, which step 6
 // writes with the blocks; it leaves this list then. Beside the scorer it holds step 8's team.json, recipes and briefs
 // (Answered 75, the lead's call), whose fields probes P3, P4 and P6 fix are not yet written, and step 3's eval

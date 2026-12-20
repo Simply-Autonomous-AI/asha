@@ -1,4 +1,4 @@
-// A persisted channel's files saved in increments and restored in bounded copies (docs/plans/film-crew.md R34), for a
+// A persisted channel's files saved in increments and restored in bounded copies (docs/plans/archive/film-crew.md R34), for a
 // channel whose team declares an allowance: its space may hold gigabytes, which one copy of all of /channel under one
 // docker call's 60 s could neither save nor restore. A checkpoint lists the space (R32b), copies only the regular
 // files that are new or whose size or mtime differ from the last promoted index — each by its own `docker cp`, without

@@ -1,4 +1,4 @@
-// The model-training director at a daemon's stop (docs/plans/model-training-team.md R4; A8 `resume`): `asha --stop`
+// The model-training director at a daemon's stop (docs/plans/archive/model-training-team.md R4; A8 `resume`): `asha --stop`
 // SIGTERMs every agent before it interrupts the jobs (src/daemon/compose.ts stopDaemon, resource-scheduler R26), so a
 // director waiting on a job is still deciding while it drains. Its drain is its own, DIRECTOR_DRAIN_MS, sized to its
 // one write a stop must let finish, a ledger line: at its bound the delivery is abandoned and the ledger is left as it

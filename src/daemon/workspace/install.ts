@@ -1,4 +1,4 @@
-// The coding team's install (docs/plans/coding-team.md R36, R10, R37; the build notes' "The install's argument
+// The coding team's install (docs/plans/archive/coding-team.md R36, R10, R37; the build notes' "The install's argument
 // lists"): two containers of the director's image, one after the other, each as uid 1001 with a command plugin's
 // limits, an environment holding no token and no daemon address, and HOME /tmp/home. The fetch container has the
 // launch's packages volume at /packages and the inputs alone at /packages/in/, never the workspace; it is the one

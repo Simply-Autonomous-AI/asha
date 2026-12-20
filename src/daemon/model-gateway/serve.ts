@@ -1,4 +1,4 @@
-// One OpenAI chat completion, served (docs/plans/openai-compatible-endpoint.md R13, R14, R19, R20; the web plan
+// One OpenAI chat completion, served (docs/plans/archive/openai-compatible-endpoint.md R13, R14, R19, R20; the web plan
 // cloud-connect-inference.md R40): the body read against the caller's bounds, the call made, and the answer written as
 // `chat.completion` or streamed as `chat.completion.chunk` events, with keep-alives while the call waits for a slot or
 // its model's start. The agent route (`POST /agent/v1/chat/completions`) and Cloud Connect 6's relayed requests both
@@ -22,7 +22,7 @@ import {
 
 /**
  * How often a streamed chat completion that waits for a slot or its model's start writes a keep-alive comment
- * (docs/plans/openai-compatible-endpoint.md R20: the owner's record `coding-agent-slot-wait`, (a), "say every 10
+ * (docs/plans/archive/openai-compatible-endpoint.md R20: the owner's record `coding-agent-slot-wait`, (a), "say every 10
  * seconds").
  */
 const CHAT_WAIT_KEEP_ALIVE_MS = 10_000;

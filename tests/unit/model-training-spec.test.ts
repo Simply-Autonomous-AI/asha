@@ -1,4 +1,4 @@
-// The model training team's job specification (docs/plans/model-training-team.md R1, R8; A1's specification half and
+// The model training team's job specification (docs/plans/archive/model-training-team.md R1, R8; A1's specification half and
 // A11): the build notes' specification parses; each refusal names its field. The director's half of A1 — a changed
 // sha256 or frozen set at an iteration's start — is the director's test.
 

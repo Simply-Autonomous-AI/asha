@@ -1,4 +1,4 @@
-# The text matcher of `leak`, `screen` and (step 6) `validate-evals` (docs/plans/model-training-team.md R14, R31; its
+# The text matcher of `leak`, `screen` and (step 6) `validate-evals` (docs/plans/archive/model-training-team.md R14, R31; its
 # build notes "A written item"): R14's three rules, the Pico V3 leak tool's. Made from `suite_text_leak.py` of the
 # Pico V3 tools at their commit 5b885f55 (`normalize`, `tokens`, `jaccard`, `match_row`, and its constants 12, 40, 0.85
 # and 8), with these changes and no other:

@@ -1,4 +1,4 @@
-// A launch's modules, checked before any container starts (docs/plans/extension-modules.md R9, R18b, R18c, R19, R20,
+// A launch's modules, checked before any container starts (docs/plans/archive/extension-modules.md R9, R18b, R18c, R19, R20,
 // R25, R29, R30, R34; A18, A19, A22, A27, A28's roots, A32's bounds): src/daemon/modules/launch.ts.
 
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
@@ -133,6 +133,7 @@ function probes(options: CheckOptions = {}) {
     installCommand: vi.fn(TREE_COMMAND),
     installFailure: vi.fn<ModuleChecksProps['installFailure']>(() => undefined),
     loadRefusal: vi.fn<ModuleChecksProps['loadRefusal']>(() => undefined),
+    missingSecrets: vi.fn<ModuleChecksProps['missingSecrets']>(() => Promise.resolve([])),
   };
 }
 
@@ -193,6 +194,7 @@ const launched = (over: Partial<LaunchModules> = {}): LaunchModules => ({
   embedding: undefined,
   roots: [],
   untrustedInput: false,
+  off: [],
   ...over,
 });
 
@@ -279,6 +281,7 @@ describe('grants (R29, A27)', () => {
         cloudGranted: true,
         cloud: ['fixture_search'],
         untrustedInput: true,
+        off: [],
       }),
       tools: [['fixture_search__search', lookupTool(mod('fixture_search'), 'search', ['untrusted-input', 'egress'])]],
     });
@@ -306,7 +309,7 @@ describe('grants (R29, A27)', () => {
     expectAsked(undeclared);
     const absent = probes();
     expect(await refusal(check({ modules: ['nope/x'] }, {}, absent))).toBe(
-      'recipes/r.json: it grants nope/x, and module nope is not installed: asha --install-module path=modules/nope --yes installs it (docs/plans/host-pack-auto-install.md R5)',
+      'recipes/r.json: it grants nope/x, and module nope is not installed: asha --install-module path=modules/nope --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)',
     );
     expectAsked(absent, { installFailure: ['nope'], installCommand: ['nope'] });
     const provider = probes();
@@ -380,6 +383,7 @@ describe('cost (R18b, R18c, A18)', () => {
         cloudGranted: true,
         cloud: ['metered_search'],
         untrustedInput: true,
+        off: [],
       }),
       tools: [['metered_search__search', lookupTool(mod('metered_search'), 'search', ['untrusted-input', 'egress'])]],
     });
@@ -724,5 +728,72 @@ describe('the grants come from the recipe alone (R9, M15; A9)', () => {
     type Props = import('../../src/daemon/agents/index.js').AgentSupervisorProps;
     expectTypeOf<Props>().not.toHaveProperty('moduleGrants');
     expectTypeOf<Props>().toHaveProperty('modules');
+  });
+});
+
+describe('optional modules (docs/plans/chat.md, "Capabilities")', () => {
+  const searchGranted = (p: ReturnType<typeof probes>, options: CheckOptions) =>
+    check({ modules: ['metered_search/search'], optionalModules: ['metered_search'] }, options, p);
+
+  /** What an off tool is: offered with the words that it is off, answered by the daemon, nothing of it acquired. */
+  const OFF_WORDS =
+    "This tool is disabled on this server: its provider is not set up. Tell the person it is disabled, and that the server's owner can turn it on from the application's page.";
+  const offLaunch = (out: Awaited<ReturnType<typeof check>>) => ({
+    acquire: out.acquire,
+    cloud: out.cloud,
+    off: out.off,
+    tools: [...out.tools.values()].map((t) => ({ wire: t.wire, off: t.off, description: t.description.slice(0, 19) })),
+  });
+
+  it('offers a metered optional module that is not enabled as off: its tools offered with the words, nothing acquired or metered', async () => {
+    const p = probes();
+    const out = await searchGranted(p, {});
+    expect(offLaunch(out)).toEqual({
+      acquire: [],
+      cloud: [],
+      off: ['metered_search'],
+      tools: [{ wire: 'metered_search__search', off: OFF_WORDS, description: 'OFF ON THIS SERVER:' }],
+    });
+    // The secret is not asked: the meter already said it is not set up.
+    expect(p.missingSecrets.mock.calls).toEqual([]);
+  });
+
+  it('offers an enabled optional module whose declared secret is not stored as off too', async () => {
+    const options = { enabled: ['metered_search'] };
+    const p = probes(options);
+    p.missingSecrets.mockImplementation(() => Promise.resolve(['SEARCH_KEY']));
+    const out = await searchGranted(p, options);
+    expect(offLaunch(out)).toMatchObject({ acquire: [], off: ['metered_search'] });
+    expect(p.missingSecrets.mock.calls).toEqual([['metered_search']]);
+  });
+
+  it('grants an optional module that is set up, as any grant', async () => {
+    const options = { enabled: ['metered_search'] };
+    const p = probes(options);
+    const out = await searchGranted(p, options);
+    expect(out.off).toEqual([]);
+    expect(offLaunch(out)).toEqual({
+      acquire: ['metered_search'],
+      cloud: ['metered_search'],
+      off: [],
+      tools: [
+        {
+          wire: 'metered_search__search',
+          off: undefined,
+          description: present(out.tools.get('metered_search__search'), 'the tool').description.slice(0, 19),
+        },
+      ],
+    });
+  });
+
+  it('still refuses an optional module while the meter file does not parse: that is a fault to repair, not a setting', async () => {
+    const options = { corruptMeter: true };
+    expect(await refusal(searchGranted(probes(options), options))).toBe(
+      'recipes/r.json: it grants metered_search/search, and module metered_search is metered, and metering.json does not parse: every metered call is refused until it is repaired or removed (budget_meter_unavailable)',
+    );
+  });
+
+  it('refuses a module that is not optional and not enabled, as before', async () => {
+    expect(await refusal(check({ modules: ['metered_search/search'] }))).toContain('is metered and not enabled');
   });
 });

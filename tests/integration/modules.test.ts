@@ -1,4 +1,4 @@
-// Extension modules end to end on the real daemon (docs/plans/extension-modules.md; A1, A3, A7–A10, A12–A14, A16,
+// Extension modules end to end on the real daemon (docs/plans/archive/extension-modules.md; A1, A3, A7–A10, A12–A14, A16,
 // A18, A19, A33): a loopback daemon over its real wire contract, the real hello-world agent run in-process by the
 // SDK, a fake model server speaking llama.cpp's stream, and the fake container runtime standing in for colima —
 // each module's container scripted through the fake's `onAttached`, so the lines the daemon writes to a module and

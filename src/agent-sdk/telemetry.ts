@@ -41,11 +41,14 @@ export const TRACE_LIMITS = {
 /** Why exporting spans failed, as the `trace.export_failed` line says it (R6). */
 export type ExportFailure = 'unauthorized' | 'rejected' | 'timeout' | 'unavailable' | 'queue_full' | 'sdk_error';
 
-/** A chat, embed or post-with-conversation was made outside any delivery, so it has no trace to belong to. */
+/**
+ * A chat, embed or post-with-conversation was made outside any delivery, so it has no trace to belong to. A route of an
+ * API (src/agent-sdk/api.ts) is one such place: it runs beside the deliveries, and the message says so.
+ */
 export class NoDeliveryContext extends Error {
   constructor(readonly call: AgentSpanName) {
     super(
-      `${call} made outside any delivery: every chat, embed and conversation post belongs to the delivery being handled`,
+      `${call} made outside any delivery: every chat, embed and conversation post belongs to the delivery being handled; a route of an API runs beside the deliveries, in none, so it cannot make one`,
     );
     this.name = 'NoDeliveryContext';
   }

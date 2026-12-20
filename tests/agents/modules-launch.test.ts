@@ -1,4 +1,4 @@
-// A module through ./asha on the built tree (docs/plans/extension-modules.md R1, R38; A1, A38 (c)). The fixture module
+// A module through ./asha on the built tree (docs/plans/archive/extension-modules.md R1, R38; A1, A38 (c)). The fixture module
 // is installed with ./asha --install-module from a temporary directory outside the repo (R1), before the daemon starts.
 // A1: a granted agent on the real model calls its tool and the result reaches the model; the repo stays clean and no
 // npm runs (an `npm` first on PATH for this whole file records any run). A38 (c): in one agent-suite run, 10 warm

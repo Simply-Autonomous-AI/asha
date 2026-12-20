@@ -1,6 +1,7 @@
 {
   // The unit tests of the portal's browser modules (tests/**/*.dom.test.ts) and the fakes they run against
-  // (tests/helpers/fake-dom.ts, fake-canvas.ts): their own project, with both the DOM library — the modules' own types
+  // (tests/helpers/fake-dom.ts, fake-canvas.ts) and the one browser test that runs the fake beside the browsers it
+  // stands in for (tests/integration/chat-fake-dom-browser.test.ts and its two helpers): their own project, with both the DOM library — the modules' own types
   // — and Node's, which the test runner needs. tsconfig.json leaves them out, so no Node module there may name a DOM
   // type, and tsconfig.portal.json still compiles the page with no Node types. The applications' kit and page tests, and
   // their fixtures, are here whether or not they touch the DOM: the contract they import names DOM types.
@@ -13,6 +14,9 @@
     "tests/**/*.dom.test.ts",
     "tests/helpers/fake-dom.ts",
     "tests/helpers/fake-canvas.ts",
+    "tests/helpers/chat-fake-kit.ts",
+    "tests/helpers/chat-fake-scenarios.ts",
+    "tests/integration/chat-fake-dom-browser.test.ts",
     "tests/fixtures/apps/**/*.ts",
     "tests/unit/app-kit-*.test.ts",
     "tests/unit/app-image-*.test.ts"

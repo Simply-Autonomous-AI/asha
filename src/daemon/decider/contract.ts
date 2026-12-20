@@ -1,4 +1,4 @@
-// The decision model's contract (docs/plans/decider-tool.md R12): what the daemon asks of it, whichever adapter it is
+// The decision model's contract (docs/plans/archive/decider-tool.md R12): what the daemon asks of it, whichever adapter it is
 // handed — StrandsDecider, which runs strands-decider on the host, or a test's fake. Chosen only in
 // productionDependencies (src/daemon/compose.ts).
 

@@ -1,11 +1,11 @@
-// No shipped file names a machine (docs/plans/oss-release.md R11, A9): every file the export ships is read, and a real
+// No shipped file names a machine (docs/plans/archive/oss-release.md R11, A9): every file the export ships is read, and a real
 // home folder, a path into a `.claude/` folder, a real macOS temporary folder, a path into a person's own files, a
 // private IPv4 address, an AWS account id, or the owner's first name or the studio's hostname fails unless allowed
 // below, named by file and line.
 
 // The header above is the Testing page's row (tools/docs/unit-table.mts), so it names no forbidden example; the detail:
 //
-// No shipped file names a machine (docs/plans/oss-release.md R11, A9): every file the export ships (tools/oss/
+// No shipped file names a machine (docs/plans/archive/oss-release.md R11, A9): every file the export ships (tools/oss/
 // manifest.json; in a published clone, every tracked file) is read, its bytes as Latin-1 so a binary file is read too,
 // and fails on a home folder's path (`/Users/<name>/`, `/home/<name>/`) whose name is not a placeholder below, a path
 // into a `.claude/` folder (where Claude Code keeps sessions, under a home folder) that is not a fabricated test value

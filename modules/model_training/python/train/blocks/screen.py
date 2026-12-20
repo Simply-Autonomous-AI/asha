@@ -1,4 +1,4 @@
-# The `screen` block (docs/plans/model-training-team.md R14 (3), (4), R36; its build notes "The blocks"): whether a text
+# The `screen` block (docs/plans/archive/model-training-team.md R14 (3), (4), R36; its build notes "The blocks"): whether a text
 # or a file of notes matches what the side that is to receive it must not see, by the same three rules as `leak`
 # (blocks/matcher.py): the frozen sets when it goes to a data member, the strategist or the analyst (`frozen`), the
 # training set when it goes to an evaluation member (`train`). It finds a copy and not a paraphrase, so no path rests

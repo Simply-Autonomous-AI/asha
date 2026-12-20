@@ -19,7 +19,7 @@ describe('installCommand', () => {
 
 describe('treeModuleIds', () => {
   // Over the repository's own modules/: tests/unit/install-command-tree.test.ts, since its subject, image_generation,
-  // is a pack the public export leaves out (docs/plans/oss-release.md R12).
+  // is a pack the public export leaves out (docs/plans/archive/oss-release.md R12).
   it('is every folder of modules/ holding a module.json, and nothing for a root without modules/', async () => {
     const root = await mkdtemp(join(tmpdir(), 'asha-tree-ids-'));
     try {

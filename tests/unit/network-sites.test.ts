@@ -1,4 +1,4 @@
-// Where the code reaches the network (docs/plans/extension-modules.md A17, R6, R17, R20): every network call site under
+// Where the code reaches the network (docs/plans/archive/extension-modules.md A17, R6, R17, R20): every network call site under
 // src/, images/, harness-images/ and modules/, by file and enclosing symbol, is on this list, and a new one fails here,
 // named, until it is added with its reason; the suites' network guard refuses any connection but loopback; and no
 // shipped recipe uses a hosted model or grants the reference AWS CLI plugin before its page records R6 (b)'s evidence.
@@ -26,7 +26,7 @@ const SITES: readonly (NetworkSite & {
     file: 'images/model-training-director/src/wiring.ts',
     symbol: 'runModelRoutes.call',
     call: 'fetch',
-    why: "the model-training director to its harness's run-model routes, each bounded (docs/plans/model-training-team.md R33)",
+    why: "the model-training director to its harness's run-model routes, each bounded (docs/plans/archive/model-training-team.md R33)",
   },
   {
     file: 'images/suite-coding/src/opencode-stand-in.ts',
@@ -56,9 +56,9 @@ const SITES: readonly (NetworkSite & {
   },
   {
     file: 'modules/tavily/index.mjs',
-    symbol: 'call',
+    symbol: 'send',
     call: 'fetch',
-    why: "Tavily's search, through the egress proxy (R6 (b), R24)",
+    why: "Tavily's search and extract, through the egress proxy, each bounded at 25 s (R6 (b), R24; chat R31)",
     plan: 'extension-modules',
   },
   {
@@ -79,6 +79,12 @@ const SITES: readonly (NetworkSite & {
     call: 'fetch',
     why: "the agent to its harness's launch route, bounded at 35,000 ms by its own timer (R30)",
     plan: 'patterns-phase-3',
+  },
+  {
+    file: 'src/agent-sdk/index.ts',
+    symbol: 'HarnessClient.modelId',
+    call: 'fetch',
+    why: "the agent to its harness's models route, once, for the id context.streamChat names (chat step 11, R13)",
   },
   {
     file: 'src/agent-sdk/index.ts',
@@ -138,6 +144,12 @@ const SITES: readonly (NetworkSite & {
     symbol: 'jobsClient.request',
     call: 'fetch',
     why: 'the agent to its harness: context.jobs, the jobs routes (resource-scheduler R32)',
+  },
+  {
+    file: 'src/agent-sdk/stream-chat.ts',
+    symbol: 'open',
+    call: 'fetch',
+    why: "the agent to its harness's OpenAI-compatible chat route, streamed, bounded at the chat bound (chat step 11, R13)",
   },
   { file: 'src/cli/commands.ts', symbol: 'channelCandidates', call: 'fetch', why: 'the CLI to the loopback daemon' },
   { file: 'src/cli/commands.ts', symbol: 'converseOnce', call: 'fetch', why: 'the CLI to the loopback daemon' },
@@ -302,37 +314,37 @@ const SITES: readonly (NetworkSite & {
     file: 'src/daemon/cloud/channel-control.ts',
     symbol: 'LoopbackControl.appRun',
     call: 'fetch',
-    why: "the relay's application state to its own daemon's GET /v1/apps/run on loopback, with the control credential, bounded at 3 s (docs/plans/applications.md R63)",
+    why: "the relay's application state to its own daemon's GET /v1/apps/run on loopback, with the control credential, bounded at 3 s (docs/plans/archive/applications.md R63)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',
     symbol: 'LoopbackControl.launchApp.request',
     call: 'fetch',
-    why: "the relay's application launch to its own daemon's POST /v1/apps/run on loopback, with the control credential, bounded at 15 minutes (docs/plans/applications.md R63)",
-  },
-  {
-    file: 'src/daemon/cloud/channel-control.ts',
-    symbol: 'LoopbackControl.space',
-    call: 'fetch',
-    why: "an image uploaded from the website: the application channel's space from its own daemon's POST /v1/channel/space on loopback, with the control credential, bounded at 30 s (docs/plans/applications.md R81)",
+    why: "the relay's application launch to its own daemon's POST /v1/apps/run on loopback, with the control credential, bounded at 15 minutes (docs/plans/archive/applications.md R63)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',
     symbol: 'LoopbackControl.upload',
     call: 'fetch',
-    why: "an image uploaded from the website: posted to its own daemon's POST /v1/channel/files on loopback as the session's user, with the control credential, bounded at 30 s (docs/plans/applications.md R81)",
+    why: "an image uploaded from the website: posted to its own daemon's POST /v1/channel/files on loopback as the session's user, with the control credential, bounded at 30 s (docs/plans/archive/applications.md R81)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',
     symbol: 'LoopbackControl.file',
     call: 'fetch',
-    why: "a picture read to the website: a file an agent returned, from its own daemon's GET /v1/channel/files/<id> on loopback, with the control credential, bounded at 30 s (docs/plans/applications.md, Version 1.1, R93)",
+    why: "a picture read to the website: a file an agent returned, from its own daemon's GET /v1/channel/files/<id> on loopback, with the control credential, bounded at 30 s (docs/plans/archive/applications.md, Version 1.1, R93)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',
     symbol: 'LoopbackControl.removeFile',
     call: 'fetch',
-    why: "the owner's delete of a returned file: its own daemon's DELETE /v1/channel/files/<id> on loopback, with the control credential, bounded at 90 s (docs/plans/files-delete-rename.md R11, R13, R14)",
+    why: "the owner's delete of a returned file: its own daemon's DELETE /v1/channel/files/<id> on loopback, with the control credential, bounded at 90 s (docs/plans/archive/files-delete-rename.md R11, R13, R14)",
+  },
+  {
+    file: 'src/daemon/cloud/channel-control.ts',
+    symbol: 'LoopbackControl.callAs',
+    call: 'fetch',
+    why: "a website page's call through the relay: one of RELAY_API_ROUTES on its own daemon on loopback, with the session's relay key and no Origin, its answer or a stream's head bounded at 40 s on the relay's clock and 60 s on the wall clock (docs/plans/chat.md, Part 2 S1, S-b)",
   },
   {
     file: 'src/daemon/cloud/channel-control.ts',
@@ -398,7 +410,7 @@ const SITES: readonly (NetworkSite & {
     file: 'src/daemon/datasets/index.ts',
     symbol: 'DatasetStager.download',
     call: 'fetch',
-    why: "a public dataset's files at one revision, each verified by the sha256 the host's listing gives (docs/plans/model-training-team.md R20)",
+    why: "a public dataset's files at one revision, each verified by the sha256 the host's listing gives (docs/plans/archive/model-training-team.md R20)",
   },
   {
     file: 'src/daemon/datasets/index.ts',
@@ -429,7 +441,19 @@ const SITES: readonly (NetworkSite & {
     file: 'src/cli/commands.ts',
     symbol: 'appsListing',
     call: 'fetch',
-    why: "`asha --app`'s check of the slug against its own daemon's GET /v1/apps on loopback, bounded (docs/plans/applications.md R57)",
+    why: "`asha --app`'s check of the slug against its own daemon's GET /v1/apps on loopback, bounded (docs/plans/archive/applications.md R57)",
+  },
+  {
+    file: 'src/cli/commands.ts',
+    symbol: 'openingCode',
+    call: 'fetch',
+    why: "`asha --app`'s ask of its own daemon's POST /v1/apps/open on loopback for the one-time code the page opens with, bounded (docs/plans/chat.md R3)",
+  },
+  {
+    file: 'src/portal/client.ts',
+    symbol: 'DaemonClient.apiResponse',
+    call: 'fetch',
+    why: "an application's page to its own daemon's API route, same origin, bounded by API_CALL_WAIT_MS (docs/plans/chat.md step 9, design 5.6)",
   },
   {
     file: 'src/portal/client.ts',

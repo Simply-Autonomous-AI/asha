@@ -8,6 +8,7 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { join } from 'node:path';
 
 import { byCodeUnit } from '../../src/shared/order.js';
+import { heldBackIn, type HeldBackPaths } from './held-back.mjs';
 
 /** A precondition does not hold; nothing was written. */
 export class ReleaseRefused extends Error {}
@@ -31,7 +32,8 @@ export type SpawnText = (
  * What a release ships and an installation holds (R2), each entry installed into the keg's libexec/ by the formula
  * (asha.rb.in; tests/unit/release.test.ts): the built code, what it reads at run time — teams/ since `--launch team=`
  * (collaborating-agents R5), decider/ (decider-tool R3), engines/ (model-builds R3: an installation's engines are read
- * from it) — and the README and third-party licences (oss-release R30).
+ * from it), evals/ holding only what the shipped ladders' loads read (chat R269: tools/release/ladder-evals.mts) — and the
+ * README and third-party licences (oss-release R30).
  */
 export const ENTRIES = [
   'LICENSE',
@@ -42,6 +44,7 @@ export const ENTRIES = [
   'decider',
   'dist',
   'engines',
+  'evals',
   'harness-images',
   'images',
   'ladders',
@@ -59,6 +62,40 @@ const PORTAL_SHIPPED = ['portal/index.html', 'dist/portal-build/src/portal/app.j
 const NEVER_SHIPPED = /^node_modules\/playwright(-core)?\//;
 /** Any path of an agent-suite fixture or test-only image, as the finished tarball is checked for (relative to its top). */
 const SUITE_PATH = /^(images|dist\/images|teams|recipes)\/suite-|^modules\/suite_/;
+
+/**
+ * What only a test application's builds make, whatever its name (docs/plans/chat.md R69, R99, R180): its bundles' own
+ * folder, outside dist/ (tools/apps/bundle.mts --fixture), and a page of tests/fixtures/apps/ compiled into the build's
+ * folder of the pages. Relative to the release's top.
+ * Matches "dist-fixtures/apps/x/bundle.json" and "dist/apps-build/tests/fixtures/apps/x/src/app.js"; rejects
+ * "dist/apps-build/modules/app_x/src/app.js" and "dist/apps/x/bundle.json".
+ * https://regex101.com/?flavor=javascript&regex=%5Edist-fixtures%5C%2F%7C%5Edist%5C%2Fapps-build%5C%2Ftests%5C%2F&testString=dist-fixtures%2Fapps%2Fx%2Fbundle.json%0Adist%2Fapps-build%2Ftests%2Ffixtures%2Fapps%2Fx%2Fsrc%2Fapp.js%0Adist%2Fapps-build%2Fmodules%2Fapp_x%2Fsrc%2Fapp.js%0Adist%2Fapps%2Fx%2Fbundle.json
+ */
+const TEST_APPLICATION_PATH = /^dist-fixtures\/|^dist\/apps-build\/tests\//;
+
+/** What a test application's manifest and folder name, which is all of it a release is checked for: its bundle, its module, its teams and its folder. */
+export interface TestApplicationNames {
+  readonly folder: string;
+  readonly slug: string;
+  readonly id: string;
+  readonly teams: readonly string[];
+}
+
+/**
+ * The places of a release's tree where each of these test applications' own files would be, as folders from the
+ * top: its bundle (`dist/apps/<slug>/`), its module (`modules/<id>/`) and each team's folder (`teams/<team>/`), where
+ * a stage build places them (tools/stage-e2e/place-test-app.mts), and its page compiled into the build's folder
+ * (`dist/tests/fixtures/apps/<folder>/`), which a type-only import of the page from src/ makes the compiler emit.
+ * `tarballProblem` takes the list as its last argument.
+ */
+export function testApplicationPaths(apps: readonly TestApplicationNames[]): string[] {
+  return apps.flatMap((app) => [
+    `dist/apps/${app.slug}/`,
+    `modules/${app.id}/`,
+    ...app.teams.map((team) => `teams/${team}/`),
+    `dist/tests/fixtures/apps/${app.folder}/`,
+  ]);
+}
 
 /** The bound on the build and on each git and tar the release runs. */
 export const CHILD_BOUND_MS = 600_000;
@@ -305,15 +342,38 @@ export function engineVerifier(root: string, spawn: SpawnText = spawnSync): Engi
 /**
  * What is wrong with the finished tarball, as `tar -tzf` lists it, or undefined when nothing is: the release checks
  * the tarball itself, not only the steps that built it. Its one folder, `name`, holds exactly the entries ENTRIES
- * names, no agent-suite fixture or test-only image, the portal whole, and no browser-test package (portal R17, R12).
+ * names, no agent-suite fixture or test-only image, nothing that is held back (tools/release/held-back.mts: `held`, its
+ * list and the build's folders for it), the portal whole, no browser-test package (portal R17, R12), and nothing of a
+ * test application (R69, R99, R180): not its bundles' folder, a page of tests/fixtures/apps/ compiled into the build, nor
+ * any folder of `testApplications` (`testApplicationPaths` of the tree's test applications), as a folder with its slash or
+ * as the one entry a link or a file of that name makes. The list is required: a caller with none to give passes `[]`, which
+ * says there are none, and a call that leaves it out is an error, not a release that is taken to hold none.
  */
-export function tarballProblem(listed: readonly string[], name: string): string | undefined {
+export function tarballProblem(
+  listed: readonly string[],
+  name: string,
+  held: HeldBackPaths,
+  testApplications: readonly string[],
+): string | undefined {
+  const testApp = listed.filter((entry) => {
+    const path = entry.slice(name.length + 1);
+    return (
+      TEST_APPLICATION_PATH.test(path) ||
+      testApplications.some((folder) => path.startsWith(folder) || path === folder.slice(0, -1))
+    );
+  });
+  if (testApp.length > 0) return `holds a test application's files (R69, R99, R180): ${testApp.join(', ')}`;
   const topLevel = [...new Set(listed.map((entry) => entry.split('/').slice(0, 2).join('/')))];
   const expected = new Set([name, `${name}/`, ...ENTRIES.map((entry) => `${name}/${entry}`)]);
   const unexpected = topLevel.filter((entry) => !expected.has(entry));
   if (unexpected.length > 0) return `holds unexpected entries: ${unexpected.join(', ')}`;
   const testOnly = listed.filter((entry) => SUITE_PATH.test(entry.slice(name.length + 1)));
   if (testOnly.length > 0) return `holds the agent suite's test-only files: ${testOnly.join(', ')}`;
+  const heldIn = heldBackIn(
+    listed.filter((entry) => entry.startsWith(`${name}/`)).map((entry) => entry.slice(name.length + 1)),
+    held,
+  );
+  if (heldIn.length > 0) return `holds what is held back (tools/release/held-back.mts): ${heldIn.join(', ')}`;
   const missingPortal = PORTAL_SHIPPED.filter((path) => !listed.includes(`${name}/${path}`));
   if (missingPortal.length > 0) return `lacks the portal's ${missingPortal.join(', ')}`;
   const testPackages = listed.filter((entry) => NEVER_SHIPPED.test(entry.slice(name.length + 1)));

@@ -1,4 +1,4 @@
-# The extension modules' base image (docs/plans/extension-modules.md R5, R6 (b), R37). The harness stages its build
+# The extension modules' base image (docs/plans/archive/extension-modules.md R5, R6 (b), R37). The harness stages its build
 # context: the compiled module runtime and shared code under app/ — nothing else. Every ToolModule's and
 # ModelProvider's image is built FROM it with the installed module directory copied to /module, by the harness, with
 # --network=none: no npm install and no network.

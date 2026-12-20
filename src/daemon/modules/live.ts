@@ -1,4 +1,4 @@
-// The opt-in live-vendor check (docs/plans/extension-modules.md R17, R18a, R19, R20; A18, A20): `npm run live:modules`,
+// The opt-in live-vendor check (docs/plans/archive/extension-modules.md R17, R18a, R19, R20; A18, A20): `npm run live:modules`,
 // outside the gate. It refuses, before anything reaches the network, a module whose manifest carries no owner's
 // approval of its cost (`cost.approved`). Then, through the module's own container and the egress proxy (the module
 // host, as a launch uses it): for a ModelProvider, each chat model's lifecycle state read first — anything but ACTIVE

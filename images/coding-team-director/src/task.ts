@@ -1,4 +1,4 @@
-// A launch of the coding team runs one task (docs/plans/coding-team.md, the Requirements' opening; R1, A1): the first
+// A launch of the coding team runs one task (docs/plans/archive/coding-team.md, the Requirements' opening; R1, A1): the first
 // user message to the director is the run's task, and any other delivery — a second task while the run goes on, or
 // after it — is answered SECOND_TASK and changes nothing: no run starts, no consult is asked. A gather of the run's
 // consult in flight arrives beside the task in hand (serveAgent's `whileBusy`) and settles that consult (Answered 38).

@@ -1,4 +1,4 @@
-# The `export-rows` block (docs/plans/model-training-team.md R14, R29; its build notes "The blocks"; Answered 50 and
+# The `export-rows` block (docs/plans/archive/model-training-team.md R14, R29; its build notes "The blocks"; Answered 50 and
 # 56): a training set version's rows, whole, as a working copy for the data-curator, written as `rows.jsonl` (the
 # set's own name) in the write path `out` of the space `train`, a folder, since a collect copies a write path only as a
 # folder (at most 268,435,456 bytes, which a collect copies, R29). The curator reads ids in it and never an

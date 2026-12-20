@@ -1,4 +1,4 @@
-// The run-model routes' service (docs/plans/model-training-team.md R33): `POST /agent/v1/run-models` serves one file of
+// The run-model routes' service (docs/plans/archive/model-training-team.md R33): `POST /agent/v1/run-models` serves one file of
 // a channel's own succeeded job as a run model, once the caller is its pack's runModels member and the five checks
 // (index.ts) pass, and holds it in use by a lease from its answer until `DELETE /agent/v1/run-models`, so the scheduler
 // never evicts it. A run model belongs to its channel, not to a token; the channel holds at most two. The daemon

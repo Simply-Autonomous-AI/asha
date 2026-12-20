@@ -1,5 +1,5 @@
 # TEST-ONLY IMAGE — never shipped (tools/release/pack.mts leaves images/suite-* and dist/images/suite-* out).
-# docs/plans/model-training-team.md, its build notes "Tests and the twin" and Answered 32: the twin's one scripted image
+# docs/plans/archive/model-training-team.md, its build notes "Tests and the twin" and Answered 32: the twin's one scripted image
 # for its eleven model members, answering each consult from the case's table in /workspace/answers.md; see
 # src/answers.ts. Built as the other images are: the staged compiled agent and SDK under app/, /workspace owned by the
 # user it runs as, nothing installed. /channel and /spaces/<name> are the harness's volumes, mounted at start.

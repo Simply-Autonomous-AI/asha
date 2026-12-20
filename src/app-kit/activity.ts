@@ -1,9 +1,14 @@
-// The run's activity model and its reducer (docs/plans/applications.md, Version 1, R65; the umbrella's §4): the
+// The run's activity model and its reducer (docs/plans/archive/applications.md, Version 1, R65; the umbrella's §4): the
 // channel stream folded into what each agent is doing, the messages between them, the files they returned, the models
 // in use with the calls to each now, and the person's requests. No DOM and no clock: the same events give the same
 // model, and time is the order of events (`seq`), which the lanes and the stage's freshness read.
 //
-// A model is in use only as the server's events name it (docs/plans/image-generation.md R45; the owner, 2026-12-06:
+// The order of events is the order they happened, not the order they arrived (R65 as amended 2026-12-11): the website's
+// relay sends the history at about four messages a second and lets every live event go ahead of it, so a message of the
+// history is given the place it had among the events (`placed`), and the links, the artifacts and the requests are kept in
+// that order. A view reads the newest of each as the last.
+//
+// A model is in use only as the server's events name it (docs/plans/archive/image-generation.md R45; the owner, 2026-12-06:
 // "The front-end should not fake any interactions without server-side telemetry driving it."): a chat call's
 // `model_start` or `model_done` names its model, a pack command's `tool_start` its rung. A call whose events name none
 // is held, its member busy, and drawn to no model: never the roster's chat model, a summary's words or a reply's.
@@ -107,6 +112,8 @@ interface Call {
   readonly summary: string;
   readonly step: number;
   readonly total: number;
+  /** When the server says it started, ISO 8601; empty for a model call, whose events carry no time. */
+  readonly at: string;
   readonly start: number;
   /** Null while it runs. */
   readonly end: number | null;
@@ -147,6 +154,12 @@ export interface ActivityModel {
   readonly skipped: number;
   /** Events folded. */
   readonly seq: number;
+  /** The `seq` of the last `gap`, 0 before any. */
+  readonly gapAt: number;
+  /** The `seq` of the last message taken from the history, 0 before any: the next one the page does not hold follows it. */
+  readonly toldAt: number;
+  /** The `seq` of the last member's leaving, 0 before any. */
+  readonly leftAt: number;
   readonly error: { readonly reason: string; readonly detail: string } | null;
 }
 
@@ -176,6 +189,9 @@ export function initialModel(run: RunState, user: string): ActivityModel {
       seen: new Set(),
       skipped: 0,
       seq: 0,
+      gapAt: 0,
+      toldAt: 0,
+      leftAt: 0,
       error: null,
     },
     run,
@@ -202,7 +218,7 @@ export function withRun(model: ActivityModel, run: RunState): ActivityModel {
 export function reduce(model: ActivityModel, event: RunEvent): ActivityModel {
   switch (event.type) {
     case 'message':
-      return model.seen.has(event.id) ? model : message(tick(model), event);
+      return model.seen.has(event.id) ? model : message(model, event);
     case 'agent_joined':
       return setAgent(tick(model), memberOf(model, event.agent), (a) => ({
         ...a,
@@ -216,7 +232,7 @@ export function reduce(model: ActivityModel, event: RunEvent): ActivityModel {
         setAgent(tick(model), member, (a) => ({ ...a, state: 'left', detail: event.detail, tool: null })),
       );
       // Nothing runs for a member that has gone (the daemon abandons its calls as it exits): its open calls end here.
-      return endOpen(left, (c) => c.agent === member, LEFT);
+      return endOpen({ ...left, leftAt: left.seq }, (c) => c.agent === member, LEFT);
     }
     case 'model_start':
     case 'model_delta':
@@ -237,7 +253,7 @@ export function reduce(model: ActivityModel, event: RunEvent): ActivityModel {
       return { ...tick(model), error: { reason: event.reason, detail: event.detail } };
     case 'gap':
       // Events were lost, an open call's end among them maybe: each open call ends here, and opens again if heard of.
-      return endOpen(tick(model), () => true, GAP);
+      return endOpen({ ...tick(model), gapAt: model.seq + 1 }, () => true, GAP);
     default:
       return { ...model, skipped: model.skipped + 1 };
   }
@@ -339,7 +355,50 @@ export function kindOf(name: string): ArtifactKind {
   return 'other';
 }
 
-function message(model: ActivityModel, event: MessageEvent): ActivityModel {
+/** Something with a place in the order of events. */
+interface Placed {
+  readonly seq: number;
+}
+
+const inOrder = <T extends Placed>(items: readonly T[]): readonly T[] => items.toSorted((a, b) => a.seq - b.seq);
+
+/**
+ * The model with one more event counted, and that event's `seq`. A live event happened after every other: it is the
+ * last. A message of the history takes the place it had, and each event after it moves one on. It follows every message
+ * the history told before it, since a host keeps the history's order, whatever the server's clock says. It comes before
+ * every live event since the last gap, since a host reads the history as its live stream opens and gives a message of
+ * both once. It was lost in that gap, so follows it, unless an event heard live before the gap is of a later time: the
+ * gap then came while the history before it still waited. (A model call has no time: one open at such a gap keeps its
+ * place, and belongs to no request told after it.)
+ */
+function placed(before: ActivityModel, event: MessageEvent): { readonly model: ActivityModel; readonly seq: number } {
+  const model = tick(before);
+  if (!event.history) return { model, seq: model.seq };
+  const time = Date.parse(event.at);
+  const next = Math.max(model.gapAt, model.toldAt) + 1;
+  const heard = [...model.links.filter((l) => l.live), ...model.calls.map((c) => ({ at: c.at, seq: c.start }))];
+  const later = heard.filter((each) => each.seq < next && Date.parse(each.at) > time).map((each) => each.seq);
+  const seq = Math.max(model.toldAt + 1, Math.min(next, ...later));
+  return { model: { ...(seq === model.seq ? model : movedOn(model, seq)), toldAt: seq }, seq };
+}
+
+/** The model with the place `from` left free: every event at it or after it moved one on. */
+function movedOn(model: ActivityModel, from: number): ActivityModel {
+  const moved = (seq: number): number => (seq >= from ? seq + 1 : seq);
+  const at = <T extends Placed>(item: T): T => ({ ...item, seq: moved(item.seq) });
+  return {
+    ...model,
+    links: model.links.map(at),
+    artifacts: model.artifacts.map(at),
+    requests: model.requests.map((r) => ({ ...at(r), reply: r.reply === null ? null : at(r.reply) })),
+    calls: model.calls.map((c) => ({ ...c, start: moved(c.start), end: c.end === null ? null : moved(c.end) })),
+    gapAt: moved(model.gapAt),
+    leftAt: moved(model.leftAt),
+  };
+}
+
+function message(before: ActivityModel, event: MessageEvent): ActivityModel {
+  const { model, seq } = placed(before, event);
   const from = partyOf(model, event.from, event.user);
   const to = partyOf(model, event.to, event.user);
   const link: Link = {
@@ -353,7 +412,7 @@ function message(model: ActivityModel, event: MessageEvent): ActivityModel {
     files: event.files,
     asks: event.asks,
     live: !event.history,
-    seq: model.seq,
+    seq,
   };
   const final = to === PERSON && from !== PERSON;
   const artifacts = event.files.map((file, n): Artifact => ({
@@ -364,40 +423,86 @@ function message(model: ActivityModel, event: MessageEvent): ActivityModel {
     conversation: event.conversation,
     at: event.at,
     final,
-    seq: model.seq,
+    seq,
   }));
+  const links = inOrder([...model.links, link]);
   const folded: ActivityModel = {
     ...model,
     seen: new Set([...model.seen, event.id]),
-    links: [...model.links, link].slice(-LINK_LIMIT),
-    artifacts: [...model.artifacts, ...artifacts],
-    requests: requestsAfter(model.requests, link, event.user),
+    links: links.slice(-LINK_LIMIT),
+    artifacts: inOrder([...model.artifacts, ...artifacts]),
+    requests: requestsAfter(model.requests, links, link, event.user),
   };
-  return event.history ? folded : agentsAfter(folded, link);
+  return event.history ? recalled(folded, link) : agentsAfter(folded, link);
 }
 
-/** The requests after a message: a new one for the person's first message of a conversation, else its state moved. */
-function requestsAfter(requests: readonly Request[], link: Link, user: string): readonly Request[] {
-  const known = requests.some((r) => r.conversation === link.conversation);
-  if (!known && link.from === PERSON)
-    return [
-      ...requests,
-      {
-        conversation: link.conversation,
-        user,
-        text: link.text,
-        at: link.at,
-        files: link.files,
-        state: 'waiting',
-        reply: null,
-        seq: link.seq,
-      },
-    ];
-  return requests.map((r) => {
-    if (r.conversation !== link.conversation || r.state === 'done' || link.from === PERSON) return r;
-    const reply = link.to === PERSON && link.kind !== 'status' && !link.asks;
-    return reply ? { ...r, state: 'done', reply: link } : { ...r, state: 'working' };
+/**
+ * The requests after a message, in order: a new one for the person's first message of a conversation, its state moved by
+ * each message of the conversation already held (a live one may arrive before the request it belongs to); else the
+ * conversation's request's state moved by this one.
+ */
+function requestsAfter(
+  requests: readonly Request[],
+  links: readonly Link[],
+  link: Link,
+  user: string,
+): readonly Request[] {
+  const known = requests.find((r) => r.conversation === link.conversation);
+  if (link.from !== PERSON) return requests.map((r) => (r === known ? requestAfter(r, link) : r));
+  // The person's later message in the conversation (an answer to a question) is no request of its own.
+  if (known !== undefined && known.seq < link.seq) return requests;
+  const asked: Request = {
+    conversation: link.conversation,
+    user,
+    text: link.text,
+    at: link.at,
+    files: link.files,
+    state: known?.state ?? 'waiting',
+    reply: known?.reply ?? null,
+    seq: link.seq,
+  };
+  const opened =
+    known === undefined
+      ? links.filter((l) => l.conversation === link.conversation && l.from !== PERSON).reduce(requestAfter, asked)
+      : asked;
+  return inOrder([...requests.filter((r) => r !== known), opened]);
+}
+
+/** A request after a member's message in its conversation: done at the first reply to the person, else at work. */
+function requestAfter(request: Request, link: Link): Request {
+  const reply = link.to === PERSON && link.kind !== 'status' && !link.asks;
+  if (reply && (request.reply === null || link.seq < request.reply.seq))
+    return { ...request, state: 'done', reply: link };
+  // A step of the history is told, not taken: it starts no request again that stopped.
+  if (request.state === 'done' || (request.state === 'failed' && !link.live)) return request;
+  return { ...request, state: 'working' };
+}
+
+/**
+ * The model after a message of the history: what the live events heard before it could not say. A call after it that was
+ * held for no request, or an older one, while its own was not yet known is its request's; a call held for a request this
+ * message says was answered before it is another's; a request a call ran for is at work; and one that nothing has been
+ * heard of since a member left stopped with it.
+ */
+function recalled(model: ActivityModel, link: Link): ActivityModel {
+  const request = model.requests.find((r) => r.conversation === link.conversation);
+  if (request === undefined) return model;
+  const open = (r: Request, call: Call): boolean =>
+    r.seq < call.start && (r.reply === null || r.reply.seq > call.start);
+  const calls = model.calls.map((call): Call => {
+    const held = model.requests.find((r) => r.conversation === call.conversation);
+    const newer = open(request, call) && (held === undefined || held.seq < request.seq);
+    const over = held === request && !open(request, call);
+    if (!newer && !over) return call;
+    return { ...call, conversation: model.requests.findLast((r) => open(r, call))?.conversation ?? '' };
   });
+  const requests = model.requests.map((r): Request => {
+    const starts = calls.filter((c) => c.conversation === r.conversation).map((c) => c.start);
+    if (r.state === 'done' || r.state === 'failed' || (r.state === 'waiting' && starts.length === 0)) return r;
+    const steps = model.links.filter((l) => l.conversation === r.conversation).map((l) => l.seq);
+    return { ...r, state: Math.max(r.seq, ...starts, ...steps) < model.leftAt ? 'failed' : 'working' };
+  });
+  return { ...model, calls, requests };
 }
 
 /** What a live message does to its parties: the sender asks, consults or is done; a consulting reader is answered. */
@@ -480,6 +585,7 @@ function modelStart(
     summary: '',
     step: 0,
     total: 0,
+    at: '',
   });
   const used = chat === '' ? withCall : { ...withCall, models: useModel(withCall, chat, chat, agent, event.call) };
   return working(setAgent(used, agent, (a) => ({ ...a, state: 'thinking' })));
@@ -521,6 +627,7 @@ function modelEnded(model: ActivityModel, event: Extract<RunEvent, { type: 'mode
     summary: '',
     step: 0,
     total: 0,
+    at: '',
   });
   const calls = held.calls.map((c) => (c.call === event.call ? { ...c, end: model.seq, outcome: event.outcome } : c));
   if (chat === '') return working({ ...held, calls });
@@ -556,6 +663,7 @@ function toolStart(model: ActivityModel, event: Extract<RunEvent, { type: 'tool_
     summary: event.summary,
     step: 0,
     total: 0,
+    at: event.at,
   });
   const used =
     runsOn === null

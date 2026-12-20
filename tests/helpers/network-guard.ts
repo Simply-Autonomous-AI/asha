@@ -1,4 +1,4 @@
-// The unit and integration suites' network guard (docs/plans/extension-modules.md A17): every module test in the gate
+// The unit and integration suites' network guard (docs/plans/archive/extension-modules.md A17): every module test in the gate
 // runs against fakes, so no test of these suites may open a connection to any address but loopback. Installed by the
 // suites' setup file, it wraps net.Socket.prototype.connect — which node:net's connect, node:tls, node:http and fetch (undici)
 // all reach — and throws, naming the address, for a TCP connection to anything but 127.0.0.0/8, ::1 or localhost.

@@ -1,7 +1,7 @@
 // The channel as a scene (docs/plans/archive/portal.md R9; docs/plans/archive/portal-scene-chat.md R1–R6, R5b, R5c): a pure simulation with
 // no access to the page, unit-tested on its own; scene-draw.ts draws it. Adapted from the robot crew of the
 // SimplyAutonomous.AI website (its `site/sim.js`, by the same holder under the same licences), whose floor, dock,
-// wandering and bubbles it keeps — its backdrop and perspective gone since docs/plans/demo-scene-refresh.md, the whole
+// wandering and bubbles it keeps — its backdrop and perspective gone since docs/plans/archive/demo-scene-refresh.md, the whole
 // canvas one flat floor. What it draws comes only from the channel: a robot per agent online, in join order — as many
 // as the floor's area holds at SCENE.cellArea a robot (`capacity`), and a "+n" badge for the rest — and, for 2 s, a robot
 // that left after its failure, crossed (R8) — one shared figure on the
@@ -28,7 +28,7 @@ import { present } from '../shared/assert-present.js';
 /** The scene's fixed numbers (docs/plans/archive/portal-scene-chat.md, demo-scene-refresh.md): its sizes, times and rates. */
 export const SCENE = Object.freeze({
   /**
-   * How many robots are drawn (docs/plans/demo-scene-refresh.md R5): the floor where a robot's feet may stand, divided
+   * How many robots are drawn (docs/plans/archive/demo-scene-refresh.md R5): the floor where a robot's feet may stand, divided
    * by this area per robot, in CSS px² at unit scale — the smallest that never draws more robots than settle apart, each
    * working (a two-line work bubble, the lead a card), at every canvas the plan's probe measured
    * (evals/probes/demo-scene-refresh-2026-10-16) — and never fewer than `minRobots`.
@@ -116,7 +116,7 @@ export interface SceneRobot {
   walkOuts: number;
   /**
    * Marked with a red ✕ since its failure status, until a later message of its own or its join clears it; it stands
-   * still meanwhile (docs/plans/demo-scene-refresh.md R8).
+   * still meanwhile (docs/plans/archive/demo-scene-refresh.md R8).
    */
   failed: boolean;
 }

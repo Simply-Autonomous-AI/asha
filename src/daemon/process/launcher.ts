@@ -45,12 +45,12 @@ export interface LaunchOptions {
   readonly cwd?: string;
   /**
    * Names taken out of the daemon's environment for this process only (the decision model's HF_TOKEN,
-   * docs/plans/decider-tool.md R3). Default: none.
+   * docs/plans/archive/decider-tool.md R3). Default: none.
    */
   readonly removeEnv?: readonly string[];
   /**
    * Every name of the daemon's environment that begins with one of these is taken out for this process only (a run
-   * model's server: no `LLAMA_ARG_*` variable, docs/plans/model-training-team.md R37). Default: none.
+   * model's server: no `LLAMA_ARG_*` variable, docs/plans/archive/model-training-team.md R37). Default: none.
    */
   readonly removeEnvPrefixes?: readonly string[];
   /**
@@ -154,7 +154,7 @@ export interface SpawnProcessLauncherOptions {
   /**
    * False: every process this launcher starts has exactly the `env` its launch names — nothing of the daemon's
    * environment, and under the watch nothing the watch's shell adds — so no `ASHA_*` variable or secret the daemon
-   * holds reaches it (the `host` executor's server, docs/plans/nonneural-3d-modeler.md R7). True: the daemon's environment with
+   * holds reaches it (the `host` executor's server, docs/plans/archive/nonneural-3d-modeler.md R7). True: the daemon's environment with
    * `env` added and `removeEnv` taken out.
    */
   readonly inheritEnv: boolean;
@@ -307,7 +307,7 @@ function notStarted(child: ChildProcess, file: string): Promise<never> {
 
 /**
  * A long-lived process whose standard input the daemon writes and whose standard output it reads (an extension
- * module's container, docs/plans/extension-modules.md R5, R34): stdout handed over chunk by chunk, stderr line by
+ * module's container, docs/plans/archive/extension-modules.md R5, R34): stdout handed over chunk by chunk, stderr line by
  * line, and its exit.
  */
 export interface InteractiveProcess {

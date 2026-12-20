@@ -1,4 +1,4 @@
-// A placement the team must honour, on the real team, on the studio (docs/plans/image-generation.md R48, A73): the
+// A placement the team must honour, on the real team, on the studio (docs/plans/archive/image-generation.md R48, A73): the
 // real image_generation team draws "a red ball in the bottom-left corner of an empty white room" (build 1), then is
 // asked of the picture it returned "move the ball to the right side" (build 2). Each build is asserted by assertBuild
 // (tests/agents/image-generation-support.ts) — the analyst's reading, the writer's, the artist's every command and
@@ -29,7 +29,7 @@ const LEFT_OF = 0.4;
 const BELOW = 0.55;
 const RIGHT_OF = 0.6;
 /** One build's bound (image-generation R37 (g) as amended 2026-12-07, R48 (g)), and a minute's reads. */
-const BUILD_MS = 22_745_000;
+const BUILD_MS = 24_545_000;
 const READS_MS = 60_000;
 const CASE_MS = BUILD_MS + READS_MS;
 /** The launch's bound, and the setup's: the launch waits for the host pack's install in this home. */

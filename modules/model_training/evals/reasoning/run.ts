@@ -1,4 +1,4 @@
-// The runner of the reasoning eval (docs/plans/model-training-team.md R23), its parts that load no model: the check of
+// The runner of the reasoning eval (docs/plans/archive/model-training-team.md R23), its parts that load no model: the check of
 // the strategy cases' folder, granted at run time, against the committed strategy-cases.sha256; the cases' names; the
 // runs, each case at each repeat once; and each rung's record, written through model-ladder's shared writer
 // (src/shared/eval-record.ts, its R14) as evals/reasoning/results/<model>.json. The scorers are score.ts's.

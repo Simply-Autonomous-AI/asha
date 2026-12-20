@@ -1,4 +1,4 @@
-// The modeler_3d checker's Python under Homebrew's interpreter (docs/plans/nonneural-3d-modeler.md A13, A14):
+// The modeler_3d checker's Python under Homebrew's interpreter (docs/plans/archive/nonneural-3d-modeler.md A13, A14):
 // check.py over the committed fixtures, one per defect code of R17 and one per rule sharing a code, each
 // failing with exactly its code and no other; publish.py's refusals. That interpreter is a prerequisite of
 // the unit suite on every machine, beside gitleaks (rules/gate-and-tests.md): the failure names the
@@ -263,7 +263,7 @@ const scratch = (prefix: string): string => {
 /** A scratch directory for a test's candidate folders. */
 const tempDir = (): { path: string } => ({ path: scratch('modeler') });
 
-describe('the modeler_3d checker over the committed fixtures (docs/plans/nonneural-3d-modeler.md R17; A13)', () => {
+describe('the modeler_3d checker over the committed fixtures (docs/plans/archive/nonneural-3d-modeler.md R17; A13)', () => {
   it('python3.14 is present (brew install python@3.14)', () => {
     expect(
       existsSync(PYTHON),
@@ -343,7 +343,7 @@ const ROOT_SPEC = {
   engines: ['geometry'],
 };
 
-describe('only publish writes the channel root (docs/plans/nonneural-3d-modeler.md R16, corrected 2026-10-26)', () => {
+describe('only publish writes the channel root (docs/plans/archive/nonneural-3d-modeler.md R16, corrected 2026-10-26)', () => {
   // A write path is the model's argument, and the channel root is where reply_with_files returns a file from: a
   // command that wrote there would put an uncertified file in a member's reach. Every command but publish writes
   // inside one build's folder, and its script refuses any other folder before writing (checks/folders.py).
@@ -400,7 +400,7 @@ describe('only publish writes the channel root (docs/plans/nonneural-3d-modeler.
   });
 });
 
-describe('the exporter’s refusals that need no image (docs/plans/nonneural-3d-modeler.md R14; A13’s unit half)', () => {
+describe('the exporter’s refusals that need no image (docs/plans/archive/nonneural-3d-modeler.md R14; A13’s unit half)', () => {
   it('a call without the three arguments is a usage error, exit 2', () => {
     expect(run('export.py', [])).toEqual({
       status: 2,
@@ -451,7 +451,7 @@ describe('the exporter’s refusals that need no image (docs/plans/nonneural-3d-
   });
 });
 
-describe('the rasterizer (docs/plans/nonneural-3d-modeler.md B13; A13’s unit half)', () => {
+describe('the rasterizer (docs/plans/archive/nonneural-3d-modeler.md B13; A13’s unit half)', () => {
   /**
    * Runs raster.render over `vertices`, `triangles` and `colours` and returns, from its JSON: each image's shape and
    * dtype, the RGB of each [view, row, column] in `pixels`, and whether each view is blank (white everywhere).
@@ -694,7 +694,7 @@ const noStep = (candidates: string, member: string, cut = false) => {
   return { code: 'bad_step', detail: cut ? detail.slice(0, 100) : detail };
 };
 
-describe('the preparer over candidate folders (docs/plans/nonneural-3d-modeler.md R15, B13; A13’s unit half)', () => {
+describe('the preparer over candidate folders (docs/plans/archive/nonneural-3d-modeler.md R15, B13; A13’s unit half)', () => {
   it('writes the report, exactly 4 previews of 512×512, the bounded summary and the PREPARED line', () => {
     const { candidates, review, spec } = preparedBuild({ geometry: 'good', 'geometry-b': 'not_watertight' });
     const out = run('prepare.py', [spec, candidates, review]);
@@ -929,7 +929,7 @@ print(json.dumps([list(image.getpixel((256, 400))), list(image.getpixel((256, 10
   });
 });
 
-describe('publish: certification is structural (docs/plans/nonneural-3d-modeler.md R16, B14; A14)', () => {
+describe('publish: certification is structural (docs/plans/archive/nonneural-3d-modeler.md R16, B14; A14)', () => {
   /**
    * Writes preview `view`: the PNG signature and its own name, so no two previews have the same bytes. publish never
    * opens a preview — it checks each is a file and copies its bytes (publish.py) — so no image library is spawned.
@@ -1696,7 +1696,7 @@ describe('the preparer reports every candidate, an unreadable one included (R15,
  * negative volume (a hole): a box in a hole is cut by nothing around it and is its gap to the hole's walls from it,
  * and `^` of a part with one of its own pieces is every piece of the part within that piece's box. Exact for the
  * boxes the tests build; the real wheel's geometry is proved in the checker's own image by
- * `tests/agents/csg-checker.test.ts` (docs/plans/nonneural-3d-modeler-removal.md R15). */
+ * `tests/agents/csg-checker.test.ts` (docs/plans/archive/nonneural-3d-modeler-removal.md R15). */
 const FAKE_MANIFOLD = [
   'import sys, types',
   'import fixtures',
@@ -1886,7 +1886,7 @@ function gapLog(log: string): string {
   ].join('\n');
 }
 
-describe('the exporter’s structural rules (docs/plans/nonneural-3d-modeler.md R26(d); A23(d))', () => {
+describe('the exporter’s structural rules (docs/plans/archive/nonneural-3d-modeler.md R26(d); A23(d))', () => {
   const candidateFolder = (): string => join(tempDir().path, 'build-1', 'candidates', 'geometry');
   const refused = (folder: string, code: string): void => {
     expect(treeOf(folder)).toEqual(['build.py', 'candidate.json']);

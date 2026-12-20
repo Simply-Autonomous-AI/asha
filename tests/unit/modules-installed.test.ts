@@ -1,4 +1,4 @@
-// The daemon's start reading the installed modules (docs/plans/extension-modules.md R2, R3, R18a, R38; A2, A3, A18,
+// The daemon's start reading the installed modules (docs/plans/archive/extension-modules.md R2, R3, R18a, R38; A2, A3, A18,
 // A34): src/daemon/modules/installed.ts — manifests only, never a name beginning with ".", an interrupted upgrade
 // logged, an invalid manifest failing the start naming the module and the field, and the metered modules' approved
 // caps over $50 refused, a command plugin's outside that sum. Every test compares the loaded map and the log whole.
@@ -218,7 +218,7 @@ describe('loadInstalledModules (R3, R38)', () => {
     const error = await rejection(loadInstalledModules(over, refused, TREE_COMMAND, NO_TREE));
     expect(error).toBeInstanceOf(CapsOverApproval);
     expect((error as Error).message).toBe(
-      "the installed metered modules' approved caps (cost.approved.capUsd) sum to 51 USD a month, over the 50 the owner approved for them (docs/plans/extension-modules.md R18a)",
+      "the installed metered modules' approved caps (cost.approved.capUsd) sum to 51 USD a month, over the 50 the owner approved for them (docs/plans/archive/extension-modules.md R18a)",
     );
     expect(refused.entries).toEqual([]);
     const at = join(await home(), 'modules');
@@ -262,7 +262,7 @@ describe('loadInstalledModules (R3, R38)', () => {
     expect(error).toBeInstanceOf(CapsOverApproval);
     expect({ message: (error as CapsOverApproval).message, total: (error as CapsOverApproval).total }).toEqual({
       message:
-        "the installed metered modules' approved caps (cost.approved.capUsd) sum to 51 USD a month, over the 50 the owner approved for them (docs/plans/extension-modules.md R18a)",
+        "the installed metered modules' approved caps (cost.approved.capUsd) sum to 51 USD a month, over the 50 the owner approved for them (docs/plans/archive/extension-modules.md R18a)",
       total: 51,
     });
     expect(refused.entries).toEqual([]);

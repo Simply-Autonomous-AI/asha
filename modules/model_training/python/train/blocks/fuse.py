@@ -1,4 +1,4 @@
-# The `fuse` block (docs/plans/model-training-team.md R16; its build notes "The blocks" and "What is copied from the
+# The `fuse` block (docs/plans/archive/model-training-team.md R16; its build notes "The blocks" and "What is copied from the
 # Pico V3 tools"; Answered 46 and 91): a trained adapter fused into the base, checked, and written as the safetensors a
 # release ships. `mlx_lm fuse` does the fusing, as `parity` runs it (blocks/parity.py); the identity check is
 # blocks/fusecheck.py's, always run; the packaging is the base's architecture's.

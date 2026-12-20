@@ -1,6 +1,6 @@
 // The stage: the scene (scene.ts) drawn on a canvas, a port of Mock B v4's `scene()` — its `draw`, `place`, `tick` and
 // `loop` (web/mockups/applications/b-production-board-v4.html at web 51d6285, lines 1152 to 1755) — in its black form
-// only (docs/plans/applications.md, Version 1, "The stage", R67): drifting dust, a band of particles along each row,
+// only (docs/plans/archive/applications.md, Version 1, "The stage", R67): drifting dust, a band of particles along each row,
 // a line between two parties that have talked with sparks riding it, a burst from sender to reader a message, a steady
 // stream from an agent to its model's dot while a call is in flight, a halo and ring on each node, and a label pill
 // under each node as an element of its own. Nothing is drawn for the files an agent has returned: the tiles and their

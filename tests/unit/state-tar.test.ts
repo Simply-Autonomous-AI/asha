@@ -224,7 +224,7 @@ describe('TarNormaliser: what a snapshot may hold', () => {
       entries: [
         { name: 'memory', type: 'directory' },
         { name: 'memory/u1', type: 'directory' },
-        { name: 'memory/u1/facts.json', type: 'file', size: 8, sha256: sha('{"a":1}\n') },
+        { name: 'memory/u1/facts.json', type: 'file', size: 8, sha256: sha('{"a":1}\n'), executable: true },
         { name: 'memory/u2', type: 'directory' },
         { name: 'memory/u2/session.json', type: 'file', size: 1500, sha256: sha('x'.repeat(1500)) },
       ],
@@ -293,12 +293,12 @@ describe('TarNormaliser: what a snapshot may hold', () => {
       entries: [
         { name: 'memory', type: 'directory' },
         { name: 'memory/group', type: 'directory' },
-        { name: 'memory/group/run.sh', type: 'file', size: 1, sha256: sha('r') },
-        { name: 'memory/group/setgid.sh', type: 'file', size: 1, sha256: sha('s') },
+        { name: 'memory/group/run.sh', type: 'file', size: 1, sha256: sha('r'), executable: true },
+        { name: 'memory/group/setgid.sh', type: 'file', size: 1, sha256: sha('s'), executable: true },
         { name: 'memory/private', type: 'directory' },
         { name: 'memory/private/key.json', type: 'file', size: 1, sha256: sha('k') },
         { name: 'memory/shared', type: 'directory' },
-        { name: 'memory/shared/all.sh', type: 'file', size: 1, sha256: sha('a') },
+        { name: 'memory/shared/all.sh', type: 'file', size: 1, sha256: sha('a'), executable: true },
         { name: 'memory/shared/notes.txt', type: 'file', size: 1, sha256: sha('n') },
       ],
     });
@@ -345,7 +345,7 @@ describe('TarNormaliser: what a snapshot may hold', () => {
         bytes: 2,
         entries: [
           { name: 'memory', type: 'directory' },
-          { name: 'memory/all', type: 'file', size: 1, sha256: sha('a') },
+          { name: 'memory/all', type: 'file', size: 1, sha256: sha('a'), executable: true },
           { name: 'memory/none', type: 'file', size: 1, sha256: sha('b') },
         ],
       },

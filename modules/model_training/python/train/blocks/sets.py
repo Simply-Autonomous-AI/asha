@@ -1,4 +1,4 @@
-# The rows and the sets `leak` and `screen` read (docs/plans/model-training-team.md R14, R36; its build notes "The
+# The rows and the sets `leak` and `screen` read (docs/plans/archive/model-training-team.md R14, R36; its build notes "The
 # blocks" and "A written item"), each as its prepared texts by position. A position is the 1-based place of an item or a
 # row among its file's lines that are not blank, which is what a block says of one in its failure and its result: never
 # an id (R14 (4)).

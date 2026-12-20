@@ -1,5 +1,7 @@
-// The Application module kind (docs/plans/applications.md, Version 1, R54; A39): the tree's app_image_generation
-// manifest parses to its declaration, and each field R54 closes is refused naming the module and that field.
+// The Application module kind (docs/plans/archive/applications.md, Version 1, R54; A39): the tree's app_image_generation
+// manifest parses to its declaration, and each field R54 closes is refused naming the module and that field; so are the
+// optional `api` and, since docs/plans/chat.md R25, `stageStandIn`, and every case of the facts' shared file
+// (tests/fixtures/apps/facts-vectors.json, which the website holds as well) is run through the parse.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,8 +14,25 @@ import {
   parseModuleManifest,
   type ApplicationManifest,
 } from '../../src/shared/modules.js';
+import { visible } from '../../src/shared/visible.js';
 
 const TREE_MANIFEST = join(import.meta.dirname, '..', '..', 'modules', 'app_image_generation', 'module.json');
+
+/** One case of the shared file: a fact's value and the one problem its first refusal names, or null when it is taken. */
+interface FactCase {
+  readonly fact: 'title' | 'summary' | 'teams' | 'stage';
+  readonly name: string;
+  readonly value: unknown;
+  readonly teams?: readonly string[];
+  readonly problem: { readonly path: string; readonly detail: string } | null;
+}
+
+/** The cases the website's tests hold byte for byte (tests/fixtures/apps/facts-vectors.json). */
+const FACT_CASES = (
+  JSON.parse(readFileSync(join(import.meta.dirname, '..', 'fixtures', 'apps', 'facts-vectors.json'), 'utf8')) as {
+    readonly cases: readonly FactCase[];
+  }
+).cases;
 
 /** A whole Application manifest, valid, for one field to be changed. */
 function fixture(): Record<string, unknown> {
@@ -59,10 +78,11 @@ describe('the Application kind (R54, A39)', () => {
     expect(manifest.application).toEqual({
       slug: 'image-generation',
       title: 'Image Generation',
-      summary: 'Make a picture from words, or edit one, and watch the team work.',
+      summary: 'Generate images on your own server and see the images you have made before.',
       entry: 'app.js',
       teams: ['image_generation'],
       contract: { major: 1, minMinor: 0 },
+      stageStandIn: { module: 'suite_app_stage', as: 'image_generation' },
     });
   });
 
@@ -153,6 +173,91 @@ describe('the Application kind (R54, A39)', () => {
       'application.contract.major',
     );
     expect(refusal(withApplication({ contract: { major: 1 } })).field).toBe('application.contract.minMinor');
+  });
+
+  it('parses an api of a member and a major (docs/plans/chat.md R6, ruling R1), and has none when it is absent', () => {
+    const parsed = parseAnyModuleManifest(withApplication({ api: { member: 'chat', major: 1 } }), 'module.json');
+    expect((parsed as ApplicationManifest).application.api).toEqual({ member: 'chat', major: 1 });
+    expect('api' in (parseAnyModuleManifest(fixture(), 'module.json') as ApplicationManifest).application).toBe(false);
+  });
+
+  it('refuses an api with another field, a member that is no member name, or a major that is no whole number', () => {
+    expect(refusal(withApplication({ api: { member: 'chat', major: 1, minor: 0 } }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.api.minor',
+      message: 'module app_fixture: application.api.minor: unknown field',
+    });
+    expect(refusal(withApplication({ api: { member: 'Chat', major: 1 } }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.api.member',
+      message: 'module app_fixture: application.api.member: "Chat" does not match /^[a-z][a-z0-9-]{0,31}$/',
+    });
+    expect(refusal(withApplication({ api: { member: 'chat', major: 1.5 } }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.api.major',
+      message: 'module app_fixture: application.api.major: must be a whole number from 0',
+    });
+    expect(refusal(withApplication({ api: { member: 'chat' } })).field).toBe('application.api.major');
+    expect(refusal(withApplication({ api: 'chat' })).field).toBe('application.api');
+  });
+
+  it('parses a stageStandIn of the module that stands in and the module it is placed as, and has none when it is absent', () => {
+    const stand = { module: 'suite_app_stage', as: 'image_generation' };
+    const parsed = parseAnyModuleManifest(withApplication({ stageStandIn: stand }), 'module.json');
+    expect((parsed as ApplicationManifest).application.stageStandIn).toEqual(stand);
+    expect(
+      'stageStandIn' in (parseAnyModuleManifest(fixture(), 'module.json') as ApplicationManifest).application,
+    ).toBe(false);
+  });
+
+  it('refuses a stageStandIn with another field, a missing one, a name that is no module id, or a value that is no object', () => {
+    const stand = { module: 'suite_app_stage', as: 'image_generation' };
+    expect(refusal(withApplication({ stageStandIn: { ...stand, team: 'x' } }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.stageStandIn.team',
+      message: 'module app_fixture: application.stageStandIn.team: unknown field',
+    });
+    expect(refusal(withApplication({ stageStandIn: { module: stand.module } }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.stageStandIn.as',
+      message: 'module app_fixture: application.stageStandIn.as: missing',
+    });
+    expect(refusal(withApplication({ stageStandIn: { as: stand.as } })).field).toBe('application.stageStandIn.module');
+    expect(refusal(withApplication({ stageStandIn: { ...stand, module: 'Suite-App-Stage' } }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.stageStandIn.module',
+      message:
+        'module app_fixture: application.stageStandIn.module: "Suite-App-Stage" does not match /^[a-z][a-z0-9_]{0,31}$/',
+    });
+    expect(refusal(withApplication({ stageStandIn: { ...stand, as: `a${'b'.repeat(32)}` } })).field).toBe(
+      'application.stageStandIn.as',
+    );
+    expect(refusal(withApplication({ stageStandIn: { ...stand, as: '' } })).message).toBe(
+      'module app_fixture: application.stageStandIn.as: must be a non-empty string',
+    );
+    expect(refusal(withApplication({ stageStandIn: { ...stand, as: 7 } })).field).toBe('application.stageStandIn.as');
+    expect(refusal(withApplication({ stageStandIn: 'suite_app_stage' }))).toEqual({
+      module: 'app_fixture',
+      field: 'application.stageStandIn',
+      message: 'module app_fixture: application.stageStandIn: must be an object',
+    });
+    expect(refusal(withApplication({ stageStandIn: null })).field).toBe('application.stageStandIn');
+  });
+
+  it.each(FACT_CASES)('$name, as the manifest parse reads it', (c) => {
+    const key = c.fact === 'stage' ? 'stageStandIn' : c.fact;
+    const change = c.fact === 'stage' ? { teams: c.teams, stageStandIn: c.value } : { [key]: c.value };
+    if (c.problem === null) {
+      const parsed = parseAnyModuleManifest(withApplication(change), 'module.json') as ApplicationManifest;
+      expect(parsed.application[key as 'title']).toEqual(c.value);
+      return;
+    }
+    const field = `application.${key}${c.problem.path}`;
+    expect(refusal(withApplication(change))).toEqual({
+      module: 'app_fixture',
+      field,
+      message: visible(`module app_fixture: ${field}: ${c.problem.detail}`),
+    });
   });
 
   it('refuses a top-level commands, naming it', () => {

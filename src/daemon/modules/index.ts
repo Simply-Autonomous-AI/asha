@@ -1,4 +1,4 @@
-// Extension modules on the daemon's side (docs/plans/extension-modules.md): the public surface the composition root,
+// Extension modules on the daemon's side (docs/plans/archive/extension-modules.md): the public surface the composition root,
 // the supervisor and the server use. Nothing here runs until a launch grants a module (R38).
 
 import { installCommand } from './install-command.js';
@@ -48,10 +48,15 @@ export interface ModuleServices {
   readonly plugins: PluginRunner;
   readonly approvals: Approvals;
   readonly meter: Meter;
-  /** This host's times of each ladder rung (docs/plans/image-generation.md R26): the launch's offer and a call's estimate. */
+  /**
+   * The module secrets (R7): a launch reads which an optional module misses, and the application's setup route stores a
+   * key the owner typed (docs/plans/chat.md, "Capabilities"), with the same writer as `asha --set-secret`.
+   */
+  readonly secrets: SecretStore;
+  /** This host's times of each ladder rung (docs/plans/archive/image-generation.md R26): the launch's offer and a call's estimate. */
   readonly timings: RungTimings;
   readonly audit: AuditLog;
-  /** Whether the image `<repository>:<digest hex>` exists (docs/plans/nonneural-3d-modeler.md R4): a launch's env-image check. */
+  /** Whether the image `<repository>:<digest hex>` exists (docs/plans/archive/nonneural-3d-modeler.md R4): a launch's env-image check. */
   readonly imagePresent: (repository: string, digest: string) => Promise<boolean>;
   /**
    * Whether this home's bundle of a host environment exists in its venv (3d-modeler R7; host-pack-auto-install R10):
@@ -60,7 +65,7 @@ export interface ModuleServices {
   readonly hostBundlePresent: (lockSha256: string, pack: string, env: string) => Promise<boolean>;
   /**
    * The boot's tree-module ensure, settled when the start's own install finished and its result is adopted
-   * (docs/plans/boot-module-ensure.md R1, R3): a launch's module checks wait for it (R2), the ensure's progress
+   * (docs/plans/archive/boot-module-ensure.md R1, R3): a launch's module checks wait for it (R2), the ensure's progress
    * lines reaching the callback while it is in flight. It waits for the first stage always, and for the host packs'
    * second stage only when `grants` (a launch's recipes' `pack/tool` grants, and its team's id, a pack's own when the
    * team is a pack's — licence-agreement R3) names a tree host pack (host-pack-auto-install R3). Resolves at once when
@@ -74,13 +79,13 @@ export interface ModuleServices {
   /** The error a pack's checked load refused it with at this start (model-builds R27), undefined for any other. */
   readonly loadRefusal: (id: string) => Error | undefined;
   /**
-   * The catalogue ids a pack's `host` environment's server holds on this machine (docs/plans/image-generation.md R6):
+   * The catalogue ids a pack's `host` environment's server holds on this machine (docs/plans/archive/image-generation.md R6):
    * those its install takes ({@link servedHostEntries}) that are whole in the model cache. A launch offers a rung whose
    * models are not all here `fits: false`, and refuses its call `module_unavailable`.
    */
   readonly servedModels: (plugin: InstalledModule, envId: string) => Promise<ReadonlySet<string>>;
   /**
-   * What each host environment's running server holds of its last call's rung (docs/plans/film-crew.md R33): a
+   * What each host environment's running server holds of its last call's rung (docs/plans/archive/film-crew.md R33): a
    * laddered call's refusal counts the others' against its budget, and records its own once it has returned.
    */
   readonly hostHoldings: HostHoldings;
@@ -102,15 +107,15 @@ export interface ModuleServicesProps {
   readonly secrets: SecretStore;
   readonly setTimer: SetTimer;
   readonly now: () => number;
-  /** The host executor's server (docs/plans/nonneural-3d-modeler.md R7): a pack `host` command's call goes through it. */
+  /** The host executor's server (docs/plans/archive/nonneural-3d-modeler.md R7): a pack `host` command's call goes through it. */
   readonly pythonServer: PythonCaller;
-  /** The same server's record of each environment's last rung (docs/plans/film-crew.md R33). */
+  /** The same server's record of each environment's last rung (docs/plans/archive/film-crew.md R33). */
   readonly hostHoldings: HostHoldings;
   /** A pack `host` environment's server-side identity (R7), composed where the models dir and home are known. */
   readonly pythonHostEnv: (plugin: InstalledModule, envId: string) => Promise<HostEnvironment>;
   /** Whether this home's bundle of a host environment exists (R7, R10), for a launch's refusal of one without it. */
   readonly hostBundlePresent: (lockSha256: string, pack: string, env: string) => Promise<boolean>;
-  /** The boot's tree-module ensure (docs/plans/boot-module-ensure.md R2); absent where no boot ensure runs. */
+  /** The boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md R2); absent where no boot ensure runs. */
   readonly ensured?: (grants: readonly string[], onProgress?: (line: string) => void) => Promise<void>;
   /** The ids of the modules the repository tree ships, whose refusals name `modules/<id>` (host-pack-auto-install R5). */
   readonly treeIds: ReadonlySet<string>;
@@ -120,7 +125,7 @@ export interface ModuleServicesProps {
   readonly loadRefused?: ReadonlyMap<string, Error>;
   /**
    * The memory a laddered host environment's rungs could have on this machine beside the pack's own team
-   * (docs/plans/image-generation.md R6): what {@link ModuleServices.servedModels} measures the rungs against.
+   * (docs/plans/archive/image-generation.md R6): what {@link ModuleServices.servedModels} measures the rungs against.
    */
   readonly installBudgetGiB: (packDir: string, manifest: TeamPackManifest) => Promise<number>;
   /** Whether an agent's token is still a running agent's: an approval's agent_gone (R12 (b)). */
@@ -187,6 +192,7 @@ export function createModuleServices(props: ModuleServicesProps): ModuleServices
   });
   return {
     installed: props.installed,
+    secrets: props.secrets,
     hostHoldings: props.hostHoldings,
     imagePresent: (repository, digest) => props.runtime.imagePresent(repository, digest),
     hostBundlePresent: props.hostBundlePresent,

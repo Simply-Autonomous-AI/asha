@@ -1,4 +1,4 @@
-// A model ladder (docs/plans/model-ladder.md R1, R3): `ladders/<id>.json`, in the tree beside `catalogue/` or in a
+// A model ladder (docs/plans/archive/model-ladder.md R1, R3): `ladders/<id>.json`, in the tree beside `catalogue/` or in a
 // pack, an ordered list of catalogue chat models best first, each a candidate or bound to the committed result of
 // its team's eval. The file's shape is checked here, then each rung's catalogue entry and each passed rung's record
 // against the tree as loaded; anything else refuses the ladder, naming the file, the field or the rung, and the
@@ -453,7 +453,7 @@ export async function entryIdentity(found: FoundEntry): Promise<EvalRecordEntry>
 
 /**
  * The rung models of ladder `id`, from the first of `dirs` whose `ladders/<id>.json` exists (a pack's folder, then the
- * tree's): what an eval's model listing adds for a member that names a ladder (docs/plans/model-ladder.md R12). Reads
+ * tree's): what an eval's model listing adds for a member that names a ladder (docs/plans/archive/model-ladder.md R12). Reads
  * the ids alone; the daemon's load checks the rest. Throws when no folder holds it, or a rung's model is not a string.
  */
 export async function ladderRungModels(dirs: readonly string[], id: string): Promise<string[]> {

@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 
 import { present } from '../../shared/assert-present.js';
 
+import { MODULE_ID_PATTERN } from '../../shared/modules.js';
 import { byCodeUnit, byKey } from '../../shared/order.js';
 import { hasInvisible, invisibleIn, visible } from '../../shared/visible.js';
 import {
@@ -40,6 +41,7 @@ import type {
 import {
   DECIDE_TOOL_NAME,
   FILE_TOOL_NAMES,
+  IMAGE_NAME_PATTERN,
   ImageManifestInvalid,
   TOOL_NAME_PATTERN,
   parseImageManifest,
@@ -83,7 +85,7 @@ interface CatalogueEntryBase {
   readonly license: { readonly id: string; readonly source: string; readonly verified: string };
 }
 
-/** A chat entry's output figure and where it comes from (docs/plans/model-ladder.md R28, PRINCIPLES §12). */
+/** A chat entry's output figure and where it comes from (docs/plans/archive/model-ladder.md R28, PRINCIPLES §12). */
 interface ChatOutputFigure {
   /** The figure: `min(stated ?? serve.trainedContext, serve.contextSize - 1)`. */
   readonly tokens: number;
@@ -109,12 +111,18 @@ export interface ChatModelEntry extends CatalogueEntryBase {
     readonly contextReason?: string;
     /**
      * The server's resident size at its peak, in GiB, as the recorded measurement bounds it
-     * (docs/plans/nonneural-3d-modeler.md R11; the worst case the memory probes recorded, models.md's table). A launch sums
+     * (docs/plans/archive/nonneural-3d-modeler.md R11; the worst case the memory probes recorded, models.md's table). A launch sums
      * the peaks it would hold resident against the machine's memory. Every chat entry records one (resource-scheduler R6).
      */
     readonly residentPeakGiB: number;
     /**
-     * The model hears (docs/plans/film-crew.md R35): its projector carries an audio encoder, so llama-server takes a
+     * The slots its server keeps, each of `contextSize` (R261): requests answered at once, in place of the model server's
+     * four, for a model whose four slots do not fit a machine's budget. Its `residentPeakGiB` is measured at this count.
+     * Absent: four.
+     */
+    readonly slots?: number;
+    /**
+     * The model hears (docs/plans/archive/film-crew.md R35): its projector carries an audio encoder, so llama-server takes a
      * request's `input_audio` parts. Only `true`, and only beside `mmproj`; absent for a model that hears nothing,
      * whose requests carrying sound the gateway refuses `audio_unsupported` before the call.
      */
@@ -131,7 +139,7 @@ export interface ChatModelEntry extends CatalogueEntryBase {
     /** The entry's own bound between a chat call's chunks, in place of the gateway's CHAT_IDLE_BOUND_MS (R25). */
     readonly idleBoundMs?: number;
     /**
-     * The entry's output figure (docs/plans/model-ladder.md R28): the most tokens one call on it may write, thinking
+     * The entry's output figure (docs/plans/archive/model-ladder.md R28): the most tokens one call on it may write, thinking
      * included, the smaller of the maximum output its source states (`stated`, or its `trainedContext` when none
      * states one) and its window less one. A launch of a laddered recipe naming no `maxTokens` gives its agent this
      * figure in place of DEFAULT_MAX_TOKENS; a fixed-model recipe never reads it.
@@ -144,7 +152,7 @@ export interface ChatModelEntry extends CatalogueEntryBase {
    */
   readonly engine?: string;
   /**
-   * The multimodal projector, an optional path that MUST be one of the entry's `files` (docs/plans/nonneural-3d-modeler.md
+   * The multimodal projector, an optional path that MUST be one of the entry's `files` (docs/plans/archive/nonneural-3d-modeler.md
    * R9): pinned by size and sha256 like every file, verified by the model store, passed to llama-server as
    * `--mmproj` with `--image-max-tokens 512`.
    */
@@ -186,7 +194,7 @@ export interface EmbeddingModelEntry extends CatalogueEntryBase {
 }
 
 /**
- * The decision model's adapter (docs/plans/decider-tool.md R1): a LoRA adapter, a pointer head and its config, served
+ * The decision model's adapter (docs/plans/archive/decider-tool.md R1): a LoRA adapter, a pointer head and its config, served
  * by the decider (src/daemon/decider/), never by llama-server. `base` names the `decider-base` entry it is trained on.
  */
 export interface DeciderEntry extends CatalogueEntryBase {
@@ -201,7 +209,7 @@ export interface DeciderBaseEntry extends CatalogueEntryBase {
 
 /**
  * A model a pack's `host` environment's server loads (docs/plans/archive/text-to-image.md R2; was `mesh`,
- * docs/plans/nonneural-3d-modeler.md R14): safetensors weights served by that Python server, never by
+ * docs/plans/archive/nonneural-3d-modeler.md R14): safetensors weights served by that Python server, never by
  * llama-server. `serve.env` names that environment.
  */
 export interface HostedModelEntry extends CatalogueEntryBase {
@@ -218,7 +226,7 @@ export type CatalogueEntry = ChatModelEntry | EmbeddingModelEntry | DeciderEntry
 /** A model llama-server serves: a chat or an embedding model. */
 export type ServedEntry = ChatModelEntry | EmbeddingModelEntry;
 
-/** A recipe's ladder as its launch resolved it (docs/plans/model-ladder.md R2, R5): the rung chosen, 1-based, of `rungs`. */
+/** A recipe's ladder as its launch resolved it (docs/plans/archive/model-ladder.md R2, R5): the rung chosen, 1-based, of `rungs`. */
 export interface RecipeLadder {
   readonly id: string;
   readonly rung: number;
@@ -230,7 +238,7 @@ export interface RecipeLadder {
 }
 
 /**
- * A recipe as {@link parseRecipe} reads it (docs/plans/model-ladder.md R2): at most one of `model` and `modelLadder`;
+ * A recipe as {@link parseRecipe} reads it (docs/plans/archive/model-ladder.md R2): at most one of `model` and `modelLadder`;
  * neither is a recipe that names no model, which only a scripted image's member may launch (the web repository's plan
  * stage-e2e.md, G3). Only a launch's resolution turns it into a {@link Recipe}, whose model is fixed.
  */
@@ -327,9 +335,16 @@ interface RecipeFields {
   readonly persist: readonly AgentAsset[];
   /**
    * The module tools its agent may call, each `<module>/<tool>` — a ToolModule's tool or a command plugin's command
-   * (docs/plans/extension-modules.md R29): its one allow list. [] — the default, when absent — grants none.
+   * (docs/plans/archive/extension-modules.md R29): its one allow list. [] — the default, when absent — grants none.
    */
   readonly modules: readonly string[];
+  /**
+   * Modules of `modules` the recipe runs without when they are not set up (docs/plans/chat.md, "Capabilities"): a metered
+   * one not enabled, or one missing a declared secret, is off at a launch, which goes on. Its tools are still offered, each
+   * description saying it is off, and the daemon answers every call of them `capability_off` without reaching the module.
+   * Absent — the default — none: such a module refuses the launch.
+   */
+  readonly optionalModules?: readonly string[];
   /** Host folders its command plugin calls may name, besides /channel (R30): [] — the default — names none. */
   readonly roots: readonly RootSpec[];
   /**
@@ -349,26 +364,26 @@ interface RecipeFields {
    */
   readonly nestedCalls?: true;
   /**
-   * Its consults name one member each (docs/plans/nonneural-3d-modeler.md R15a): the consult tool its agent is offered takes
+   * Its consults name one member each (docs/plans/archive/nonneural-3d-modeler.md R15a): the consult tool its agent is offered takes
    * exactly one request, and a call naming more is refused to the model as a correction. Absent — the default —
    * consult asks one to ten agents in one call, as agent-calls R1 says.
    */
   readonly singleConsult?: true;
   /**
-   * Its agent may hand its next unit to itself (docs/plans/film-crew.md R3a): an internal message it addresses to its
+   * Its agent may hand its next unit to itself (docs/plans/archive/film-crew.md R3a): an internal message it addresses to its
    * own handle is posted, and delivered to it once it acks the delivery it posted it from. Absent — the default — a
    * message to oneself is refused, as it always was.
    */
   readonly selfDelivery?: true;
   /**
-   * Its `messageTimeoutMs` bounds the time between its statuses, not the whole delivery (docs/plans/coding-team.md R27,
+   * Its `messageTimeoutMs` bounds the time between its statuses, not the whole delivery (docs/plans/archive/coding-team.md R27,
    * the owner's record `coding-team-production-bounds` (b)): each status it posts in the conversation of a delivery it
    * holds restarts that delivery's bound, so a long run that keeps starting steps is never ended by the clock, and one
    * that starts nothing for `messageTimeoutMs` is. Absent — the default — the bound is on the whole delivery.
    */
   readonly progressBound?: true;
   /**
-   * The shape of its `reply` (docs/plans/image-generation.md R34): a JSON Schema its reply tool takes in place of `text`,
+   * The shape of its `reply` (docs/plans/archive/image-generation.md R34): a JSON Schema its reply tool takes in place of `text`,
    * every field a string, so the model fills named fields and the SDK writes them as one `KEY: value` line each.
    * Absent: reply takes `text`, byte for byte as before.
    */
@@ -376,12 +391,12 @@ interface RecipeFields {
   /** Its recipe names `noPass: true` (docs/plans/archive/agent-calls.md R4 as amended 2026-10-31): its call turns offer no pass. */
   readonly noPass?: true;
   /**
-   * Its agent may call the two dataset routes (docs/plans/model-training-team.md R20): only `true`, and only for a recipe
+   * Its agent may call the two dataset routes (docs/plans/archive/model-training-team.md R20): only `true`, and only for a recipe
    * whose image says `"scripted": true` ({@link checkDatasets}), so that no model is offered them. Absent — the default — none.
    */
   readonly datasets?: true;
   /**
-   * The most tokens one of its agent's model calls may ask for (docs/plans/nonneural-3d-modeler.md R26(e)): an integer
+   * The most tokens one of its agent's model calls may ask for (docs/plans/archive/nonneural-3d-modeler.md R26(e)): an integer
    * in 1..RECIPE_MAX_TOKENS_LIMIT, for a thinking model whose thinking comes before its answer. Absent — the default —
    * DEFAULT_MAX_TOKENS.
    */
@@ -406,14 +421,14 @@ interface RecipeFields {
    */
   readonly folderTask?: FolderTask;
   /**
-   * A coding team member's session bounds (docs/plans/coding-team.md R27, R34): coding-agent's `folderTask` keys and
+   * A coding team member's session bounds (docs/plans/archive/coding-team.md R27, R34): coding-agent's `folderTask` keys and
    * ranges, opencode's calls and session per consult and the container's memory and CPUs (the lead's calls under the
    * owner's 2026-11-26 instruction, coding-team Answered 34, 35). Present exactly when its image says
    * `"workspace": true`, checked at the launch (`checkMemberTask`); absent — the default — for every other recipe.
    */
   readonly memberTask?: FolderTask;
   /**
-   * The decisions its agent may ask the decision model through the `decide` tool (docs/plans/decider-tool.md R10), by
+   * The decisions its agent may ask the decision model through the `decide` tool (docs/plans/archive/decider-tool.md R10), by
    * name. Present exactly when `tools` names `decide`; absent — the default — for every other recipe.
    */
   readonly decisions?: Readonly<Record<string, Decision>>;
@@ -511,12 +526,12 @@ export class DocumentsNeedFileTools extends DefinitionError {
   }
 }
 
-const ID = /^[a-z0-9][a-z0-9._-]*$/;
+const ID = IMAGE_NAME_PATTERN;
 const SHA1_HEX = /^[0-9a-f]{40}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /**
- * A licence id, safe to show in a terminal and the portal (docs/plans/licence-agreement.md R8): matches "apache-2.0"
+ * A licence id, safe to show in a terminal and the portal (docs/plans/archive/licence-agreement.md R8): matches "apache-2.0"
  * and "LicenseRef-x.1+", not "MIT License", "-mit" or one of 65 characters.
  */
 const LICENCE_ID = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/;
@@ -524,6 +539,39 @@ const PICKLE = /\.(bin|pt|pth|pkl|ckpt)$/i;
 
 function isName(value: string): boolean {
   return ID.test(value);
+}
+
+/** Whether `dir` is an image's folder: it holds a Dockerfile (`access` refused for any reason but a missing one is thrown). */
+async function isImageFolder(dir: string): Promise<boolean> {
+  try {
+    await access(join(dir, 'Dockerfile'));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether `dir` is an image's folder, for an included name: a name no folder can have (too long for the file system, or
+ * below a plain file) is no image, as one with no folder is; any other failure of the file system is thrown.
+ */
+async function isIncludedFolder(dir: string): Promise<boolean> {
+  try {
+    return await isImageFolder(dir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOTDIR' || code === 'ENAMETOOLONG') return false;
+    throw error;
+  }
+}
+
+/** An image's manifest file, read: a missing one is refused naming it, as every image declares its tools there. */
+function readImageJson(file: string): Promise<unknown> {
+  return readJson(
+    file,
+    () => new ImageManifestInvalid(file, 'missing: every image declares its tools here ({"tools": []} for none)'),
+  );
 }
 
 /** A recipe's `tools`: a list of names matching TOOL_NAME_PATTERN, each at most once (part of `parseRecipe`). */
@@ -562,7 +610,7 @@ function parseRecipeDecisions(
 }
 
 /**
- * A recipe's `answerSchema` (docs/plans/image-generation.md R34), or the problem: `{type: 'object', anyOf}`, each
+ * A recipe's `answerSchema` (docs/plans/archive/image-generation.md R34), or the problem: `{type: 'object', anyOf}`, each
  * variant an object whose every property is a string and whose every required name is a property, so what the model
  * fills can always be written as one line per field.
  */
@@ -585,7 +633,7 @@ function checkRecipeFlags(
   persist: readonly AgentAsset[],
 ): void {
   // R33: only true; absent is the default, and false would be a second way to say it. The same for each flag
-  // (selfDelivery: docs/plans/film-crew.md R3a).
+  // (selfDelivery: docs/plans/archive/film-crew.md R3a).
   for (const [name, value] of Object.entries(flags))
     if (value !== undefined && value !== true)
       throw new DefinitionError(file, `${name} must be true when given, not ${JSON.stringify(value)}`);
@@ -666,6 +714,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
       'documents',
       'persist',
       'modules',
+      'optionalModules',
       'roots',
       'restart',
       'launch',
@@ -690,6 +739,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
       'documents',
       'persist',
       'modules',
+      'optionalModules',
       'roots',
       'restart',
       'launch',
@@ -743,6 +793,7 @@ export function parseRecipe(raw: unknown, file: string): ParsedRecipe {
     documents,
     persist,
     modules: o['modules'] === undefined ? [] : moduleGrants(o['modules'], file),
+    ...optionalModules(o['optionalModules'], o['modules'], file),
     roots: o['roots'] === undefined ? [] : parseRoots(o['roots'], (problem) => new DefinitionError(file, problem)),
     ...(restart === undefined ? {} : { restart }),
     ...(launch === undefined ? {} : { launch }),
@@ -882,6 +933,30 @@ function moduleGrants(raw: unknown, file: string): string[] {
   return raw;
 }
 
+/**
+ * A recipe's `optionalModules` (docs/plans/chat.md, "Capabilities"): a list of module ids, each at most once, each the
+ * module of a grant in its `modules`. Absent: nothing, so a recipe without it reads as before.
+ */
+function optionalModules(
+  raw: unknown,
+  grants: unknown,
+  file: string,
+): { readonly optionalModules?: readonly string[] } {
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw) || !raw.every((m): m is string => typeof m === 'string' && MODULE_ID_PATTERN.test(m)))
+    throw new DefinitionError(
+      file,
+      `optionalModules must be a list of module ids, each matching ${String(MODULE_ID_PATTERN)}`,
+    );
+  const twice = raw.find((m, i) => raw.indexOf(m) !== i);
+  if (twice !== undefined) throw new DefinitionError(file, `optionalModules names "${twice}" twice`);
+  const granted = Array.isArray(grants) ? grants.map((g) => String(g).split('/')[0]) : [];
+  const ungranted = raw.find((m) => !granted.includes(m));
+  if (ungranted !== undefined)
+    throw new DefinitionError(file, `optionalModules names "${ungranted}", which no grant of its modules names`);
+  return { optionalModules: raw };
+}
+
 /** `roots` (R30), in a recipe or a team file: a list of {name, path, mode}, names unique; the folders are checked at the launch. */
 export function parseRoots(raw: unknown, fail: (problem: string) => Error): RootSpec[] {
   if (!Array.isArray(raw)) throw fail('roots must be a list of {"name", "path", "mode"}');
@@ -984,7 +1059,7 @@ const FOLDER_TASK_RANGES = [
 ] as const;
 
 /**
- * A coding team member's own waits around one opencode session (docs/plans/coding-team.md R27, R34): two kills of 10,000
+ * A coding team member's own waits around one opencode session (docs/plans/archive/coding-team.md R27, R34): two kills of 10,000
  * ms each and 10,000 ms to take and answer its file. A member task's messageTimeoutMs is at least opencodeBoundMs plus
  * this.
  */
@@ -1006,7 +1081,7 @@ const MEMBER_TASK_KEY: TaskKey = {
   key: 'memberTask',
   fixedMs: MEMBER_TASK_FIXED_MS,
   waits:
-    "the member's two kills of 10,000 ms and 10,000 ms to take and answer its file (docs/plans/coding-team.md R27, R34)",
+    "the member's two kills of 10,000 ms and 10,000 ms to take and answer its file (docs/plans/archive/coding-team.md R27, R34)",
 };
 
 /**
@@ -1021,7 +1096,7 @@ function recipeTasks(
   if (o['folderTask'] !== undefined && o['memberTask'] !== undefined)
     throw new DefinitionError(
       file,
-      "names both folderTask and memberTask: a folder task is the single coding agent's, a member task a coding team member's (docs/plans/coding-team.md R34)",
+      "names both folderTask and memberTask: a folder task is the single coding agent's, a member task a coding team member's (docs/plans/archive/coding-team.md R34)",
     );
   if (o['folderTask'] !== undefined)
     return { folderTask: recipeTask(o['folderTask'], file, messageTimeoutMs, FOLDER_TASK_KEY) };
@@ -1096,7 +1171,7 @@ export function checkFolderTask(props: {
 }
 
 /**
- * docs/plans/coding-team.md R11, R34: a recipe whose image says `"workspace": true` runs only as a member of a team
+ * docs/plans/archive/coding-team.md R11, R34: a recipe whose image says `"workspace": true` runs only as a member of a team
  * that declares `workspace` (`inWorkspaceTeam`: false for a recipe launched alone, by a team with none, or by a
  * member's launch grant), and carries `memberTask`; `memberTask` is for such a recipe alone. Checked against its image
  * before any container starts, after {@link checkFolderTask}, which refuses `folderTask` on such an image; throws
@@ -1113,24 +1188,24 @@ export function checkMemberTask(props: {
     if (recipe.memberTask !== undefined)
       throw new DefinitionError(
         recipeFile,
-        `memberTask is only for a recipe whose image says "workspace": true; image "${image.name}" does not (docs/plans/coding-team.md R34)`,
+        `memberTask is only for a recipe whose image says "workspace": true; image "${image.name}" does not (docs/plans/archive/coding-team.md R34)`,
       );
     return;
   }
   if (!inWorkspaceTeam)
     throw new DefinitionError(
       recipeFile,
-      `its image "${image.name}" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/coding-team.md R11)`,
+      `its image "${image.name}" says "workspace": true, so it runs only as a member of a team that declares workspace, and this launch is not one (docs/plans/archive/coding-team.md R11)`,
     );
   if (recipe.memberTask === undefined)
     throw new DefinitionError(
       recipeFile,
-      `names no memberTask: its image "${image.name}" says "workspace": true (docs/plans/coding-team.md R34)`,
+      `names no memberTask: its image "${image.name}" says "workspace": true (docs/plans/archive/coding-team.md R34)`,
     );
 }
 
 /**
- * docs/plans/model-training-team.md R20: `datasets: true` grants the two dataset routes to a scripted member alone, so a
+ * docs/plans/archive/model-training-team.md R20: `datasets: true` grants the two dataset routes to a scripted member alone, so a
  * recipe names it only when its image says `"scripted": true`. Checked against its image before any container starts;
  * throws DefinitionError naming the recipe file and the image.
  */
@@ -1143,7 +1218,7 @@ export function checkDatasets(props: {
   if (recipe.datasets === true && image.manifest.scripted !== true)
     throw new DefinitionError(
       recipeFile,
-      `datasets is only for a recipe whose image says "scripted": true; image "${image.name}" does not: no model is offered the dataset routes (docs/plans/model-training-team.md R20)`,
+      `datasets is only for a recipe whose image says "scripted": true; image "${image.name}" does not: no model is offered the dataset routes (docs/plans/archive/model-training-team.md R20)`,
     );
 }
 
@@ -1160,7 +1235,7 @@ export function checkFolderTaskFits(props: {
   const [key, task, cite] =
     recipe.memberTask === undefined
       ? (['folderTask', recipe.folderTask, 'docs/plans/archive/coding-agent.md R14'] as const)
-      : (['memberTask', recipe.memberTask, 'docs/plans/coding-team.md R34'] as const);
+      : (['memberTask', recipe.memberTask, 'docs/plans/archive/coding-team.md R34'] as const);
   if (task === undefined) return;
   if (task.memoryGiB > vm.memoryGiB || task.cpus > vm.cpus)
     throw new DefinitionError(
@@ -1218,7 +1293,7 @@ function recipeDocuments(raw: unknown, file: string): RecipeDocument[] {
   return documents;
 }
 
-/** The catalogue's kinds: models llama-server serves, and the decision model's two (docs/plans/decider-tool.md R1). */
+/** The catalogue's kinds: models llama-server serves, and the decision model's two (docs/plans/archive/decider-tool.md R1). */
 const CATALOGUE_KINDS = ['chat', 'embedding', 'decider', 'decider-base', 'hosted'] as const;
 
 /** Each kind's own keys, beside the ones every entry has. */
@@ -1363,18 +1438,18 @@ function licenceSource(
   if (named === undefined || (named !== MODEL_CARD && !LICENCE_FILES.includes(named)))
     throw new DefinitionError(
       file,
-      `license.source "${source}" is not ${visible(at)} followed by ${LICENCE_FILES.join(', ')} or ${MODEL_CARD}: a licence is read from the model's own repository at its pinned revision (docs/plans/licence-agreement.md R1)`,
+      `license.source "${source}" is not ${visible(at)} followed by ${LICENCE_FILES.join(', ')} or ${MODEL_CARD}: a licence is read from the model's own repository at its pinned revision (docs/plans/archive/licence-agreement.md R1)`,
     );
   if (named !== MODEL_CARD && !entry.paths.has(named))
     throw new DefinitionError(
       file,
-      `license.source names ${named}, which files does not pin, so the licence has no fingerprint (docs/plans/licence-agreement.md R1)`,
+      `license.source names ${named}, which files does not pin, so the licence has no fingerprint (docs/plans/archive/licence-agreement.md R1)`,
     );
   return source;
 }
 
 /**
- * A chat entry's `serve.audio` (docs/plans/film-crew.md R35): absent, or `true` beside an `mmproj`, since llama-server
+ * A chat entry's `serve.audio` (docs/plans/archive/film-crew.md R35): absent, or `true` beside an `mmproj`, since llama-server
  * hears through the multimodal projector; anything else a DefinitionError naming the rule.
  */
 function serveAudio(raw: unknown, mmproj: string | undefined, file: string): true | undefined {
@@ -1382,12 +1457,12 @@ function serveAudio(raw: unknown, mmproj: string | undefined, file: string): tru
   if (raw !== true)
     throw new DefinitionError(
       file,
-      'serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/film-crew.md R35)',
+      'serve.audio must be true; a model that hears nothing names no serve.audio (docs/plans/archive/film-crew.md R35)',
     );
   if (mmproj === undefined)
     throw new DefinitionError(
       file,
-      'serve.audio needs mmproj: llama-server hears through the multimodal projector (docs/plans/film-crew.md R35)',
+      'serve.audio needs mmproj: llama-server hears through the multimodal projector (docs/plans/archive/film-crew.md R35)',
     );
   return raw;
 }
@@ -1538,7 +1613,7 @@ function entryBounds(
 }
 
 /**
- * A chat entry's `serve.output` (docs/plans/model-ladder.md R28): `{tokens, stated, source, verified}`, `tokens` the
+ * A chat entry's `serve.output` (docs/plans/archive/model-ladder.md R28): `{tokens, stated, source, verified}`, `tokens` the
  * smaller of `stated` (or `serve.trainedContext` when it is null) and the window less one, and nothing else. Throws
  * naming the field.
  */
@@ -1556,19 +1631,19 @@ function outputFigure(
   if (tokens >= contextSize)
     throw new DefinitionError(
       file,
-      `serve.output.tokens ${String(tokens)} is not below serve.contextSize ${String(contextSize)}, which must hold the prompt as well (docs/plans/model-ladder.md R28)`,
+      `serve.output.tokens ${String(tokens)} is not below serve.contextSize ${String(contextSize)}, which must hold the prompt as well (docs/plans/archive/model-ladder.md R28)`,
     );
   if (stated === null && trainedContext === undefined)
     throw new DefinitionError(
       file,
-      'serve.output.stated is null and the entry gives no serve.trainedContext to take in its place (docs/plans/model-ladder.md R28)',
+      'serve.output.stated is null and the entry gives no serve.trainedContext to take in its place (docs/plans/archive/model-ladder.md R28)',
     );
   const limit = stated ?? (trainedContext as number);
   const expected = Math.min(limit, contextSize - 1);
   if (tokens !== expected)
     throw new DefinitionError(
       file,
-      `serve.output.tokens ${String(tokens)} is not ${String(expected)}, the smaller of ${stated === null ? 'serve.trainedContext' : 'serve.output.stated'} ${String(limit)} and serve.contextSize less one (docs/plans/model-ladder.md R28)`,
+      `serve.output.tokens ${String(tokens)} is not ${String(expected)}, the smaller of ${stated === null ? 'serve.trainedContext' : 'serve.output.stated'} ${String(limit)} and serve.contextSize less one (docs/plans/archive/model-ladder.md R28)`,
     );
   return { tokens, stated, source, verified };
 }
@@ -1610,6 +1685,7 @@ function chatEntry(
     'firstChunkBoundMs',
     'idleBoundMs',
     'output',
+    'slots',
   ];
   const so = closedObject(o['serve'], file, 'serve.', ['contextSize', ...optionalServe], optionalServe);
   const contextSize = positiveInt(so, file, 'contextSize', 'serve.');
@@ -1627,11 +1703,12 @@ function chatEntry(
   if (mmproj !== undefined && contextSize !== 8192 && contextReason === undefined)
     throw new DefinitionError(
       file,
-      `serve.contextSize ${String(contextSize)} with mmproj must be 8,192 or carry serve.contextReason (docs/plans/nonneural-3d-modeler.md R9)`,
+      `serve.contextSize ${String(contextSize)} with mmproj must be 8,192 or carry serve.contextReason (docs/plans/archive/nonneural-3d-modeler.md R9)`,
     );
   checkTrainedContext(file, contextSize, trainedContext, contextReason);
   const output = so['output'] === undefined ? undefined : outputFigure(so['output'], file, contextSize, trainedContext);
   const audio = serveAudio(so['audio'], mmproj, file);
+  const slots = servedSlots(so['slots'], file);
   return {
     ...base,
     kind: 'chat',
@@ -1644,6 +1721,7 @@ function chatEntry(
       ...args,
       ...bounds,
       ...(output === undefined ? {} : { output }),
+      ...slots,
     },
     ...engine,
     chat: chatSettings(o, file),
@@ -1651,6 +1729,23 @@ function chatEntry(
     ...(mmproj === undefined ? {} : { mmproj }),
     ...(o['toolParameters'] === undefined ? {} : { toolParameters: flatOnly(o['toolParameters'], file) }),
   };
+}
+
+/**
+ * The slots a chat model's server keeps when its entry names none (D17), and so the most an entry may name: an entry may
+ * only lower it (R261). The model server reads it from here, so that the two cannot part.
+ */
+export const CHAT_SLOTS = 4;
+
+/** A chat entry's `serve.slots`, when it names one: a whole number from 1 to the model server's four (R261). */
+function servedSlots(value: unknown, file: string): { readonly slots?: number } {
+  if (value === undefined) return {};
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > CHAT_SLOTS)
+    throw new DefinitionError(
+      file,
+      `serve.slots must be a whole number of slots from 1 to ${String(CHAT_SLOTS)} (R261)`,
+    );
+  return { slots: value };
 }
 
 /**
@@ -1733,7 +1828,7 @@ export async function readEngines(root: string): Promise<ReadonlyMap<string, Eng
 }
 
 /** Loads definitions from the repo's checked-in `images/`, `recipes` and `catalogue/`, and from each team pack's
- * folder (docs/plans/nonneural-3d-modeler.md R3): the tree first, then every pack; a name in two roots fails naming both files. */
+ * folder (docs/plans/archive/nonneural-3d-modeler.md R3): the tree first, then every pack; a name in two roots fails naming both files. */
 export class Definitions {
   /** The harness's engines, read once (docs/plans/archive/model-builds.md R3). */
   private enginesRead: Promise<ReadonlyMap<string, Engine>> | undefined;
@@ -1766,19 +1861,48 @@ export class Definitions {
 
   private async imageAt(rootDir: string, name: string): Promise<ImageDefinition | undefined> {
     const dir = join(rootDir, 'images', name);
-    try {
-      await access(join(dir, 'Dockerfile'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
-    }
+    if (!(await isImageFolder(dir))) return undefined;
     const manifestFile = join(dir, 'image.json');
-    const raw = await readJson(
-      manifestFile,
-      () =>
-        new ImageManifestInvalid(manifestFile, 'missing: every image declares its tools here ({"tools": []} for none)'),
-    );
-    return { name, dir, repository: `asha-image-${name}`, manifest: parseImageManifest(raw, manifestFile) };
+    const manifest = parseImageManifest(await readImageJson(manifestFile), manifestFile, name);
+    await this.requireIncluded(manifest, manifestFile);
+    return { name, dir, repository: `asha-image-${name}`, manifest };
+  }
+
+  /**
+   * Each image `manifest` includes is an image of the tree (the root's own `images/`, whichever root the image being read
+   * is in) and includes no other: refused here, where the manifest is read for a launch, so that nothing is staged or
+   * built for a context that cannot be made. A context holds the compiled folder of each image named and no more, so an
+   * included image's own includes would be missing when the image starts. Of an included image's manifest only its
+   * `includes` is read, to say so; its compiled folder is staging's to find.
+   */
+  private async requireIncluded(manifest: ImageManifest, manifestFile: string): Promise<void> {
+    const included = manifest.includes ?? [];
+    const folders = await Promise.all(included.map((name) => isIncludedFolder(join(this.root, 'images', name))));
+    const missing = folders.findIndex((is) => !is);
+    if (missing >= 0) {
+      const name = String(included[missing]);
+      throw new ImageManifestInvalid(
+        manifestFile,
+        `includes[${String(missing)}] "${name}" is not an image of this tree (no images/${name}/Dockerfile)`,
+      );
+    }
+    const deeper = await Promise.all(included.map((name) => this.includesOf(name)));
+    const second = deeper.findIndex((names) => names.length > 0);
+    if (second >= 0) {
+      const name = String(included[second]);
+      const third = (deeper[second] ?? []).map((n) => `"${n}"`).join(', ');
+      throw new ImageManifestInvalid(
+        manifestFile,
+        `includes[${String(second)}] "${name}" itself includes ${third} (images/${name}/image.json), ` +
+          'which its context would not hold when the image starts: an included image includes no other, one level being all a context holds (docs/architecture/recipes.md#image)',
+      );
+    }
+  }
+
+  /** The names the tree's image `name` includes: read and parsed as for a launch, so a manifest that cannot be is named. */
+  private async includesOf(name: string): Promise<readonly string[]> {
+    const file = join(this.root, 'images', name, 'image.json');
+    return parseImageManifest(await readImageJson(file), file, name).includes ?? [];
   }
 
   /**
@@ -1786,7 +1910,7 @@ export class Definitions {
    * name is no name, and DefinitionError naming both folders when two have it (3d-modeler R3).
    */
   async image(name: string): Promise<ImageDefinition> {
-    if (!isName(name)) throw new UnknownImage(name);
+    if (!IMAGE_NAME_PATTERN.test(name)) throw new UnknownImage(name);
     const found: ImageDefinition[] = [];
     const tree = await this.imageAt(this.root, name);
     if (tree !== undefined) found.push(tree);
@@ -1896,7 +2020,7 @@ export class Definitions {
   }
 
   /**
-   * Every recipe that could be launched (docs/plans/extension-modules.md R25's shared-root comparison): each
+   * Every recipe that could be launched (docs/plans/archive/extension-modules.md R25's shared-root comparison): each
    * recipes/*.json, and each member of each team under teams/ with its team file's roots. A recipe or team that does
    * not parse is left out: it cannot launch, and its own launch fails, naming why.
    */
@@ -2075,7 +2199,7 @@ export class Definitions {
   }
 
   /**
-   * The model ladder `id` a recipe names (docs/plans/model-ladder.md R1, R2, R3): `ladders/<id>.json` of the pack
+   * The model ladder `id` a recipe names (docs/plans/archive/model-ladder.md R1, R2, R3): `ladders/<id>.json` of the pack
    * holding `recipeFile` first, then of the tree; its rungs' entries found from the ladder's root — a pack's own
    * catalogue first, then the tree's — and each passed rung's record checked against the tree as loaded. Throws
    * DefinitionError naming the file when none has it or it is refused.
@@ -2148,7 +2272,7 @@ export class Definitions {
   }
 
   /**
-   * A decider entry and the `decider-base` entry its `base` names (docs/plans/decider-tool.md R1). A base that is
+   * A decider entry and the `decider-base` entry its `base` names (docs/plans/archive/decider-tool.md R1). A base that is
    * missing, or not of kind `decider-base`, fails naming both.
    */
   async decider(id: string): Promise<{ readonly adapter: DeciderEntry; readonly base: DeciderBaseEntry }> {

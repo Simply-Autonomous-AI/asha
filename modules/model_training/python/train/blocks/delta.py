@@ -1,4 +1,4 @@
-# The `delta` block (docs/plans/model-training-team.md, its build notes "The blocks" and "What is copied from the Pico
+# The `delta` block (docs/plans/archive/model-training-team.md, its build notes "The blocks" and "What is copied from the Pico
 # V3 tools"): where and how much an adapter wrote, by layer, read from the adapter file alone, with no model loaded and
 # no GPU. Made from `adapter_delta.py` of the Pico V3 tools at their commit 5b885f55 (`_header`, `_to_f32`,
 # `read_tensor`, `load_adapter`, `factor`, `frob`, `inner`, `module_stats` and `analyse`, and its constants `KEY` and

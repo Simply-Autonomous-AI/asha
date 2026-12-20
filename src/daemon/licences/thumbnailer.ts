@@ -1,4 +1,4 @@
-// The thumbnail container's notice (docs/plans/licence-agreement.md R11; the owner's answer (a) to
+// The thumbnail container's notice (docs/plans/archive/licence-agreement.md R11; the owner's answer (a) to
 // `web-cc4-sharp-bundle-licences`, 2026-11-28): the harness's one notice of its own, not a pack's. It names the three
 // licences the prebuilt libvips of the sharp image library brings that the owner admitted for the sealed thumbnail
 // container alone, with the sources THIRD_PARTY_LICENSES.md gives, and is fingerprinted by its text's sha256 as a

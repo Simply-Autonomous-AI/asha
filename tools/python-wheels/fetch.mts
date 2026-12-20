@@ -1,5 +1,5 @@
 // `npm run wheels:fetch -- <environment folder> --python <3.13|3.14>`: the setup command of the test wheel cache
-// (cache.mts; docs/plans/model-training-team.md, Status mt6m), run by hand once per machine and again whenever the
+// (cache.mts; docs/plans/archive/model-training-team.md, Status mt6m), run by hand once per machine and again whenever the
 // environment's lock changes — never by a suite, since it reaches the network (PyPI). It downloads every wheel the
 // folder's requirements.lock pins, binary only and by hash, for this Mac and that Python, with pip from a throwaway venv
 // of the Homebrew interpreter the harness builds pack venvs from (HOST_PYTHONS), into a staging folder beside the cache;

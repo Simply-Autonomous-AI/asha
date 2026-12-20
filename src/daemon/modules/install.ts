@@ -1,4 +1,4 @@
-// Installing and uninstalling a module (docs/plans/extension-modules.md R1, R2, R4, R26, R28, R36), run by the CLI
+// Installing and uninstalling a module (docs/plans/archive/extension-modules.md R1, R2, R4, R26, R28, R36), run by the CLI
 // alone, never beside a daemon of the home, holding daemon.lock. Every check of R2, R4 and R26 applies alike to a
 // module from this repository and to a separate package; nothing is downloaded. A command plugin's release archive is
 // supplied by the user (`archive=`) and checked in R28's order before anything is written: the six pre-checks, then
@@ -792,7 +792,7 @@ async function checkModuleContent(props: InstallProps, manifest: ModuleManifest)
 
 /** What the pack summary lists and the install carries on with: the team's members and the pack's catalogue entries. */
 /**
- * A pack's member as its install reads it (docs/plans/model-ladder.md R10): exactly one of its recipe's model and its
+ * A pack's member as its install reads it (docs/plans/archive/model-ladder.md R10): exactly one of its recipe's model and its
  * model ladder, the other null. A ladder's model is chosen, and downloaded, at its first launch.
  */
 interface PackMember {
@@ -804,7 +804,7 @@ interface PackMember {
 export interface PackContents {
   readonly members: readonly PackMember[];
   readonly catalogue: readonly { readonly id: string; readonly licence: string }[];
-  /** The manifest's `runModels` as the load accepted it (docs/plans/model-training-team.md R33); absent when it names none. */
+  /** The manifest's `runModels` as the load accepted it (docs/plans/archive/model-training-team.md R33); absent when it names none. */
   readonly runModels?: LoadedRunModels;
 }
 
@@ -867,7 +867,7 @@ async function checkPack(props: InstallProps, manifest: TeamPackManifest): Promi
 }
 
 /**
- * docs/plans/model-training-team.md R33: a pack's `runModels`, its member the team's own and a scripted image's, each
+ * docs/plans/archive/model-training-team.md R33: a pack's `runModels`, its member the team's own and a scripted image's, each
  * base a chat entry of the pack or the tree with a recorded peak; refused naming the field (helper of {@link checkPack}).
  */
 async function checkRunModels(
@@ -1004,7 +1004,7 @@ export async function installModule(props: InstallProps): Promise<Installed> {
     if (manifest.kind === 'TeamPack') {
       if (manifest.python.some((e) => e.mode === 'host') && props.packRuntime === undefined)
         throw new InstallRefused(
-          `✗ pack ${manifest.id}: it declares a host environment, and this install has no host runtime to build its venv (docs/plans/nonneural-3d-modeler.md R2 (d))`,
+          `✗ pack ${manifest.id}: it declares a host environment, and this install has no host runtime to build its venv (docs/plans/archive/nonneural-3d-modeler.md R2 (d))`,
         );
       hostVenvs = await buildPackEnvironments(props, manifest);
     }
@@ -1050,7 +1050,7 @@ export interface PackRuntime {
   }) => Promise<void>;
   /**
    * The memory a laddered host environment's rungs could have on this machine beside the pack's own team
-   * (docs/plans/image-generation.md R6): the machine's less the system's 4 GiB, colima's allocation and the team's
+   * (docs/plans/archive/image-generation.md R6): the machine's less the system's 4 GiB, colima's allocation and the team's
    * chat models' resident peaks, rounded down to one decimal. Asked only of a pack with a ladder.
    */
   readonly installBudgetGiB: (packDir: string, manifest: TeamPackManifest) => Promise<number>;
@@ -1062,7 +1062,7 @@ export interface PackRuntime {
   readonly ensureHostModels: (
     catalogueDir: string,
     envId: string,
-    /** Whether to take the entry `id` (docs/plans/image-generation.md R6: a laddered environment's fitting rungs'). */
+    /** Whether to take the entry `id` (docs/plans/archive/image-generation.md R6: a laddered environment's fitting rungs'). */
     wanted: (id: string) => boolean,
     /**
      * The models the environment declares (model-training-team Answered 93), the pack's or the tree's, verified after
@@ -1094,7 +1094,7 @@ async function buildPackEnvironments(
   const runtime = props.packRuntime;
   if (runtime === undefined)
     throw new InstallRefused(
-      `✗ pack ${manifest.id}: it declares Python environments, and this install has no container runtime to build them (docs/plans/nonneural-3d-modeler.md R2 (c))`,
+      `✗ pack ${manifest.id}: it declares Python environments, and this install has no container runtime to build them (docs/plans/archive/nonneural-3d-modeler.md R2 (c))`,
     );
   const checks = await packChecksDigest(props.source);
   const hostVenvs = new Map<string, HostEnvBuilt>();
@@ -1135,7 +1135,7 @@ async function buildPackEnvironments(
 }
 
 /**
- * Which of a host environment's catalogue entries the install downloads (docs/plans/image-generation.md R6): every
+ * Which of a host environment's catalogue entries the install downloads (docs/plans/archive/image-generation.md R6): every
  * one when no command of it has a ladder; otherwise {@link rungDownloads}' at the install's budget, each rung that
  * could not fit logged `module.pipeline_skipped` and said in the progress.
  */
@@ -1193,7 +1193,7 @@ async function buildContainerEnv(
       await writeFile(
         join(context, 'Dockerfile'),
         [
-          `# ${manifest.id}'s ${env.id} environment (docs/plans/nonneural-3d-modeler.md R5), built by the installer.`,
+          `# ${manifest.id}'s ${env.id} environment (docs/plans/archive/nonneural-3d-modeler.md R5), built by the installer.`,
           `FROM ${base.tag}`,
           'COPY wheels /wheels',
           ...(hasChecks ? ['COPY checks /opt/asha/checks'] : []),

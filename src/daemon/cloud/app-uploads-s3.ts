@@ -23,8 +23,8 @@
 // R12's bounds: the whole fetch 10 minutes and a minute for each whole 10 MiB of the object, a GET 60 s without a byte;
 // a failed GET asked again whole after 5, 30 and 120 s, each time for a new address and into a new spool file. R25: an upload is acted on once. A `ready` for an upload being
 // fetched (a session that reconnected, with a new `sid`) joins it and is answered with the rest; one for an upload
-// already ended is answered its outcome again with no second fetch or post; the daemon's id is spendable by one `say`
-// of a session that was answered it (applications R82). Each try's line `cloud.app_upload_s3_fetch` and the upload's
+// already ended is answered its outcome again with no second fetch or post. Which message may name the daemon's
+// id is the daemon's to say (applications R82). Each try's line `cloud.app_upload_s3_fetch` and the upload's
 // line `cloud.app_upload_s3` hold its caller, application, size, time and outcome, never its name, address or object
 // key (R15).
 
@@ -170,14 +170,6 @@ interface Job {
   readonly joined: Map<string, Joined>;
 }
 
-/** An upload's outcome, kept for a later `ready` of it (R25). */
-interface Outcome {
-  readonly answer: AppAnswer;
-  /** The sessions that were answered it and may spend its daemon id with one `say` (R82, R25). */
-  readonly spenders: Set<string>;
-  spent: boolean;
-}
-
 /** The first bytes are not an image's: the GET stops (R5). */
 class NotAnImage extends Error {}
 /** More bytes came than the page signed for: the GET stops. */
@@ -241,7 +233,7 @@ export class DirectUploads {
   private readonly checks = new Map<string, string>();
   private readonly jobs = new Map<string, Job>();
   /** Each ended upload's outcome, by S3 upload id, the oldest forgotten past {@link OUTCOMES_KEPT}. */
-  private readonly outcomes = new Map<string, Outcome>();
+  private readonly outcomes = new Map<string, AppAnswer>();
 
   constructor(private readonly deps: DirectUploadsDeps) {}
 
@@ -250,21 +242,10 @@ export class DirectUploads {
     return this.jobs.size;
   }
 
-  /** Spends a daemon upload id this session was answered, for one `say` (R82, R25): true once, false otherwise. */
-  spend(sid: string, upload: string): boolean {
-    const found = [...this.outcomes.values()].find(
-      (each) => each.answer.ok && 'upload' in each.answer && each.answer.upload === upload,
-    );
-    if (found === undefined || found.spent || !found.spenders.has(sid)) return false;
-    found.spent = true;
-    return true;
-  }
-
-  /** The session ended: its check forgotten, and its place in a fetch's answers and an outcome's spenders. */
+  /** The session ended: its check forgotten, and its place in a fetch's answers. */
   closed(sid: string): void {
     this.checks.delete(sid);
     this.jobs.forEach((job) => job.joined.delete(sid));
-    this.outcomes.forEach((outcome) => outcome.spenders.delete(sid));
   }
 
   /** One `up_s3` from a session's tab. An operator's never reaches here (the registry names `owner` only). */
@@ -368,8 +349,7 @@ export class DirectUploads {
   private begin(uploader: Uploader, frame: Extract<UpS3, { form: 'ready' }>, answer: Answer): Job | undefined {
     const ended = this.outcomes.get(frame.s3Upload);
     if (ended !== undefined) {
-      if (ended.answer.ok && !ended.spent) ended.spenders.add(uploader.sid);
-      answer({ ...ended.answer, rid: frame.uid });
+      answer({ ...ended, rid: frame.uid });
       return undefined;
     }
     const running = this.jobs.get(frame.s3Upload);
@@ -408,8 +388,7 @@ export class DirectUploads {
       outcome = refusal(job.uid, 'failed', 'the server could not take the image');
     }
     this.jobs.delete(job.s3Upload);
-    const spenders = new Set(outcome.ok ? job.joined.keys() : []);
-    this.remember(job.s3Upload, { answer: outcome, spenders, spent: false });
+    this.remember(job.s3Upload, outcome);
     this.log(job.cal, job.head, job.began, outcome.ok ? 'ok' : outcome.reason);
     // Each joined session is answered, one that cannot take its answer logged, never thrown past the others.
     job.joined.forEach((each) => {
@@ -421,7 +400,7 @@ export class DirectUploads {
     });
   }
 
-  private remember(s3Upload: string, outcome: Outcome): void {
+  private remember(s3Upload: string, outcome: AppAnswer): void {
     this.outcomes.set(s3Upload, outcome);
     const oldest = this.outcomes.keys().next();
     if (this.outcomes.size > OUTCOMES_KEPT && oldest.done !== true) this.outcomes.delete(oldest.value);

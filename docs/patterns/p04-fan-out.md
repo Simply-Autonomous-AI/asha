@@ -10,7 +10,7 @@ One call asks many agents at once, and all their answers come back together, in 
 <div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/rainbow/team.json"><code>teams/rainbow/</code></a></span><span>test: <a href="../../tests/agents/p04-fan-out.test.ts"><code>tests/agents/p04-fan-out.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
-> - Scenarios: `p04-a`, as `docs/plans/orchestration-patterns.md` specifies them.
+> - Scenarios: `p04-a`, as `docs/plans/archive/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed, then one under the bound they set, at `7a0536a` (runs (`docs/plans/archive/patterns-phase-2.md`)); moved 2026-10-10 by `docs/plans/archive/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); its checker's every claim is also unit-tested on fixtures.
 > - Models: `supervisor` on `qwen3-8b-q4_k_m`; `fact-red`, `fact-orange`, `fact-yellow`, `fact-green`, `fact-blue`, `fact-indigo`, `fact-violet`, `fact-pink`, `fact-brown` on `pico-v2-q8_0`.
 > - The team is the rainbow of `docs/plans/archive/collaborating-agents.md`: ten agents, a supervisor and nine members that each know one number and its colour; it passed three recorded runs and one under its bound there (runs (`docs/plans/archive/collaborating-agents.md`)).
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `pico-v2-q8_0` and `qwen3-8b-q4
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 45,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p04-a's 37,076 ms in run 2 at `6eed097` with the move, times 1.5 (55,614, over the cap, so the cap); the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 45,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p04-a's 38,769 ms at `245104c`, times 1.5 (58,154, over the cap, so the cap), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/archive/orchestration-patterns.md` R8): 45,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p04-a's 37,076 ms in run 2 at `6eed097` with the move, times 1.5 (55,614, over the cap, so the cap); the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 45,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p04-a's 38,769 ms at `245104c`, times 1.5 (58,154, over the cap, so the cap), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=rainbow

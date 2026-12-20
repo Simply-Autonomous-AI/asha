@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { SHARING_STATEMENTS, TELEMETRY_LINES, cloud, login, logout, type LoginIo } from '../../src/cli/login.js';
-import { AGREEMENT_NUMBER } from '../../src/daemon/cloud/channel-settings.js';
+import { AGREEMENT_NUMBER } from '../../src/daemon/cloud/agreement-number.js';
 import { HARDWARE_NOTICE, HARDWARE_NOTICE_NUMBER, HostFactsFile } from '../../src/daemon/cloud/host-facts.js';
 import { bindingStore } from '../../src/daemon/cloud/index.js';
 import { RelayFiles } from '../../src/daemon/cloud/relay-settings.js';
@@ -111,12 +111,9 @@ async function bindFirst(w: Awaited<ReturnType<typeof world>>): Promise<void> {
 }
 
 describe("--login's telemetry agreement (R27, A11)", () => {
-  it('pins the lines to the agreement number they are text of (host-facts R10, A8)', () => {
+  // The lines are pinned to the agreement number they are text of (host-facts R10, A8) in cloud-channel-settings.test.ts.
+  it('holds the lines the tests below look for', () => {
     expect(TELEMETRY_LINES).toBe(LINES);
-    expect([AGREEMENT_NUMBER, createHash('sha256').update(TELEMETRY_LINES).digest('hex')]).toEqual([
-      3,
-      '5c3fa44149f2a5e293d29a0d9e170d93da4bfd7c1a895d8f6854ea39bc9794cb',
-    ]);
   });
 
   // host-facts R7, R9 (A6): the hardware notice, on a stage that offers no relay and on one that offers it without
@@ -179,7 +176,7 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     // host-facts R8, R11 (A7, A9): the text naming CPU use and GPU use is stored as agreed, mode 0600.
     const factsFile = join(w.paths.cloudDir, 'host-facts.json');
     await expect(readFile(factsFile, 'utf8')).resolves.toBe(
-      `{\n  "hostId": "${HOST_ID}",\n  "notice": 1,\n  "usageText": 3\n}\n`,
+      `{\n  "hostId": "${HOST_ID}",\n  "notice": 1,\n  "usageText": ${String(AGREEMENT_NUMBER)}\n}\n`,
     );
     expect((await stat(factsFile)).mode & 0o777).toBe(0o600);
     // And --logout removes it with the binding.
@@ -303,7 +300,9 @@ describe('--cloud live and telemetry (R21, R27)', () => {
 
   // Asked for what already holds, a plain success that changes nothing (the owner, 2026-12-01): each switch at its
   // stored value, and at the defaults with nothing stored (live on, telemetry and sharing off), relay.json untouched.
-  it('say each switch already holds, storing nothing and printing no statements', async () => {
+  // Sharing asked on when it is on already says its six statements after its line (R213): an owner who agreed before
+  // the applications' words were added is told them.
+  it('say each switch already holds, storing nothing, and sharing on says its six statements again', async () => {
     const w = await world();
     await bindFirst(w);
     const relayFile = join(w.paths.cloudDir, 'relay.json');
@@ -326,6 +325,7 @@ describe('--cloud live and telemetry (R21, R27)', () => {
         '✓ telemetry already on',
         '✓ sharing already on',
         '',
+        ...SHARING_STATEMENTS.flatMap((statement) => [statement, '']),
       ].join('\n'),
       err: [],
     });
@@ -396,6 +396,15 @@ describe("--cloud sharing (Cloud Connect 5's R13, R14; A6)", () => {
     ].forEach((phrase) => {
       expect(text).toContain(phrase);
     });
+  });
+
+  // The owner's answer of 2026-12-16 (`chat-api-legal-sentences` (a)): the second statement keeps its sentence and adds
+  // one, in one string. The website's `INVITE_FORM_SENTENCES[1]` holds the same string byte for byte.
+  it('says in its second statement what an operator can send and, after it, what an operator can use', () => {
+    expect(SHARING_STATEMENTS).toHaveLength(6);
+    expect(SHARING_STATEMENTS[1]).toBe(
+      "An operator can send messages to this server's agents, answer them when they ask, and stop a channel, which stops its work for everyone on it. An operator can also use the applications on this server that have an API of their own, which may start their team when the operator sends them a message, and use outside services you have set up on this server, at your cost; asha --cloud apps off turns that off.",
+    );
   });
 
   it('prints whether sharing is on and each shared person by user name, role and daemon user', async () => {

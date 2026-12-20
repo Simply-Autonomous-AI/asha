@@ -38,6 +38,7 @@ export const ENTRIES = [
   'decider',
   'dist',
   'engines',
+  'evals',
   'harness-images',
   'images',
   'ladders',
@@ -225,12 +226,25 @@ export function useReleaseFixture(): ReleaseFixture {
     write(repo, 'package-lock.json', `${JSON.stringify(lock, null, 2)}\n`);
     write(repo, '.gitignore', 'dist/\nbuild/\n.DS_Store\nnode_modules/\n');
     write(repo, 'LICENSE', 'Apache License\n');
-    // The README and the third-party licences ship with the code (docs/plans/oss-release.md R30).
+    // The README and the third-party licences ship with the code (docs/plans/archive/oss-release.md R30).
     write(repo, 'README.md', '# x\n');
     write(repo, 'THIRD_PARTY_LICENSES.md', '# Third-party licences\n');
     write(repo, 'asha', '#!/usr/bin/env bash\n');
     write(repo, 'catalogue/model.json', '{}\n');
     write(repo, 'ladders/README.md', '# ladders\n');
+    write(repo, 'evals/README.md', '# evals\n');
+    // A ladder with a passed rung, and what of evals/ a release ships for it (chat R269): its eval but results/, the record
+    // its rung cites and that record's check; a comparison's answers and another eval stay out.
+    write(
+      repo,
+      'ladders/demo.json',
+      `${JSON.stringify({ eval: 'evals/demo', rungs: [{ model: 'm', passed: { file: 'evals/demo/results/m.json', sha256: 'x' } }] })}\n`,
+    );
+    write(repo, 'evals/demo/eval.json', '{}\n');
+    write(repo, 'evals/demo/results/m.json', '{}\n');
+    write(repo, 'evals/demo/results/checks/m.json', '{}\n');
+    write(repo, 'evals/demo/results/run-1/answers.jsonl', '{}\n');
+    write(repo, 'evals/other/score.ts', 'export {};\n');
     // The engine records an installation reads (docs/plans/archive/model-builds.md R3).
     write(repo, 'engines/analysis-prompt.md', '# analysis\n');
     write(repo, 'decider/launch.py', 'import sys\n');
@@ -336,7 +350,8 @@ class Asha < Formula
   depends_on "python@3.14"
 
   def install
-    libexec.install "asha", "catalogue", "decider", "dist", "engines", "harness-images", "images", "ladders"
+    libexec.install "asha", "catalogue", "decider", "dist", "engines", "evals", "harness-images", "images"
+    libexec.install "ladders"
     libexec.install "modules"
     libexec.install "node_modules", "package-lock.json", "package.json", "portal", "recipes", "teams"
     # The README and the third-party licences the tarball carries (oss-release R30) stay with the code they describe.
@@ -345,7 +360,10 @@ class Asha < Formula
     cp "LICENSE", libexec
     # node first; then Homebrew's bin, so colima, docker and llama-server resolve
     # even when the caller's PATH lacks it.
-    (bin/"asha").write_env_script libexec/"asha", PATH: "#{formula_opt_bin("node@24")}:#{HOMEBREW_PREFIX}/bin:$PATH"
+    # ASHA_PROGRAM: the link every upgrade keeps, which the server started at boot is started by.
+    (bin/"asha").write_env_script libexec/"asha",
+                                  ASHA_PROGRAM: "#{HOMEBREW_PREFIX}/bin/asha",
+                                  PATH:         "#{formula_opt_bin("node@24")}:#{HOMEBREW_PREFIX}/bin:$PATH"
   end
 
   def caveats
@@ -354,6 +372,10 @@ class Asha < Formula
       a running daemon keeps using the files of the version that started it.
       With the daemon stopped, \`asha --start\` after the upgrade starts the new
       version's daemon.
+
+      If asha starts with your Mac (\`asha --install-service\`), run
+      \`asha --restart\` after \`brew upgrade asha\` instead, and
+      \`asha --uninstall-service\` before \`brew uninstall asha\`.
 
       asha keeps its user data in ~/.simplyautonomous/harness (ASHA_HOME),
       which \`brew uninstall asha\` keeps.

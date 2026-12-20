@@ -1,4 +1,4 @@
-# A measured reply read by the base's profile, with no model (docs/plans/model-training-team.md R37, "Who parses, and
+# A measured reply read by the base's profile, with no model (docs/plans/archive/model-training-team.md R37, "Who parses, and
 # what malformed means"; R15's looped rule). Used by the `score` block for every served kind and by `defects`.
 #
 # The looped rule — 200 calls or more, or one identical call 8 times, or one tool name 24 times — is copied from the

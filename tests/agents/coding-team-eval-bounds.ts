@@ -1,4 +1,4 @@
-// The bounds of the coding team's three studio files on the real pack (docs/plans/coding-team.md step 11, R30, R31):
+// The bounds of the coding team's three studio files on the real pack (docs/plans/archive/coding-team.md step 11, R30, R31):
 // tests/agents/coding-team-step11.studio.test.ts, coding-team-eval.studio.test.ts and d05-coding-team.studio.test.ts,
 // apart from the tests so their studio runner (evals/probes/coding-team-2026-11-28/studio/lock.sh) reads the same
 // numbers by importing this file. A run's task is bounded by the eval's own 8 hours (R27; the owner's records

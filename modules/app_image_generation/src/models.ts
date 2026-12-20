@@ -1,4 +1,4 @@
-// The model sheet's numbers, and the reading's one word (docs/plans/low-text-round.md R4, R5; the owner, 2026-12-06:
+// The model sheet's numbers, and the reading's one word (docs/plans/archive/low-text-round.md R4, R5; the owner, 2026-12-06:
 // "The A mocks are the best for showing model names as pills"). Everything here is read from the reply's own lines
 // (reply.ts) and the run's tools: which rungs the sheet holds and in which order, each rung's seconds on this host or
 // on the studio's benchmark, the time in words, and the width of its bar. Nothing is fetched and nothing is guessed: a

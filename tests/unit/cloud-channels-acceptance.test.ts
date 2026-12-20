@@ -101,17 +101,51 @@ describe('the agreement text names what the plan says it names (A1, R1)', () => 
       "It travels encrypted between your browser and your server, through SimplyAutonomous.AI's\nservers, which deliver it and do not store it.",
     ],
     ['the contents of files are not sent', 'The contents of files are not sent.'],
+    [
+      'the use row: applications with an API of their own, their requests, answers and live results, starting a team, and the people shared with',
+      "  use    this server's applications that have an API of their own: send them requests, read\n         their answers and live results, and start their team with a message; the people\n         you share this server with can too, each seeing only the conversations they started",
+    ],
+    [
+      "the outside services an application's team may send what is typed to, from this server and at the account's own cost",
+      "An application's team may send what you type to outside services you have set up on this\nserver; that goes from this server, not through SimplyAutonomous.AI, and what it uses\ncounts against your account with them, whoever typed it.",
+    ],
     ['the user id its messages are posted as', 'Messages from the website are posted as the user some-user.'],
     [
       'never read the code to anyone',
       'Never read the code below to anyone, or type it on a page someone sent you:\nwhoever enters it gets this access.',
     ],
-    ['the watch command', 'asha --cloud channels watch   read only'],
+    [
+      'the watch command, and that the website sends applications nothing but reads',
+      'asha --cloud channels watch   read only (the website sends applications nothing but reads)',
+    ],
     ['the off command', 'asha --cloud channels off     neither read nor write'],
+    ['the apps off command', 'asha --cloud apps off         no application can start a team or send requests'],
     ['the telemetry off command', 'asha --cloud telemetry off    no load figures'],
     ['Enter to agree, Ctrl-C to stop', 'Press Enter to agree and bind, or Ctrl-C to stop.'],
   ])('says %s', (_what, words) => {
     expect(text).toContain(words);
+  });
+
+  // Text 4's four changes (the owner's answer of 2026-12-16): each stands once, in its place, word for word.
+  it('has each new row of text 4 once, in its place', () => {
+    const rows = [
+      "  use    this server's applications that have an API of their own: send them requests, read\n         their answers and live results, and start their team with a message; the people\n         you share this server with can too, each seeing only the conversations they started",
+      "An application's team may send what you type to outside services you have set up on this\nserver; that goes from this server, not through SimplyAutonomous.AI, and what it uses\ncounts against your account with them, whoever typed it.",
+      'asha --cloud channels watch   read only (the website sends applications nothing but reads)',
+      'asha --cloud apps off         no application can start a team or send requests',
+    ];
+    rows.forEach((row) => {
+      expect(text.split(row).length - 1).toBe(1);
+    });
+    const at = (words: string): number => text.indexOf(words);
+    expect(at("write  to them: send a message to an agent, answer an agent's question, stop a channel")).toBeLessThan(
+      at(rows[0] ?? ''),
+    );
+    expect(at(rows[0] ?? '')).toBeLessThan(at('It travels encrypted between your browser and your server'));
+    expect(at('The contents of files are not sent.')).toBeLessThan(at(rows[1] ?? ''));
+    expect(at(rows[1] ?? '')).toBeLessThan(at('Messages from the website are posted as the user some-user.'));
+    expect(at('asha --cloud channels off     neither read nor write')).toBeLessThan(at(rows[3] ?? ''));
+    expect(at(rows[3] ?? '')).toBeLessThan(at('asha --cloud telemetry off    no load figures'));
   });
 
   it('puts the sentence about the code before the commands, and the Enter line last', () => {

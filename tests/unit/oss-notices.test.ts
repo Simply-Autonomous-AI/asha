@@ -1,5 +1,5 @@
 // A pack with a notice ships only with the licence agreement that shows it (tools/oss/notices.mts;
-// docs/plans/licence-agreement.md R2, R9; docs/plans/archive/text-to-image.md R11, the owner's answer
+// docs/plans/archive/licence-agreement.md R2, R9; docs/plans/archive/text-to-image.md R11, the owner's answer
 // text-to-image-content-policy-2 (c)): the check names every shipped pack with a notice as shown by the agreement, reads
 // only manifests one folder under modules/, refuses one that is not a JSON object, one whose notice the agreement's own
 // parser refuses, and a tree that carries such a pack without the agreement, and lets a read that throws propagate
@@ -61,7 +61,7 @@ describe('noticeCheck', () => {
       ok: false,
       refusal:
         'the pack(s) a carry a notice the licence agreement must show at the first launch that uses them ' +
-        `(docs/plans/licence-agreement.md R2), and the tree shipped leaves out ${LICENCE_AGREEMENT}: ship it, or leave each pack out`,
+        `(docs/plans/archive/licence-agreement.md R2), and the tree shipped leaves out ${LICENCE_AGREEMENT}: ship it, or leave each pack out`,
     });
     // Without a notice, the agreement's absence is no refusal: nothing needs it shown.
     expect(noticeCheck(['modules/b/module.json'], read)).toEqual({ ok: true, shown: [] });

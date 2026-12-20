@@ -33,6 +33,12 @@ import {
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { taken } from '../helpers/publish-taken.js';
+
+/** The relay's floor between two renewals that read the grants (CC5's R45). */
+const GRANTS_FLOOR_MS = 10_000;
+/** How far a timer fires short of its time in the test of it: a millisecond. */
+const EARLY_MS = 1;
 
 class FakeClock {
   at = Date.parse('2026-11-28T12:00:00.000Z');
@@ -40,8 +46,13 @@ class FakeClock {
   private seq = 0;
   /** How far the wall clock is from the monotonic one: a test moves it to step the wall clock alone (M2). */
   shift = 0;
+  /**
+   * How far the monotonic clock is behind the time a timer fires at: Node fires a timer by libuv's loop time, cached
+   * at the loop's turn, so `performance.now()` read in it can be short of the time it was set for.
+   */
+  lag = 0;
   readonly now = (): number => this.at + this.shift;
-  readonly elapsed = (): number => this.at;
+  readonly elapsed = (): number => this.at - this.lag;
   readonly schedule = (run: () => void, ms: number): (() => void) => {
     this.seq += 1;
     const timer = { at: this.at + ms, run, cancelled: false, seq: this.seq };
@@ -126,7 +137,8 @@ class FakeAppSync implements SocketLike {
           ? { type: 'subscribe_success', id }
           : { type: 'subscribe_error', id, errors: this.subscribeErrors },
       );
-    if (message['type'] === 'publish') this.say({ type: 'publish_success', id, successful: [], failed: [] });
+    if (message['type'] === 'publish')
+      this.say({ type: 'publish_success', id, successful: taken(message), failed: [] });
   }
   close(): void {
     this.readyState = 3;
@@ -485,6 +497,105 @@ describe('the doorbell (R15, R17, R40, R42)', () => {
     expect(w.asked).toHaveLength(1);
     expect(w.sockets).toEqual([]);
     expect(w.logger.events('warn')).toEqual(['cloud.relay_unbound']);
+  });
+
+  // The stage run of 2026-12-18 (run 10, S12): the website unbound the server, the relay asked for a token 0.3 s later
+  // and was told so, and stopped; `asha --cloud live off`, whose check-in would have found the refusal, was never read,
+  // and the binding stayed on disk, `--cloud status` saying bound, until the hourly check-in.
+  it('checks in once at once when the mint answers unbound, so the check-in finds the refusal and ends the binding (R24)', async () => {
+    const w = relayWorld([() => ({ kind: 'unbound', code: 'unbound' })]);
+    await w.relay.start();
+    await settle();
+    expect(w.events).toEqual(['checkin']);
+    await w.clock.advance(3_600_000);
+    expect(w.events).toEqual(['checkin']);
+  });
+
+  it("keeps the mint's own list of shared people when an end takes a caller out of the held one, until a token answers (T9, R136)", async () => {
+    const operator = { cal: 'ab'.repeat(20), role: 'operator', userName: 'a shared person' };
+    // The mint names them again at the renewal the end asks for: an account's recovery, whose grant stands.
+    const w = relayWorld([(clock) => grantAnswer(clock, 300, [operator])]);
+    w.settings = { ...w.settings, sharing: true };
+    await w.relay.start();
+    await settle();
+    // Their session is open, so the end acts on it.
+    (w.sockets[0] as FakeAppSync).deliver(BELL, ringNotice(w.clock, '7b'.repeat(16), 'operator', operator.cal));
+    await settle();
+    expect(w.relay.openSessions).toBe(1);
+    const iat = Math.floor(w.clock.now() / 1000);
+    const end = signed('sa-relay-notice+jwt', {
+      aud: 'sa-relay-notice',
+      knd: 'end',
+      stg: 'beta',
+      acct: ACCT,
+      hst: HST,
+      iat,
+      exp: iat + 30,
+      jti: 'e0'.repeat(16),
+      scp: 'cal',
+      cal: operator.cal,
+    });
+    (w.sockets[0] as FakeAppSync).deliver(BELL, end);
+    // At once the held list has let them go, and the mint's still names them; its answer to the renewal does too.
+    expect(w.relay.grants).toEqual([]);
+    expect(w.relay.mintedGrants.map((each) => each.cal)).toEqual([operator.cal]);
+    await settle();
+    expect(w.relay.mintedGrants.map((each) => each.cal)).toEqual([operator.cal]);
+  });
+
+  it('asks the mint again after an end even when its timer fires a moment before the 10 s floor has passed (T9, R136)', async () => {
+    const operator = { cal: 'ab'.repeat(20), role: 'operator', userName: 'a shared person' };
+    const w = relayWorld([(clock) => grantAnswer(clock, 300, [operator])]);
+    w.settings = { ...w.settings, sharing: true };
+    await w.relay.start();
+    await settle();
+    const socket = w.sockets[0] as FakeAppSync;
+    socket.deliver(BELL, ringNotice(w.clock, '7c'.repeat(16), 'operator', operator.cal));
+    // A ring of a person the list does not name renews for the list (R16): the floor's 10 s start here.
+    socket.deliver(BELL, ringNotice(w.clock, '7d'.repeat(16), 'operator', 'ee'.repeat(20)));
+    await settle();
+    expect(w.asked).toHaveLength(2);
+    const iat = Math.floor(w.clock.now() / 1000);
+    socket.deliver(
+      BELL,
+      signed('sa-relay-notice+jwt', {
+        aud: 'sa-relay-notice',
+        knd: 'end',
+        stg: 'beta',
+        acct: ACCT,
+        hst: HST,
+        iat,
+        exp: iat + 30,
+        jti: 'e1'.repeat(16),
+        scp: 'cal',
+        cal: operator.cal,
+      }),
+    );
+    await settle();
+    expect(w.asked).toHaveLength(2);
+    w.clock.lag = EARLY_MS;
+    await w.clock.advance(GRANTS_FLOOR_MS);
+    await w.clock.advance(EARLY_MS + EARLY_MS);
+    expect(w.asked).toHaveLength(3);
+  });
+
+  it('forgets its grant when the mint answers unbound, so the website access reads off and every shared person has left (T9, R183)', async () => {
+    const operator = { cal: 'ab'.repeat(20), role: 'operator', userName: 'a shared person' };
+    const w = relayWorld([
+      (clock) => grantAnswer(clock, 300, [operator]),
+      () => ({ kind: 'unbound', code: 'unbound' }),
+    ]);
+    w.settings = { ...w.settings, sharing: true };
+    await w.relay.start();
+    await settle();
+    expect(w.relay.mintedGrants.map((each) => each.cal)).toEqual([operator.cal]);
+    // An operator's ring whose cal the list does not name is renewed for (R16): the mint's answer is unbound.
+    (w.sockets[0] as FakeAppSync).deliver(BELL, ringNotice(w.clock, '7a'.repeat(16), 'operator', 'ee'.repeat(20)));
+    await settle();
+    expect(w.asked).toHaveLength(2);
+    // The ring itself is refused (its cal not granted), the relay stopped by the answer.
+    expect(w.logger.events('warn')).toEqual(['cloud.relay_unbound', 'cloud.frame_dropped']);
+    expect([w.relay.mintedGrants, w.relay.grants, w.relay.channelsGranted]).toEqual([[], [], false]);
   });
 
   it('closes the doorbell at live off and opens it at live on, each with a check-in at once (R21)', async () => {

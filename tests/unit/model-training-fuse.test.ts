@@ -1,4 +1,4 @@
-// The model training pack's `fuse` block's refusals before it loads anything (docs/plans/model-training-team.md R16;
+// The model training pack's `fuse` block's refusals before it loads anything (docs/plans/archive/model-training-team.md R16;
 // Answered 91): a base whose architecture it packages no fuse for, an adapter job that left no adapter, and an adapter
 // whose tensors are not LoRA halves of the profile's targets, each refused naming what is wrong, under the host's
 // Python — the adapter's safetensors header is read with no package. The fuse itself is the studio's test,

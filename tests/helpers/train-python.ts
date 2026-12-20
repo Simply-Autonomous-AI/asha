@@ -1,6 +1,6 @@
 // The model training pack's `train` environment, for the tests of the blocks that import its packages (`delta` first):
 // a venv of the committed python/train/requirements.lock, built offline from the test wheel cache
-// (tools/python-wheels/cache.mts; docs/plans/model-training-team.md, Status mt6m) as the product builds a `host`
+// (tools/python-wheels/cache.mts; docs/plans/archive/model-training-team.md, Status mt6m) as the product builds a `host`
 // environment's venv — HOST_PYTHONS' 3.13, `-m venv`, then pip with the lock's hashes and no dependencies — but with
 // `--no-index --find-links` the cache, so no test reaches the network. The cache is the setup command's
 // (`npm run wheels:fetch`); when it is not there, or not the lock's, the test fails naming that command, and never

@@ -1,4 +1,4 @@
-// An iteration's data steps, read from the ledger (docs/plans/model-training-team.md R13, R14; the build notes' unit 5
+// An iteration's data steps, read from the ledger (docs/plans/archive/model-training-team.md R13, R14; the build notes' unit 5
 // **data** and the answer forms of the data-curator and the data-reviewer; Answered 56). The turns that start each
 // block and consult each member are the director's; here is the pure half: the step each ledger stands at, the files
 // the director names, each answer read by its form with every fault named, and what each member is asked.

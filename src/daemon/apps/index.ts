@@ -1,4 +1,4 @@
-// The applications the daemon serves (docs/plans/applications.md, Version 1, R56): every modules/app_*/ of its tree
+// The applications the daemon serves (docs/plans/archive/applications.md, Version 1, R56): every modules/app_*/ of its tree
 // whose manifest parses and whose built bundle, dist/apps/<slug>/, agrees with its bundle.json, read once at the start
 // and served from the one listener, as the portal's files are, under the portal's policy: the shell page at
 // `/apps/<slug>/`, each bundle file at `/apps/<slug>/ui/<path>`, and the shell's modules at `/apps/shell/<path>`. None of
@@ -40,9 +40,10 @@ function htmlText(text: string): string {
 /**
  * The page an application's address serves (R56; Version 1.5, R115 to R118): the website console's frame without what
  * has no meaning on the server itself. The frame's stylesheet and the bundle's; the top bar, with the logo and the
- * company's name at the left, a link to the portal, and the application's title, the page's one `<h1>`, centred; the
- * root the bundle is mounted in, dark, naming the bundle's entry (a plain relative path, as parseAnyModuleManifest
- * holds it, so safe in an attribute); and the shell's script. No inline code and no inline style.
+ * company's name at the left as text and no link (docs/plans/chat.md, design 5.5: the page's tab holds no key of the
+ * portal's, so it points there no more), and the application's title, the page's one `<h1>`, centred; the root the
+ * bundle is mounted in, dark, naming the bundle's entry (a plain relative path, as parseAnyModuleManifest holds it,
+ * so safe in an attribute); and the shell's script. No inline code and no inline style.
  */
 export function shellHtml(entry: string, title: string): string {
   return `<!doctype html>
@@ -58,7 +59,7 @@ export function shellHtml(entry: string, title: string): string {
   </head>
   <body>
     <header class="shell-bar">
-      <a class="shell-brand" href="/"><img src="/portal/static/logo.svg" alt="" width="28" height="28"><span>${SHELL_BRAND}</span></a>
+      <div class="shell-brand"><img src="/portal/static/logo.svg" alt="" width="28" height="28"><span>${SHELL_BRAND}</span></div>
       <h1 class="shell-title">${htmlText(title)}</h1>
     </header>
     <main id="app" data-entry="${entry}" ${SHELL_THEME_ATTRIBUTE}="${SHELL_THEME}"></main>
@@ -118,7 +119,7 @@ function sha256(bytes: Buffer | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** The bundle id (docs/plans/applications.md §1): sha256 of `<sha256>  <path>\n` per file, sorted by path. */
+/** The bundle id (docs/plans/archive/applications.md §1): sha256 of `<sha256>  <path>\n` per file, sorted by path. */
 export function bundleIdOf(files: Readonly<Record<string, string>>): string {
   return sha256(
     Object.entries(files)
@@ -160,6 +161,9 @@ function bundleRecordProblem(
   if (entry !== app.entry) return no(`names the entry ${JSON.stringify(entry)}, not "${app.entry}"`);
   if (record['version'] !== version)
     return no(`names the version ${JSON.stringify(record['version'])}, not "${version}"`);
+  // R209: the bundler writes `api` only as `true`, when the manifest has an `api`; any other value is no record of its.
+  if (Object.hasOwn(record, 'api') && record['api'] !== true)
+    return no(`states the api ${JSON.stringify(record['api'])}, which is not true`);
   if (typeof id !== 'string' || !SHA256.test(id)) return no('holds no bundle id');
   if (!isRecord(files)) return no('holds no files');
   for (const [path, hash] of Object.entries(files))
@@ -396,7 +400,7 @@ export async function appState(app: LoadedApp, teamInstalled: (id: string) => Pr
 
 /** One application as `GET /v1/apps` lists it (R58), its state computed now. */
 export async function appSummary(app: LoadedApp, teamInstalled: (id: string) => Promise<boolean>): Promise<AppSummary> {
-  const { slug, title, summary, teams, contract } = app.application;
+  const { slug, title, summary, teams, contract, api } = app.application;
   return {
     slug,
     title,
@@ -405,6 +409,8 @@ export async function appSummary(app: LoadedApp, teamInstalled: (id: string) => 
     bundle: app.bundle,
     contract,
     teams,
+    // Only when it declares one: what tells `asha --app` the application always uses this Mac's account (chat R4).
+    ...(api === undefined ? {} : { api }),
     state: await appState(app, teamInstalled),
   };
 }

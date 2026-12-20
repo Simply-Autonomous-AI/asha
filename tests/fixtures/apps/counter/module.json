@@ -1,0 +1,28 @@
+{
+  "id": "app_suite_counter",
+  "kind": "Application",
+  "version": "0.1.0",
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-12-16"
+  },
+  "application": {
+    "slug": "suite-counter",
+    "title": "Counter",
+    "summary": "Test only: counts what it is told, and keeps counters of its own.",
+    "entry": "app.js",
+    "teams": [
+      "suite_counter"
+    ],
+    "contract": {
+      "major": 1,
+      "minMinor": 5
+    },
+    "api": {
+      "member": "counter",
+      "major": 1
+    }
+  },
+  "files": {}
+}

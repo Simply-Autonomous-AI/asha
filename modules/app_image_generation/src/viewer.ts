@@ -7,7 +7,7 @@
 // Share is the browser's own share sheet with the picture as a file, and is shown only where the browser says it can
 // share that file — nothing else is done in its place.
 //
-// Since the low-text round (docs/plans/low-text-round.md R3, R10) Share is also a button a view draws beside a picture
+// Since the low-text round (docs/plans/archive/low-text-round.md R3, R10) Share is also a button a view draws beside a picture
 // (`share`): the same file, made the same way from the image that view shows, under the same rule; and a picture's
 // opener is named `Open <name>` with the name and size as its tooltip.
 

@@ -10,7 +10,7 @@ A manager calls for bids, awards the task to the best bidder with a second call,
 <div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green; listed once the <a href="../testing/index.md#selection">demo selector</a> was built</span><span>team: <a href="../../teams/contract-net/team.json"><code>teams/contract-net/</code></a></span><span>test: <a href="../../tests/agents/p13-contract-net.test.ts"><code>tests/agents/p13-contract-net.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
-> - Scenarios: `p13-a`, as `docs/plans/orchestration-patterns.md` specifies them.
+> - Scenarios: `p13-a`, as `docs/plans/archive/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed, then one under the bound they set, at `98f62be` (runs (`docs/plans/archive/patterns-phase-2.md`)); moved 2026-10-10 by `docs/plans/archive/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); it joined the built demos once the demo selector existed (patterns-phase-2 R13), and its checker's every claim is also unit-tested on fixtures.
 > - Models: `manager` on `qwen3-8b-q4_k_m`; `courier-north`, `courier-south`, `courier-east` on `pico-v2-q8_0`.
 > - Each price and confirmation code is in one courier's guidance only, so the manager cannot award without asking.
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `pico-v2-q8_0` and `qwen3-8b-q4
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 30,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p13-a's 19,666 ms in run 2 at `6eed097` with the move, times 1.5 (29,499), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 31,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p13-a's 20,543 ms at `4d52b58`, times 1.5 (30,815), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/archive/orchestration-patterns.md` R8): 30,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p13-a's 19,666 ms in run 2 at `6eed097` with the move, times 1.5 (29,499), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 31,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p13-a's 20,543 ms at `4d52b58`, times 1.5 (30,815), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=contract-net

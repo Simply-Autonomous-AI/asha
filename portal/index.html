@@ -18,6 +18,7 @@
   <button id="tab-send" role="tab" type="button" aria-selected="true">Send</button>
   <button id="tab-watch" role="tab" type="button" aria-selected="false">Watch</button>
   <button id="tab-launch" role="tab" type="button" aria-selected="false">Launch</button>
+  <button id="tab-apps" role="tab" type="button" aria-selected="false">Applications</button>
   <button id="tab-status" role="tab" type="button" aria-selected="false">Status</button>
   <button id="tab-state" role="tab" type="button" aria-selected="false">State</button>
   <button id="tab-help" role="tab" type="button" aria-selected="false">Help</button>
@@ -126,6 +127,14 @@
   <div id="launch-list" class="catalog"></div>
 </section>
 
+<section id="view-apps" class="view" role="tabpanel" aria-labelledby="tab-apps" hidden>
+  <h2 id="apps-heading">Applications</h2>
+  <p class="muted">The applications installed on this Mac. Each opens in a new tab, as <code>asha --app</code> opens it, with a key of its own: this page's key never goes to it.</p>
+  <p><button id="apps-refresh" type="button">Refresh</button></p>
+  <div id="apps-status" aria-live="polite"></div>
+  <ul id="apps-list" class="apps" role="list" aria-labelledby="apps-heading"></ul>
+</section>
+
 <section id="view-status" class="view" role="tabpanel" aria-labelledby="tab-status" hidden>
   <h2>Status</h2>
   <p><button id="status-refresh" type="button">Refresh</button></p>
@@ -164,7 +173,7 @@
 
 <section id="view-help" class="view" role="tabpanel" aria-labelledby="tab-help" hidden>
   <h2>Help</h2>
-  <p>Everything the command line does to the daemon, from this page. Each view prints exactly the lines its command prints.</p>
+  <p>Everything the command line does to the daemon, from this page. Each view prints exactly the lines its command prints, except Applications, which says in its own words what <code>asha --app</code> would.</p>
   <div class="table-wrap">
   <table class="help">
     <thead><tr><th>Here</th><th>Command line</th></tr></thead>
@@ -183,6 +192,7 @@
       <tr><td>Command-line view</td><td>the lines the command prints</td></tr>
       <tr><td>Show details</td><td><code>--verbose</code></td></tr>
       <tr><td>Launch: recipe or team</td><td><code>asha --launch recipe=… | team=… [channel=…]</code></td></tr>
+      <tr><td>Applications: Open</td><td><code>asha --app &lt;application&gt;</code> (the list is <code>GET /v1/apps</code>; an application that is not ready is not opened here, as the command opens it to say why)</td></tr>
       <tr><td>Status</td><td><code>asha --status</code></td></tr>
       <tr><td>Status: Stop the daemon</td><td><code>asha --stop</code></td></tr>
       <tr><td>State: List saved state</td><td><code>asha --list-state</code></td></tr>

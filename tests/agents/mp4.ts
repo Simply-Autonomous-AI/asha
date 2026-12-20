@@ -1,4 +1,4 @@
-// What an MP4 file itself says of its video track (docs/plans/video-generation.md R19): its frame count and its length,
+// What an MP4 file itself says of its video track (docs/plans/archive/video-generation.md R19): its frame count and its length,
 // read from the container's boxes (ISO/IEC 14496-12) with no decoder, so a suite can hold a clip to its record — the
 // frames the record counts and a duration within one frame of the record's — on any machine, with nothing installed.
 // The video track is the `trak` whose `hdlr` names `vide`; its frame count is its `stsz` sample count, and its length

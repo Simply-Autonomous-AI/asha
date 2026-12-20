@@ -1,4 +1,4 @@
-"""engine.run over the pipeline registry, every rung's load and sample faked (docs/plans/image-generation.md R10, A9).
+"""engine.run over the pipeline registry, every rung's load and sample faked (docs/plans/archive/image-generation.md R10, A9).
 
 ``python3 -I -B image-generation-engine-run.py <the images folder> <work folder>`` — imports ``engine`` and ``pipelines``
 from the images folder and replaces, on every rung module, ``load`` with a recorder returning ``"pipe <rung>"`` (the two
@@ -64,7 +64,7 @@ def fake_edit(name: str) -> Any:
 
 
 def crops_script(engine: Any, root: Path, current: Any, loads_before: int, samples_before: int) -> dict[str, Any]:
-    """`crops` (docs/plans/film-crew.md R17a), after every other call so their counts stand: each call in its own
+    """`crops` (docs/plans/archive/film-crew.md R17a), after every other call so their counts stand: each call in its own
     folder ``<work>/crops-<n>``, its image under ``in/channel/``. A 400 x 300 picture, red left of x 200 and blue
     right of it, is cut by two boxes; a 100 x 80 gradient by two more, each JPEG compared with its box's pixels and
     with the box one pixel over; then each refusal, with what the out folder holds after it; then the pure pieces.
@@ -371,7 +371,7 @@ def body(folder: str, work: str) -> dict[str, Any]:
                                              "correction": '{"k":1,"of":"b1","approach":"edit","rung":"better"}'},
                                     given=("b1.png", png((30, 20))))
 
-    # docs/plans/film-crew.md decision 119: an edit given `aspect` pads its input to that shape — centred, widened or
+    # docs/plans/archive/film-crew.md decision 119: an edit given `aspect` pads its input to that shape — centred, widened or
     # heightened, on the median colour of its outermost ring of pixels — before the rung samples; an input already of
     # the shape reaches the rung as it is; a shape none of the three is refused before anything loads. After R29's
     # calls, so every count and call folder above is unchanged. Each image the rung is given is kept whole.

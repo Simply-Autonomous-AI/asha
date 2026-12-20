@@ -1,4 +1,4 @@
-// A module call's progress, for the watch and conversation streams' `tool_progress` (docs/plans/image-generation.md
+// A module call's progress, for the watch and conversation streams' `tool_progress` (docs/plans/archive/image-generation.md
 // R25): its host server's step lines, each turned into a step, its total, the time the call had run and about how long
 // it has left, at most one a second per call, and none once the call has ended. Like `tool_start`, never to an agent
 // and never logged here.

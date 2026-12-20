@@ -1,4 +1,4 @@
-// A30's combiner (docs/plans/coding-team.md Answered 68; the owner, 2026-11-29): writes the rung's R14 record,
+// A30's combiner (docs/plans/archive/coding-team.md Answered 68; the owner, 2026-11-29): writes the rung's R14 record,
 // evals/coding-team/results/<model>.json, from its five unit records under evals/coding-team/results/units/<model>/,
 // only when each is 3 of 3 at one commit, one llama.cpp, entry and machine, the same two image tags, and listings equal
 // to this tree's; any difference is refused, naming it (evals/coding-team/units.ts). Loads no model: run on the Mac.

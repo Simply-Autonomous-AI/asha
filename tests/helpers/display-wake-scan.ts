@@ -21,7 +21,7 @@ const MAX_BUFFER_BYTES = 67_108_864;
 /**
  * The whole-tree scan reads every tracked file. Measured 2026-11-30: 2.0 s to 2.1 s alone (Node 22.13.1 and 24.22.3), 2.4 s
  * with four copies at once; in a whole unit suite at load 26 it passed vitest's 5 s default and failed at 5.56 s
- * (docs/plans/node-24-upgrade.md, the Mac's suite on Node 24). 20 s is 3.6 times that run's floor.
+ * (docs/plans/archive/node-24-upgrade.md, the Mac's suite on Node 24). 20 s is 3.6 times that run's floor.
  */
 export const SCAN_TIMEOUT_MS = 20_000;
 

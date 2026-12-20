@@ -11,8 +11,18 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import {
+  AGREEMENT_NUMBER,
+  OLDEST_ACCEPTED_AGREEMENT,
+  storedAgreement,
+} from '../../src/daemon/cloud/agreement-number.js';
 import { LINES, SHARING_STATEMENTS, cloud, login, logout, type LoginIo } from '../../src/cli/login.js';
-import { AGREEMENT_NUMBER, ChannelFiles, agreementText } from '../../src/daemon/cloud/channel-settings.js';
+import {
+  ChannelFiles,
+  NOTICE_OUTSIDE_SERVICES,
+  NOTICE_USE_ROW,
+  agreementText,
+} from '../../src/daemon/cloud/channel-settings.js';
 import { HARDWARE_NOTICE, HostFactsFile } from '../../src/daemon/cloud/host-facts.js';
 import { AppsFiles } from '../../src/daemon/cloud/apps-settings.js';
 import { InferenceFiles } from '../../src/daemon/cloud/inference-settings.js';
@@ -291,7 +301,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'on',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' },
       user: 'olga',
     });
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -300,8 +310,12 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
       telemetry: true,
       sharing: false,
     });
-    // host-facts R8, R11 (A7, A9): the notice's number, and text 3 as agreed with telemetry on.
-    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: 3 });
+    // host-facts R8, R11 (A7, A9): the notice's number, and the present text as agreed with telemetry on.
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      notice: 1,
+      usageText: storedAgreement(AGREEMENT_NUMBER),
+    });
   });
 
   it('stops with nothing bound at a Ctrl-C before the code', async () => {
@@ -334,7 +348,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'off',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' },
       user: 'olga',
     });
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -360,7 +374,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
       await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
         hostId: HOST_ID,
         mode: 'on',
-        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+        agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'flag' },
         user: 'olga',
       });
     },
@@ -377,7 +391,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
       await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
         hostId: HOST_ID,
         mode: 'off',
-        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+        agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'flag' },
         user: 'olga',
       });
       await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -399,7 +413,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'on',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'flag' },
       user: 'olga',
     });
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -429,7 +443,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'off',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'flag' },
       user: 'olga',
     });
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -596,7 +610,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
     const w = await world({ typed: [] });
     await bindFirst(w);
     await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
-    const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+    const agreement = {
+      number: storedAgreement(AGREEMENT_NUMBER),
+      at: '2026-11-27T10:00:00.000Z',
+      how: 'flag',
+    } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'bob' });
     await expect(cloud(w.ctx, ['channels', 'watch'], w.io)).resolves.toBe(0);
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
@@ -642,7 +660,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
     async (mode) => {
       const w = await world({ typed: ['', ''] });
       await bindFirst(w);
-      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+      const agreement = {
+        number: storedAgreement(AGREEMENT_NUMBER),
+        at: '2026-11-27T10:00:00.000Z',
+        how: 'terminal',
+      } as const;
       await w.channels.write({ hostId: HOST_ID, mode, agreement, user: 'olga' });
       const before = await readFile(join(w.paths.cloudDir, 'channels.json'), 'utf8');
       await expect(cloud(w.ctx, ['channels', mode], w.io)).resolves.toBe(EXIT.ok);
@@ -664,7 +686,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
   ])('asked for on where it is stored under %s, asks for the current text again (R36)', async (_name, number) => {
     const w = await world({ typed: ['', ''] });
     await bindFirst(w);
-    const older = { number, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+    const older = { number: storedAgreement(number), at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: older, user: 'olga' });
     w.mint.push({ kind: 'ok', grant: grant(true) });
     await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(EXIT.ok);
@@ -676,7 +698,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'on',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' },
       user: 'olga',
     });
   });
@@ -695,7 +717,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
       hostId: HOST_ID,
       mode: 'on',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' },
       user: 'olga',
     });
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -714,7 +736,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
     expect(w.minted.map((call) => call.offsetMs)).toEqual([0, 60_000]);
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toMatchObject({
       mode: 'watch',
-      agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'flag' },
     });
   });
 
@@ -812,7 +834,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
     async (mode, question) => {
       const w = await world({ typed: [''] });
       await bindFirst(w);
-      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+      const agreement = {
+        number: storedAgreement(AGREEMENT_NUMBER),
+        at: '2026-11-27T10:00:00.000Z',
+        how: 'terminal',
+      } as const;
       await w.channels.write({ hostId: HOST_ID, mode: 'off', agreement, user: 'olga' });
       await expect(cloud(w.ctx, ['channels', mode], w.io)).resolves.toBe(0);
       expect(w.minted).toEqual([]);
@@ -834,7 +860,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
     async (typed, exit) => {
       const w = await world({ typed: [...typed] });
       await bindFirst(w);
-      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'terminal' } as const;
+      const agreement = {
+        number: storedAgreement(AGREEMENT_NUMBER),
+        at: '2026-11-27T10:00:00.000Z',
+        how: 'terminal',
+      } as const;
       const stored = { hostId: HOST_ID, mode: 'watch', agreement, user: 'olga' } as const;
       await w.channels.write(stored);
       await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(exit);
@@ -852,7 +882,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
     async (extra, why) => {
       const w = await world({ terminal: false });
       await bindFirst(w);
-      const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+      const agreement = {
+        number: storedAgreement(AGREEMENT_NUMBER),
+        at: '2026-11-27T10:00:00.000Z',
+        how: 'flag',
+      } as const;
       const stored = { hostId: HOST_ID, mode: 'off', agreement, user: 'olga' } as const;
       await w.channels.write(stored);
       await expect(cloud(w.ctx, ['channels', 'on', ...extra], w.io)).resolves.toBe(2);
@@ -865,7 +899,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
   it('without a terminal, agree=<the bound account> turns up within the stored agreement', async () => {
     const w = await world({ terminal: false });
     await bindFirst(w);
-    const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+    const agreement = {
+      number: storedAgreement(AGREEMENT_NUMBER),
+      at: '2026-11-27T10:00:00.000Z',
+      how: 'flag',
+    } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'watch', agreement, user: 'olga' });
     await expect(cloud(w.ctx, ['channels', 'on', 'agree=testuser2'], w.io)).resolves.toBe(0);
     expect(w.text()).toBe(`${MODE_ON}\n`);
@@ -885,7 +923,11 @@ describe('--cloud channels off|watch|on (R36)', () => {
   it('keeping the same mode asks nothing, a user=<id> change included', async () => {
     const w = await world({ terminal: false });
     await bindFirst(w);
-    const agreement = { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how: 'flag' } as const;
+    const agreement = {
+      number: storedAgreement(AGREEMENT_NUMBER),
+      at: '2026-11-27T10:00:00.000Z',
+      how: 'flag',
+    } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
     await expect(cloud(w.ctx, ['channels', 'on', 'user=bob'], w.io)).resolves.toBe(0);
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toEqual({
@@ -951,7 +993,7 @@ describe("--cloud status's channel lines (R36)", () => {
     await w.channels.write({
       hostId: HOST_ID,
       mode,
-      agreement: { number: AGREEMENT_NUMBER, at: '2026-11-27T10:00:00.000Z', how },
+      agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-11-27T10:00:00.000Z', how },
       user: 'bob',
     });
     await expect(cloud(w.ctx, ['status'], w.io)).resolves.toBe(0);
@@ -1349,10 +1391,16 @@ describe("the thumbnail container's notice at --login's files agreement (licence
   });
 });
 
-// docs/plans/cloud-connect-all.md: `asha --cloud all on|off`, and the question `--login` ends with.
+// docs/plans/archive/cloud-connect-all.md: `asha --cloud all on|off`, and the question `--login` ends with.
 describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
   const EVERY_ON = '✓ Every Cloud Connect feature is on for this server.\n';
   const SHARING_ON = `${SHARING_STATEMENTS.join('\n\n')}\n\nSharing is on for this server.\n`;
+  /** `apps on`'s line and, after it, the notice's use row and outside-services sentence (R213). */
+  const APPS_ON = [
+    'Applications you open in the website may now start their own teams on this server.',
+    ...NOTICE_USE_ROW,
+    ...NOTICE_OUTSIDE_SERVICES,
+  ].join('\n');
   const INFERENCE_LEFT =
     'Remote inference is left off, since it needs its models named: asha --cloud all on models=<id>[,<id>…] turns it on too.\n';
   const USAGE =
@@ -1389,7 +1437,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
         'Telemetry is on for this server.',
         filesAgreementText(),
         'File storage is on for this server: files its agents return in relayed conversations are copied to the website for 7 days.',
-        'Applications you open in the website may now start their own teams on this server.',
+        APPS_ON,
         `${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`,
       ].join('\n'),
     );
@@ -1400,7 +1448,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
       channels: {
         hostId: HOST_ID,
         mode: 'on',
-        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+        agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' },
         user: 'olga',
       },
       artifacts: { hostId: HOST_ID, on: true, agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'terminal' } },
@@ -1412,7 +1460,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
   it('on, with everything agreed and on already: asks nothing, reads no line and asks no mint', async () => {
     const w = await boundOff({ typed: ['unread'] });
     await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
-    const agreement = { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' } as const;
+    const agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
     await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } });
     await w.apps.write({ hostId: HOST_ID, on: true });
@@ -1420,7 +1468,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     const before = await stored(w);
     await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
     expect(w.text()).toBe(
-      `✓ live already on\n✓ channels already on\n✓ telemetry already on\n✓ file storage already on\nApplications you open in the website may now start their own teams on this server.\n✓ sharing already on\n${EVERY_ON}`,
+      `✓ live already on\n✓ channels already on\n✓ telemetry already on\n✓ file storage already on\n${APPS_ON}\n✓ sharing already on\n\n${SHARING_STATEMENTS.join('\n\n')}\n${EVERY_ON}`,
     );
     expect({ typedLeft: w.typedLeft(), minted: w.minted, err: w.errors() }).toEqual({
       typedLeft: 1,
@@ -1437,7 +1485,11 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     expect(w.text().endsWith(`${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`)).toBe(true);
     await expect(stored(w)).resolves.toMatchObject({
       relay: { live: true, telemetry: true, sharing: true },
-      channels: { mode: 'on', agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'flag' }, user: 'ana' },
+      channels: {
+        mode: 'on',
+        agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'flag' },
+        user: 'ana',
+      },
       artifacts: { on: true, agreement: { number: FILES_AGREEMENT_NUMBER, at: AT, how: 'flag' } },
       apps: { on: true },
     });
@@ -1450,7 +1502,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     expect(w.text()).toBe(
       [
         'Live is on for this server.',
-        'Applications you open in the website may now start their own teams on this server.',
+        APPS_ON,
         `${SHARING_ON}${INFERENCE_LEFT}Still off: channels, telemetry, file storage. Each has its own command; asha --cloud status shows them.\n`,
       ].join('\n'),
     );
@@ -1507,7 +1559,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
   it('off: all seven stored off, nothing asked, no mint asked', async () => {
     const w = await boundOff({ typed: ['unread'] });
     await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
-    const agreement = { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' } as const;
+    const agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
     await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } });
     await w.apps.write({ hostId: HOST_ID, on: true });
@@ -1634,7 +1686,7 @@ describe("--login's last question (cloud-connect-all R6 to R10)", () => {
       await expect(w.channels.stored(HOST_ID)).resolves.toEqual({
         hostId: HOST_ID,
         mode: 'off',
-        agreement: { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' },
+        agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' },
         user: 'olga',
       });
       await expect(w.artifacts.stored(HOST_ID)).resolves.toEqual({
@@ -1676,12 +1728,33 @@ describe("--login's last question (cloud-connect-all R6 to R10)", () => {
     expect(w.text()).toBe(
       `${already}Off for this server: telemetry, channels, file storage. To turn them all on: asha --cloud all on\n`,
     );
-    const agreement = { number: AGREEMENT_NUMBER, at: AT, how: 'terminal' } as const;
+    const agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' } as const;
     await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
     await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...agreement, number: FILES_AGREEMENT_NUMBER } });
     w.out.length = 0;
     await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
     expect(w.text()).toBe(already);
+  });
+
+  it('counts channels off while the agreement stored with a mode of on is none, or one that no longer counts: the mode in force, not the stored one', async () => {
+    const w = await world({ files: true, every: true });
+    await bindFirst(w);
+    const accepted = { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' } as const;
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
+    await w.artifacts.write({ hostId: HOST_ID, on: true, agreement: { ...accepted, number: FILES_AGREEMENT_NUMBER } });
+    await w.apps.write({ hostId: HOST_ID, on: true });
+    const already = '✓ already bound to testuser2. To bind another account: asha --logout, then asha --login.\n';
+    const off = `${already}Off for this server: channels. To turn them all on: asha --cloud all on\n`;
+    const none = { hostId: HOST_ID, mode: 'on', agreement: null, user: 'olga' } as const;
+    const older = { ...none, agreement: { ...accepted, number: storedAgreement(OLDEST_ACCEPTED_AGREEMENT - 1) } };
+    const outputs: string[] = [];
+    for (const settings of [none, older, { ...none, agreement: accepted }]) {
+      await w.channels.write(settings);
+      w.out.length = 0;
+      await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+      outputs.push(w.text());
+    }
+    expect(outputs).toEqual([off, off, already]);
   });
 });

@@ -78,11 +78,16 @@ export interface RecordedStop {
   readonly at: number;
 }
 
-/** What a scripted one-shot does (agent-persistence R16): how it ends, and what its /memory holds after. */
+/**
+ * What a scripted one-shot does (agent-persistence R16): how it ends, and what its /memory and its /workspace hold
+ * after, each given the tar of that folder it was restored with (empty when it was given none). A copy out of a folder
+ * the script left undefined fails.
+ */
 export type OneShotScript = (
   spec: OneShotSpec,
   memory: Buffer,
-) => Promise<{ readonly run: OneShotRun; readonly memoryAfter?: Buffer }>;
+  workspace: Buffer,
+) => Promise<{ readonly run: OneShotRun; readonly memoryAfter?: Buffer; readonly workspaceAfter?: Buffer }>;
 
 /**
  * Splits a restore archive into one tar per top directory (`memory`, `workspace`), each with its own end marker,
@@ -107,7 +112,7 @@ export function splitRestore(archive: Buffer): Map<string, Buffer> {
 
 /**
  * One entry of a fake channel space, by its name below `channel/`. A folder's and a file's `mtimeMs` is what a listing
- * gives it and, truncated to its whole second, what a copy out's header carries (docs/plans/film-crew.md R34); an entry
+ * gives it and, truncated to its whole second, what a copy out's header carries (docs/plans/archive/film-crew.md R34); an entry
  * without one has the mtime its copy in gave it — its archive header's whole second, kept beside the entry
  * ({@link mtimeOf}), never on it, so an entry a test built still equals the one a copy made — or, with neither, the
  * fake's `listedMtimeMs`.
@@ -356,13 +361,14 @@ export class FakeRuntime implements ContainerRuntime {
   /** What each one-shot does; by default it exits 0 having erased nothing. */
   /** Runs as a one-shot is removed; a test makes it throw (a failed docker rm). */
   onOneShotRemove: (name: string) => Promise<void> = () => Promise.resolve(undefined);
-  onOneShot: OneShotScript = (_spec, memory) =>
+  onOneShot: OneShotScript = (_spec, memory, workspace) =>
     Promise.resolve({
       run: { kind: 'exited', code: 0, stdout: '{"erased":{"files":0,"bytes":0}}\n', overflow: false },
       memoryAfter: memory,
+      workspaceAfter: workspace,
     });
-  /** The one-shots run, with the /memory each was given. */
-  readonly oneShots: { readonly spec: OneShotSpec; readonly memory: Buffer }[] = [];
+  /** The one-shots run, with the /memory and the /workspace each was given (empty when it was given none). */
+  readonly oneShots: { readonly spec: OneShotSpec; readonly memory: Buffer; readonly workspace: Buffer }[] = [];
   /** When set, ensureReady rejects with it: a runtime that cannot confine its containers. */
   readyError: Error | undefined;
   /** Awaited by each ensureReady: a test holds a launch in progress here (docs/plans/archive/portal-demo-stop.md R1, R3). */
@@ -598,7 +604,7 @@ export class FakeRuntime implements ContainerRuntime {
   }
 
   /**
-   * One page of a space's listing (docs/plans/film-crew.md R32b), printed as LIST_SPACE_SCRIPT prints it from the fake
+   * One page of a space's listing (docs/plans/archive/film-crew.md R32b), printed as LIST_SPACE_SCRIPT prints it from the fake
    * volume's entries: each `<type> <size> <mtimeMs> <name>` in code-unit order after `after`, at most `page`, then
    * `vanished 0`, `unnamed 0 0`, the disk's `free` and size, and `more` or `end`. A folder's size is 4096 and a link's
    * its target's length, as lstat gives them; an entry's mtime is the fake's one {@link listedMtimeMs}.
@@ -608,15 +614,9 @@ export class FakeRuntime implements ContainerRuntime {
     const scripted = await this.onListSpace(spec, signal);
     if (signal?.aborted === true) throw signal.reason;
     if (scripted !== undefined) return scripted;
-    const volume = this.volumes.get(spec.volume);
-    if (volume === undefined)
-      return {
-        kind: 'exited',
-        code: 125,
-        stdout: '',
-        overflow: false,
-        stderr: `docker: Error response from daemon: no such volume: ${spec.volume}`,
-      };
+    // As docker does: a volume a container names and that is not there is made, empty and with no label.
+    const volume: FakeVolume = this.volumes.get(spec.volume) ?? { labels: {}, rootOwner: '0:0', entries: new Map() };
+    this.volumes.set(spec.volume, volume);
     const rest = [...volume.entries.keys()].sort(byCodeUnit).filter((name) => name > spec.after);
     const lines = rest.slice(0, spec.page).map((name) => {
       const entry = present(volume.entries.get(name), `volume entry ${name}`);
@@ -966,7 +966,7 @@ export class FakeRuntime implements ContainerRuntime {
   onRunStage: (spec: InstallContainerSpec) => Promise<StageRun> = () =>
     Promise.resolve({ kind: 'exited', code: 0, output: '', ms: 0 });
 
-  /** An install stage, recorded as `runStage <name>` and its spec kept (docs/plans/coding-team.md R36). */
+  /** An install stage, recorded as `runStage <name>` and its spec kept (docs/plans/archive/coding-team.md R36). */
   async runStage(spec: InstallContainerSpec): Promise<StageRun> {
     this.calls.push(`runStage ${spec.name}`);
     this.stages.push(spec);
@@ -974,23 +974,26 @@ export class FakeRuntime implements ContainerRuntime {
   }
 
   oneShot(spec: OneShotSpec): OneShot {
-    let memoryAfter: Buffer | undefined;
+    const after = new Map<string, Buffer>();
     return {
       run: async () => {
         this.calls.push(`oneShot ${spec.name} run`);
         const parts: Buffer[] = [];
         for await (const chunk of spec.archive()) parts.push(Buffer.from(chunk));
-        const memory = splitRestore(Buffer.concat(parts)).get('/memory') ?? Buffer.alloc(0);
-        this.oneShots.push({ spec, memory });
-        const scripted = await this.onOneShot(spec, memory);
-        memoryAfter = scripted.memoryAfter;
+        const restored = splitRestore(Buffer.concat(parts));
+        const memory = restored.get('/memory') ?? Buffer.alloc(0);
+        const workspace = restored.get('/workspace') ?? Buffer.alloc(0);
+        this.oneShots.push({ spec, memory, workspace });
+        const scripted = await this.onOneShot(spec, memory, workspace);
+        if (scripted.memoryAfter !== undefined) after.set('/memory', scripted.memoryAfter);
+        if (scripted.workspaceAfter !== undefined) after.set('/workspace', scripted.workspaceAfter);
         return scripted.run;
       },
       copyOut: async (path, onChunk) => {
         this.calls.push(`oneShot ${spec.name} copyOut ${path}`);
-        if (memoryAfter === undefined) return { ok: false, detail: `no ${path} in ${spec.name}` };
-        for (let i = 0; i < memoryAfter.length; i += 4096)
-          if ((await onChunk(memoryAfter.subarray(i, i + 4096))) === 'stop') break;
+        const held = after.get(path);
+        if (held === undefined) return { ok: false, detail: `no ${path} in ${spec.name}` };
+        for (let i = 0; i < held.length; i += 4096) if ((await onChunk(held.subarray(i, i + 4096))) === 'stop') break;
         return { ok: true };
       },
       remove: async () => {
@@ -1602,12 +1605,22 @@ export const FAKE_PROCESSES: Pick<DaemonDependencies, 'commandRunner' | 'hostLau
   gitEnv: { path: '', xdgConfigHome: undefined },
 };
 
+/** Production's command runner but for the scheduler's readings of the machine, which FAKE_VM's idle one answers. */
+class IdleMachineRunner extends ExecCommandRunner {
+  override run(...call: Parameters<ExecCommandRunner['run']>): ReturnType<ExecCommandRunner['run']> {
+    const reading = IDLE_MACHINE_READS[[call[0], ...call[1]].join(' ')];
+    return reading === undefined ? super.run(...call) : Promise.resolve({ ...reading, stderr: '' });
+  }
+}
+
 /**
  * DaemonDependencies' process adapters as production composes them, for an integration test that runs the daemon's
- * real commands: a runner, and the host servers' launcher made with `inheritEnv: false`.
+ * real commands: a runner, and the host servers' launcher made with `inheritEnv: false`. The machine's free memory and
+ * process table are the fakes' idle ones, as FAKE_VM's 128 GiB is: read from the Mac, a launch was refused where model
+ * servers run beside the suite ("needs 1 GiB and -26.9 GiB is free", the studio, 2026-12-11).
  */
 export const REAL_PROCESSES: Pick<DaemonDependencies, 'commandRunner' | 'hostLauncher' | 'gitEnv'> = {
-  commandRunner: new ExecCommandRunner(),
+  commandRunner: new IdleMachineRunner(),
   hostLauncher: new SpawnProcessLauncher({ inheritEnv: false }),
   gitEnv: { path: process.env['PATH'] ?? '', xdgConfigHome: process.env['XDG_CONFIG_HOME'] },
 };

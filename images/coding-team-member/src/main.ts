@@ -1,4 +1,4 @@
-// Container entry point of the coding team's member image (docs/plans/coding-team.md R12, R34). Wiring only: the loop
+// Container entry point of the coding team's member image (docs/plans/archive/coding-team.md R12, R34). Wiring only: the loop
 // shim on 127.0.0.1:SHIM_PORT for opencode, the check that /channel and /workspace are not writable by others
 // (coding-agent R9), and serveAgent, whose handler answers each consult with one opencode session (answerConsult in
 // src/agent-sdk/member-task.ts: the member its handle names, its recipe document, memberTask's bounds from the welcome).
@@ -25,7 +25,8 @@ import { AGENT_CHAT_TIMEOUT_MS, AGENT_DRAIN_MS } from '../../../src/shared/proto
 
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
-const harnessFetch = createHarnessFetch(harnessHttpAgent());
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
+const harnessFetch = createHarnessFetch(harnessHttpAgent(), log);
 const client = new HarnessClient({
   environment,
   // The shared bound: the SDK's own client makes no model call here; opencode's calls go through the shim (R34).
@@ -36,7 +37,6 @@ const client = new HarnessClient({
   fetch: harnessFetch,
   telemetry,
 });
-const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 
 const shim = new LoopShim({
   harnessUrl: environment.harnessUrl,

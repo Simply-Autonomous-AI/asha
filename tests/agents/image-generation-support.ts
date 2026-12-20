@@ -32,6 +32,7 @@ import {
   CORRECTIONS_MAX,
   analysisOf,
   captionHeader,
+  correctAskOf,
   correctedOf,
   correctionName,
   correctionSeed,
@@ -44,6 +45,7 @@ import {
   judgementOf,
   lookOf,
   namedImages,
+  placementOf,
   qualityOf,
   seenOf,
   shapedCaption,
@@ -51,6 +53,16 @@ import {
   type Analysis,
   type Quality,
 } from '../../images/image-generation-director/src/protocol.js';
+import {
+  buildsOf,
+  kindsHeld,
+  kindsOfItems,
+  noteLines,
+  outcomeNotes,
+  type ItemKind,
+  type NoteCommand,
+  type ReadNote,
+} from '../../images/image-generation-director/src/team-notes.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import type { OfferedLadder } from '../../src/shared/protocol.js';
 import { REPO, agentLog, containerOf, parseTranscript, type AgentSuite } from './support.js';
@@ -374,11 +386,15 @@ export interface WriterAsk {
   readonly lines: readonly string[];
   /** A redo's earlier caption and shape, or instruction. */
   readonly earlier: readonly string[];
+  /** The team's `Note:` lines (docs/plans/archive/image-team-decides.md R5). */
+  readonly notes?: readonly string[];
+  /** Why the writer is asked this again (docs/plans/archive/image-team-decides.md R10). */
+  readonly again?: string;
   readonly message: string;
 }
 
 /** The writer's consult (R29): its step and a redo's notes; an instruction's image; the analyst's lines after their
- * header; a redo's earlier lines; then the message. */
+ * header; a redo's earlier lines; the team's Note lines; the Asked again line of one asked again; then the message. */
 export function writerConsult(ask: WriterAsk): string {
   const notes = [
     ...(ask.seed === undefined ? [] : [`seed=${String(ask.seed)}`]),
@@ -391,8 +407,115 @@ export function writerConsult(ask: WriterAsk): string {
     'The analyst read the request as:',
     ...ask.lines,
     ...ask.earlier,
+    ...(ask.notes ?? []),
+    ...(ask.again === undefined ? [] : [`Asked again: ${ask.again}`]),
     `${ask.step === 'caption' ? 'Write the caption for this request: ' : 'Write the edit instruction for this request: '}${ask.message}`,
   ].join('\n');
+}
+
+/** The line of a consult asked again, its why captured (docs/plans/archive/image-team-decides.md R10): matches "Asked again: it
+ * gives no caption" on a line of its own; rejects "asked again: x". Tester:
+ * https://regex101.com/?regex=%5CnAsked%20again%3A%20(%5B%5E%5Cn%5D%2B)&testString=x%0AAsked%20again%3A%20it%20gives%20no%20caption%0Aasked%20again%3A%20x */
+const AGAIN_LINE = /\nAsked again: ([^\n]+)/;
+
+/**
+ * The director's consults of the writer in one build, checked as R10 and R37 (c) give them and counted: the build's own
+ * (`first`, none when the base's job is kept, R32), then one `correct` consult for each correction made, or one more
+ * when the last choice could not be used; and after any of them, at most one more, the same text but for its Asked
+ * again line (docs/plans/archive/image-team-decides.md R10). Returns how many times the build's own was asked: 0, 1 or 2.
+ */
+export function expectWriterAsks(
+  id: string,
+  asks: readonly string[],
+  first: WriterAsk | undefined,
+  corrections: number,
+): number {
+  const once = asks.filter((text) => !AGAIN_LINE.test(text));
+  const correct = once.filter((text) => text.startsWith('correct '));
+  expect(
+    once.filter((text) => !text.startsWith('correct ')),
+    `${id}: the writer had the analyst's reading, or no consult when the base's job is kept (R32)`,
+  ).toEqual(first === undefined ? [] : [writerConsult(first)]);
+  expect(
+    [correct.length === corrections, correct.length === corrections + 1],
+    `${id}: the writer's correct consults, ${String(correct.length)} for ${String(corrections)} corrections`,
+  ).toContain(true);
+  asks.forEach((text, i) => {
+    if (AGAIN_LINE.test(text))
+      expect(text.replace(AGAIN_LINE, ''), `${id}: asked again, the consult before it but for its why`).toBe(
+        asks[i - 1],
+      );
+  });
+  return asks.filter((text) => !text.startsWith('correct ')).length;
+}
+
+/** Each item's kind (docs/plans/archive/image-team-decides.md R2): placement when it says where a thing goes, else other. */
+const itemKinds = (items: readonly string[]): ItemKind[] =>
+  items.map((item) => (placementOf(item) === undefined ? 'other' : 'placement'));
+
+/**
+ * The notes a build's looks leave (docs/plans/archive/image-team-decides.md R2), one list a look, in order: from the director's
+ * consults of the critic and the critic's answers alone, as the transcript gives them, each note of the model that drew
+ * the picture looked at. A look the critic did not answer, or gave no verdict on, leaves none.
+ */
+export function lookNotes(channel: string, looks: readonly string[], answers: readonly string[]): ReadNote[][] {
+  return looks.map((consult, i) => {
+    const look = lookOf([{ text: consult }]);
+    const { analysis, tries } = lookBodyOf(consult);
+    const items = analysis.items ?? [];
+    const { verdict, met, unmet } = judgementOf(answers[i] ?? '', items);
+    if (verdict.kind === 'none') return [];
+    const correction = tries?.tried.at(-1);
+    const answered = tries?.looked.at(-1);
+    const edits = correction === undefined ? look.generate === undefined : correction.approach === 'edit';
+    const notes = outcomeNotes({
+      picture: correction?.name ?? `b${String(look.n)}`,
+      command: edits ? 'edit' : 'generate',
+      rung: correction?.rung ?? look.generate ?? look.edit,
+      kinds: itemKinds(items),
+      marks: { met, unmet },
+      accepted: verdict.kind === 'accept',
+      ...(answered === undefined ? {} : { answered }),
+    });
+    return notes.map((n) => ({ ...n, evidence: n.evidence ?? [], origin: { channel } }));
+  });
+}
+
+/** The most notes of a kind one read gives (docs/plans/archive/image-team-decides.md R4). */
+const NOTES_READ = 50;
+
+/** The `Note:` lines a consult must carry when the server holds `notes`, oldest first (docs/plans/archive/image-team-decides.md
+ * R4, R5): the newest NOTES_READ of each kind counted in builds. */
+export function expectedNoteLines(
+  notes: readonly ReadNote[],
+  commands: readonly NoteCommand[],
+  kinds: readonly ItemKind[],
+): string[] {
+  const read = kinds.flatMap((kind) => notes.filter((n) => n.kind === `rung-${kind}`).slice(-NOTES_READ));
+  return noteLines(buildsOf(read).counts, commands, kinds);
+}
+
+/** Each suite's server's notes as its builds' looks left them, oldest first: every build a suite sends is asserted by
+ * assertBuild, and a suite's home is new, so this is all the server holds. */
+const serverNotes = new WeakMap<AgentSuite, readonly ReadNote[]>();
+
+/** Each `correct` consult's Note lines (docs/plans/archive/image-team-decides.md R4, R5): what the server held once the look it
+ * follows was noted — `before` the build, then each of `noted`'s looks — of both commands and the kinds still missed. */
+export function expectCorrectNotes(
+  id: string,
+  asks: readonly string[],
+  before: readonly ReadNote[],
+  noted: readonly (readonly ReadNote[])[],
+): void {
+  for (const text of asks.filter((t) => t.startsWith('correct '))) {
+    const { body, notes } = correctAskOf(text);
+    const looked = body.tries.looked.length;
+    const unmet = body.tries.looked.at(-1)?.unmet ?? [];
+    const held = [...before, ...noted.slice(0, looked).flat()];
+    expect(notes, `${id}: the Note lines of the correction after look ${String(looked)}`).toEqual(
+      expectedNoteLines(held, ['generate', 'edit'], kindsOfItems(itemKinds(body.analysis.items ?? []), unmet)),
+    );
+  }
 }
 
 /** White space, any run of it: matches "\n\n  " in "a\n\n  b"; rejects "ab". Tester:
@@ -715,7 +838,7 @@ function replyOf(stdout: string, first: string, id: string): string[] {
 const MADE = /^Made with (\S+) \(\d+ steps\) in \d+(?:\.\d+)? s; it holds about \d+(?:\.\d)? GiB of memory\.$/;
 
 /**
- * The rungs the director's critic consult names after `look <b> ` on its first line (docs/plans/image-generation.md
+ * The rungs the director's critic consult names after `look <b> ` on its first line (docs/plans/archive/image-generation.md
  * R13: `generate=<id> edit=<id> …`), or '' when the line is not `look <b> ` and tokens; the director's own reading,
  * lookOf, must accept them as its own, naming the same build.
  */
@@ -1094,12 +1217,6 @@ function expectSwitched(
   return switchedLine(read, ran, base.pipeline);
 }
 
-/** The writer's one consult, exactly `expected`, or none when `expected` is undefined (R32: a kept job). */
-function expectWriter(id: string, text: string | undefined, expected: string | undefined): void {
-  if (expected === undefined) expect(text, `${id}: no writer consult — the base's job is kept (R32)`).toBeUndefined();
-  else expect(text ?? '', `${id}: the writer had the analyst's reading`).toBe(expected);
-}
-
 /**
  * The reply (R15, R31, R32, R37 (c) as amended 2026-12-07): its first line says how the request was read, exactly; a
  * redo on another model's second says the switch, its own record — b<n>.json — checked by expectSwitched; then the
@@ -1243,6 +1360,10 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
   const transcript = parseTranscript(sent.stderr, channel);
   const texts = (from: string, to: string): string[] =>
     transcript.flatMap((e) => (e.type === 'internal' && e.from === from && e.to === to ? [e.text] : []));
+  // Noted before anything is asserted, so a build that fails a check below leaves the next ones' expected lines right.
+  const held = serverNotes.get(suite) ?? [];
+  const noted = lookNotes(channel, texts('director-1', 'critic-1'), texts('critic-1', 'director-1'));
+  serverNotes.set(suite, [...held, ...noted.flat()]);
   const read = await expectAnalysis(props, {
     ask: internalText(transcript, 'director-1', 'analyst-1') ?? '',
     answer: internalText(transcript, 'analyst-1', 'director-1') ?? '',
@@ -1260,18 +1381,15 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
   );
   const corrections = approaches.map((_, i) => correctionName(n, i + 1));
   const { edits } = expectCalls(daemonLog(suite.home, sent.startedAt), props, approaches);
-  const writerAsk = expectedWriterAsk(props, read, base);
+  const writerAsk = {
+    ...expectedWriterAsk(props, read, base),
+    notes: expectedNoteLines(held, [command], kindsHeld(itemKinds(read.items ?? []))),
+  };
   const image = writerAsk.image;
   // A redo on another model with no change keeps its base's caption or instruction: no writer is consulted (R32).
   const kept = read.model === 'other' && (read.change ?? '').toLowerCase() === 'none';
-  expectWriter(id, internalText(transcript, 'director-1', 'writer-1'), kept ? undefined : writerConsult(writerAsk));
-  // The writer is asked to correct after each look that wants one: once per correction, once more if its last choice
-  // could not be read.
-  const asked = texts('director-1', 'writer-1').filter((t) => t.startsWith('correct ')).length;
-  expect(
-    [asked === corrections.length, asked === corrections.length + 1],
-    `${id}: the writer's correct consults`,
-  ).toContain(true);
+  const asked = expectWriterAsks(id, texts('director-1', 'writer-1'), kept ? undefined : writerAsk, corrections.length);
+  expectCorrectNotes(id, texts('director-1', 'writer-1'), held, noted);
   if (image !== undefined) expect(edits[0]?.pathsIn, `${id}: the user's edit reads ${image}`).toEqual([image]);
   const lines = analystLines(read);
   const looks = texts('director-1', 'critic-1');
@@ -1285,7 +1403,8 @@ export async function assertBuild(props: BuildProps): Promise<Build> {
     `${id}: the critic looked once more after each correction`,
   ).toEqual(Array.from({ length: corrections.length + 1 }, (_, i) => i));
   expect(lookAts(suite, channel) - looked, `${id}: one look_at per look`).toBe(corrections.length + 1);
-  const writerAnswer = internalText(transcript, 'writer-1', 'director-1') ?? '';
+  // The answer the build was made from: the second when the first could not be used.
+  const writerAnswer = texts('writer-1', 'director-1')[asked - 1] ?? '';
   const keptShape = kept ? String(base?.record['aspect']) : undefined;
   const shape = image === undefined ? (keptShape ?? shapedCaption(writerAnswer)?.aspect) : undefined;
   // Every picture the build drew, in order, the headline last, then the headline's record (applications R109; one

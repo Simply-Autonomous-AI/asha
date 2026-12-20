@@ -129,7 +129,7 @@ describe('loadTeam (R11)', () => {
     expect('allowance' in (await loadTeam(teams, 'duo'))).toBe(false);
   });
 
-  // docs/plans/film-crew.md R1a: a team holds up to twenty members.
+  // docs/plans/archive/film-crew.md R1a: a team holds up to twenty members.
   it('exactly 20 members load, in their order (21 are refused, below)', async () => {
     const twenty = Array.from({ length: 20 }, (_, i) => ({
       name: `m${String.fromCharCode(97 + i)}`,
@@ -386,9 +386,12 @@ describe('the committed team folders (teams/)', () => {
 describe("every committed team's entry (team-default-recipient R8, A2)", () => {
   const REPO = join(import.meta.dirname, '..', '..');
   const ENTRIES: Readonly<Record<string, string>> = {
+    // The Chat application's team, and its scripted twin's (T20), which the stage suite copies over modules/chat.
+    'modules/chat': 'chat',
     'modules/coding_team': 'director',
     'modules/image_generation': 'director',
     'modules/model_training': 'director',
+    'modules/suite_app_chat': 'chat',
     'modules/suite_app_stage': 'stage',
     'modules/suite_coding_team': 'director',
     'modules/suite_image_generation': 'director',
@@ -437,7 +440,7 @@ describe("every committed team's entry (team-default-recipient R8, A2)", () => {
 
   it('is exactly this table, for every team.json under teams/ and modules/ the public export ships', () => {
     // The teams it leaves out, video_generation's and the film crew's suite variant's, are
-    // tests/unit/teams-tree.test.ts's (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
+    // tests/unit/teams-tree.test.ts's (docs/plans/archive/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
     const found = Object.fromEntries(
       Object.entries(teamEntries(REPO)).filter(([folder]) => shipsPublicly(`${folder}/`)),
     );
@@ -526,7 +529,7 @@ describe('parseTeam, member by member', () => {
     ).toThrow(new TeamDefinitionError('team.json', null, 'roots must be a list of {"name", "path", "mode"}'));
   });
 
-  // docs/plans/film-crew.md R32: a team may declare what one unit of its work posts, writes and returns.
+  // docs/plans/archive/film-crew.md R32: a team may declare what one unit of its work posts, writes and returns.
   const one = [{ name: 'lead', recipe: 'lead.json' }];
   const team = (allowance: unknown) => ({ id: FOLDER, description: 'd', entry: 'lead', members: one, allowance });
 
@@ -536,7 +539,7 @@ describe('parseTeam, member by member', () => {
     expect('allowance' in without).toBe(false);
   });
 
-  // docs/plans/film-crew.md R29a: a team may name the member a relaunch resumes, and the message it is sent.
+  // docs/plans/archive/film-crew.md R29a: a team may name the member a relaunch resumes, and the message it is sent.
   const resumed = (resume: unknown, extra: Record<string, unknown> = { persist: ['files'] }) => ({
     id: FOLDER,
     description: 'd',
@@ -705,7 +708,7 @@ describe("loadTeam, a launch grant's recipe (patterns-phase-3 R29)", () => {
   });
 });
 
-describe('a launched recipe and a model ladder (docs/plans/model-ladder.md R11, A11)', () => {
+describe('a launched recipe and a model ladder (docs/plans/archive/model-ladder.md R11, A11)', () => {
   const base = {
     image: 'default-image',
     description: 'x',
@@ -753,7 +756,7 @@ describe('a launched recipe and a model ladder (docs/plans/model-ladder.md R11, 
   });
 });
 
-// docs/plans/coding-team.md R8 (A8's load half): a team may declare `workspace: {"path": "/repo"}`, and then every
+// docs/plans/archive/coding-team.md R8 (A8's load half): a team may declare `workspace: {"path": "/repo"}`, and then every
 // member its mode, "read-write" or "read-only"; a team without the key keeps today's single mount, and no member of it
 // may name a mode. The workspace is a docker volume inside asha's VM: any other path, a host path among them, is
 // refused at load.
@@ -817,7 +820,7 @@ describe('a team workspace (coding-team R8, A8)', () => {
   ])('refuses a workspace that is %s, naming R8', (_, workspace) => {
     expect(refusal(coding({ workspace }))).toStrictEqual({
       member: null,
-      rule: 'workspace must be {"path": "/repo"}: the workspace is a docker volume inside asha\'s VM, never a host path (docs/plans/coding-team.md R8)',
+      rule: 'workspace must be {"path": "/repo"}: the workspace is a docker volume inside asha\'s VM, never a host path (docs/plans/archive/coding-team.md R8)',
     });
   });
 
@@ -833,7 +836,7 @@ describe('a team workspace (coding-team R8, A8)', () => {
       ),
     ).toStrictEqual({
       member: 'helper',
-      rule: 'missing field workspace: the team declares a workspace, so each member says "read-write" or "read-only" (docs/plans/coding-team.md R8)',
+      rule: 'missing field workspace: the team declares a workspace, so each member says "read-write" or "read-only" (docs/plans/archive/coding-team.md R8)',
     });
   });
 
@@ -843,14 +846,14 @@ describe('a team workspace (coding-team R8, A8)', () => {
   ])('refuses a member mode that is %s', (_, mode) => {
     expect(refusal(coding({ members: [{ name: 'lead', recipe: 'lead.json', workspace: mode }] }))).toStrictEqual({
       member: 'lead',
-      rule: 'workspace must be "read-write" or "read-only" (docs/plans/coding-team.md R8)',
+      rule: 'workspace must be "read-write" or "read-only" (docs/plans/archive/coding-team.md R8)',
     });
   });
 
   it('refuses a member mode in a team that declares no workspace', () => {
     expect(refusal(coding({ workspace: undefined }))).toStrictEqual({
       member: 'lead',
-      rule: 'workspace is given, but the team declares none (docs/plans/coding-team.md R8)',
+      rule: 'workspace is given, but the team declares none (docs/plans/archive/coding-team.md R8)',
     });
   });
 });

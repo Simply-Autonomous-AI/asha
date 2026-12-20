@@ -53,7 +53,7 @@ const HARD_FLOOR = 'an exploitable security hole, data loss or a swallowed error
 const ANSWER_FILE = '/tmp/opencode-task/out/answer.json';
 
 /** Step 11's latest records, whose figures R27's rule writes into the six recipes. */
-/** Step 11's record, read as its copy (tests/fixtures/README.md; docs/plans/oss-release.md R12). */
+/** Step 11's record, read as its copy (tests/fixtures/README.md; docs/plans/archive/oss-release.md R12). */
 const STEP11_RECORD = 'tests/fixtures/probes/coding-team-2026-11-28/records/step11-run4/step11.json';
 
 const read = (name: string): string => readFileSync(join(WORKFLOWS, name), 'utf8');
@@ -265,7 +265,7 @@ describe("the pack's review workflows and the skeptic's brief (R18)", () => {
   });
 });
 
-// docs/plans/coding-team.md R12–R16 (Answered 44): the analyst's, tester's and coder's briefs, each naming its
+// docs/plans/archive/coding-team.md R12–R16 (Answered 44): the analyst's, tester's and coder's briefs, each naming its
 // member's duties from those requirements alone, its answer file and its forms; none names this repository's things.
 const BRIEFS = join(ROOT, 'modules', 'coding_team', 'briefs');
 const brief = (name: string): string => readFileSync(join(BRIEFS, name), 'utf8');
@@ -411,7 +411,7 @@ describe("the analyst's, tester's and coder's briefs (R12–R16)", () => {
   });
 });
 
-// docs/plans/coding-team.md R27, R33 (A27's pack half, step 10): the pack's team.json and its seven recipes. Every
+// docs/plans/archive/coding-team.md R27, R33 (A27's pack half, step 10): the pack's team.json and its seven recipes. Every
 // field coding-agent's M1 does not decide is checked here; the six model recipes' `memberTask` and
 // `messageTimeoutMs` wait on M1's `folderTask` figures, and the named check below fails the day those are written
 // and the recipes are not.
@@ -582,7 +582,7 @@ describe("the pack's team and recipes (R27, R33)", () => {
   });
 });
 
-// docs/plans/coding-team.md R12 (A12's pack guard, "answers"), read from the pack's manifest, module.json (held as
+// docs/plans/archive/coding-team.md R12 (A12's pack guard, "answers"), read from the pack's manifest, module.json (held as
 // module.pending.json until step 10, Answered 45): seven members, the read-only ones exactly those
 // whose edit tools R12's table denies, no recipe or team that persists, and each model member's workflow or brief a
 // listed document not in full beside the four file tools, which with the member image's seven loop tools are the 11

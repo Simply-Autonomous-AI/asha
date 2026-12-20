@@ -11,7 +11,7 @@
 // neither is a change of `pmset`'s `displaysleep`. This scans every tracked file but the records of past runs (an
 // `evals/probes/**/README.md`, a `.patch`), the rendered pages (their Markdown sources are scanned), and this file,
 // whose cases hold the forbidden commands as data. Added 2026-11-29 after the advice in docs/testing/index.md and
-// docs/plans/studio-gate.md R4 was found to carry them (PRINCIPLES §21).
+// docs/plans/archive/studio-gate.md R4 was found to carry them (PRINCIPLES §21).
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -156,7 +156,7 @@ describe('nothing keeps the display awake or wakes it', () => {
         'evals/probes/demo-videos-2026-10-10/notes.md',
         'evals/probes/README.md.sh',
         'docs/testing/index.md',
-        'docs/plans/studio-gate.md',
+        'docs/plans/archive/studio-gate.md',
         'README.md',
         'tests/unit/no-display-wake-other.test.ts',
       ].filter(exempt),
@@ -166,7 +166,7 @@ describe('nothing keeps the display awake or wakes it', () => {
   it('holds in every tracked file', { timeout: SCAN_TIMEOUT_MS }, () => {
     const files = scanned();
     // The scan reaches the live advice it exists for, and a tree this size.
-    // docs/plans/studio-gate.md, which the export leaves out, in tests/unit/no-display-wake-tree.test.ts.
+    // docs/plans/archive/studio-gate.md, which the export leaves out, in tests/unit/no-display-wake-tree.test.ts.
     expect(files).toEqual(expect.arrayContaining(['docs/testing/index.md']));
     expect(files.length).toBeGreaterThan(MIN_TRACKED_FILES);
     const found = files.flatMap((path) =>

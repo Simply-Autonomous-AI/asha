@@ -29,6 +29,9 @@
     "tests/**/*.dom.test.ts",
     "tests/helpers/fake-dom.ts",
     "tests/helpers/fake-canvas.ts",
+    "tests/helpers/chat-fake-kit.ts",
+    "tests/helpers/chat-fake-scenarios.ts",
+    "tests/integration/chat-fake-dom-browser.test.ts",
     "tests/fixtures/apps",
     "tests/unit/app-kit-*.test.ts",
     "tests/unit/app-image-*.test.ts"

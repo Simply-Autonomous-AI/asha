@@ -1,4 +1,4 @@
-# R15's four numbers, with no model (docs/plans/model-training-team.md R15): from a `score` job's transcripts of a
+# R15's four numbers, with no model (docs/plans/archive/model-training-team.md R15): from a `score` job's transcripts of a
 # `tool-gate` or `behaviour` set and the base's `score` job's transcripts of the same set, each reply read by
 # replies.py. An item is counted in the first of these that applies, so the four never overlap: `malformed` (R37's
 # rule), `looped` (the Pico V3 scorer's rule), `at-cap` (finishReason `length`) and `lost-call` (no call where the

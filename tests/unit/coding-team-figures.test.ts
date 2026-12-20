@@ -1,4 +1,4 @@
-// R27's rule after step 11 and step 11's outcome table (docs/plans/coding-team.md R27, step 11;
+// R27's rule after step 11 and step 11's outcome table (docs/plans/archive/coding-team.md R27, step 11;
 // tests/helpers/coding-team-figures.ts): three times the most calls and the slowest session, the bound rounded up to a
 // whole 60,000 ms, each never below coding-agent's figure; messageTimeoutMs the bound and 30,000; the worst case of 53
 // consults, the install, the baseline, 23 test runs and three measurements against the 27,805,000 ms deadline; and each
@@ -57,7 +57,7 @@ describe("R27's member figures after step 11", () => {
 
   it('refuses records with no session, naming why', () => {
     expect((thrownBy(() => memberFigures([run([])], FLOOR)) as Error).message).toBe(
-      'step 11 recorded no member session: no figure can be worked out (docs/plans/coding-team.md R27)',
+      'step 11 recorded no member session: no figure can be worked out (docs/plans/archive/coding-team.md R27)',
     );
   });
 });

@@ -1,7 +1,13 @@
-// A40 (docs/plans/applications.md, Version 1, R55): the applications' bundler over a fixture tree in a temporary
+// A40 (docs/plans/archive/applications.md, Version 1, R55): the applications' bundler over a fixture tree in a temporary
 // folder — deterministic bundle ids, bundle.json's files the sha256 of each file written, the kit import rewritten,
 // a specifier leaving ui/, a file of another kind and a bundle over 2 MB each refused naming what failed, and the
-// shell's modules found by walking its imports.
+// shell's modules found by walking its imports; and (docs/plans/chat.md R25, design 5.14) the facts the website's
+// application list is made from, `title`, `summary`, `teams` and an optional `stage`, written into bundle.json from the
+// manifest alone and held to the rules of src/shared/application-facts.ts, the file the manifest's parse imports as
+// well: every case of tests/fixtures/apps/facts-vectors.json is run through the bundler, and its own bundle.json is
+// read by the daemon's loader; and (chat P2 T5d, R209) the optional `api: true` after `stage`, written only when the
+// manifest has an `api`, so that a bundle of an application without one is byte for byte what it was, outside the
+// bundle id as `stage` is, and read by the loader, which refuses any other value.
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +16,10 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { AppsServer, appsFolders } from '../../src/daemon/apps/index.js';
+import { visible } from '../../src/shared/visible.js';
 import { BUNDLE_MAX_BYTES, bundleApps, bundleId, specifiers } from '../../tools/apps/bundle.mjs';
+import { RecordingLogger } from '../helpers/fakes.js';
 
 /** A filler byte, an ASCII space. */
 const SPACE = 0x20;
@@ -101,12 +110,25 @@ describe('bundleApps (A40, R55)', () => {
       `${sha(CSS)}  app.css\n${sha(REWRITTEN)}  app.js\n${sha(CONTRACT_JS)}  kit/contract.js\n${sha(VIEW_JS)}  view.js\n`,
     );
     expect(first).toEqual([
-      { slug: 'fixture', version: '0.1.0', contract: { major: 1, minMinor: 0 }, entry: 'app.js', id, files },
+      {
+        slug: 'fixture',
+        version: '0.1.0',
+        title: 'Fixture',
+        summary: 'A fixture.',
+        teams: ['image_generation'],
+        contract: { major: 1, minMinor: 0 },
+        entry: 'app.js',
+        id,
+        files,
+      },
     ]);
     expect(JSON.parse(bundleJson)).toEqual(first[0]);
     expect(Object.keys(JSON.parse(bundleJson) as object)).toEqual([
       'slug',
       'version',
+      'title',
+      'summary',
+      'teams',
       'contract',
       'entry',
       'id',
@@ -194,6 +216,315 @@ describe('bundleApps (A40, R55)', () => {
     expect(() => bundleApps(folders())).toThrow(
       `the shell's module src/portal/session.js is not in ${join(root, 'dist', 'apps-build')}`,
     );
+  });
+});
+
+/** The fixture's manifest with `change` laid over its `application` object. */
+function manifestWith(change: Record<string, unknown>): Record<string, unknown> {
+  return { ...MANIFEST, application: { ...MANIFEST.application, ...change } };
+}
+
+const MANIFEST_FILE = (): string => join(root, 'modules/app_fixture/module.json');
+const STAND_IN = { module: 'suite_app_stage', as: 'image_generation' };
+
+/** One case of the shared file: a fact's value and the one problem its first refusal names, or null when it is taken. */
+interface FactCase {
+  readonly fact: 'title' | 'summary' | 'teams' | 'stage';
+  readonly name: string;
+  readonly value: unknown;
+  readonly teams?: readonly string[];
+  readonly problem: { readonly path: string; readonly detail: string } | null;
+}
+
+/** The cases the website's tests hold byte for byte (tests/fixtures/apps/facts-vectors.json). */
+const FACT_CASES = (
+  JSON.parse(readFileSync(join(import.meta.dirname, '..', 'fixtures', 'apps', 'facts-vectors.json'), 'utf8')) as {
+    readonly cases: readonly FactCase[];
+  }
+).cases;
+
+/** What a case changes in the manifest's `application` object: the bundle's `stage` is the manifest's `stageStandIn`. */
+function changeOf(c: FactCase): Record<string, unknown> {
+  return c.fact === 'stage' ? { teams: c.teams, stageStandIn: c.value } : { [c.fact]: c.value };
+}
+
+describe("bundle.json's facts (chat R25, design 5.14)", () => {
+  it('has title, summary and teams from the manifest, and no stage when the manifest has no stageStandIn', () => {
+    const [record] = bundleApps(folders());
+    expect(record).toMatchObject({ title: 'Fixture', summary: 'A fixture.', teams: ['image_generation'] });
+    expect('stage' in (record ?? {})).toBe(false);
+    expect('stage' in (JSON.parse(readFileSync(join(root, 'dist/apps/fixture/bundle.json'), 'utf8')) as object)).toBe(
+      false,
+    );
+  });
+
+  it('writes stage { module, as } between entry and id when the manifest has a stageStandIn', () => {
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ stageStandIn: STAND_IN })));
+    const [record] = bundleApps(folders());
+    expect(record?.stage).toEqual(STAND_IN);
+    const written = JSON.parse(readFileSync(join(root, 'dist/apps/fixture/bundle.json'), 'utf8')) as object;
+    expect(written).toEqual(record);
+    expect(Object.keys(written)).toEqual([
+      'slug',
+      'version',
+      'title',
+      'summary',
+      'teams',
+      'contract',
+      'entry',
+      'stage',
+      'id',
+      'files',
+    ]);
+  });
+
+  it("writes Image Generation's bundle.json from its own manifest: exactly these fields before its id and files", () => {
+    const manifest = readFileSync(
+      join(import.meta.dirname, '..', '..', 'modules', 'app_image_generation', 'module.json'),
+    );
+    rmSync(join(root, 'modules/app_fixture'), { recursive: true });
+    put('modules/app_image_generation/module.json', manifest);
+    put('dist/apps-build/modules/app_image_generation/src/app.js', 'export const mount = () => 1;\n');
+    const [record] = bundleApps(folders());
+    const written = JSON.parse(readFileSync(join(root, 'dist/apps/image-generation/bundle.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    const { id, files, ...facts } = written;
+    expect(typeof id).toBe('string');
+    expect(Object.keys(files as object)).toEqual(['app.js', 'kit/contract.js']);
+    expect(Object.keys(written)).toEqual([...Object.keys(facts), 'id', 'files']);
+    expect(facts).toEqual({
+      slug: 'image-generation',
+      version: '0.1.0',
+      title: 'Image Generation',
+      summary: 'Generate images on your own server and see the images you have made before.',
+      teams: ['image_generation'],
+      contract: { major: 1, minMinor: 0 },
+      entry: 'app.js',
+      stage: { module: 'suite_app_stage', as: 'image_generation' },
+    });
+    expect(written).toEqual(record);
+  });
+
+  it.each(FACT_CASES)('$name', (c) => {
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith(changeOf(c))));
+    if (c.problem === null) {
+      const [record] = bundleApps(folders());
+      expect(record?.[c.fact]).toEqual(c.value);
+      return;
+    }
+    const field = `application.${c.fact === 'stage' ? 'stageStandIn' : c.fact}${c.problem.path}`;
+    expect(() => bundleApps(folders())).toThrow(visible(`${MANIFEST_FILE()}: ${field}: ${c.problem.detail}`));
+  });
+
+  it('prints a refused value with its invisible characters written out, as the manifest parse does: \\u202e and \\u009b', () => {
+    put(
+      'modules/app_fixture/module.json',
+      JSON.stringify(manifestWith({ teams: ['x\u202ey'], stageStandIn: { module: 'a\u009bb', as: 'x' } })),
+    );
+    expect(() => bundleApps(folders())).toThrow(String.raw`application.teams[0]: "x\u202ey" does not match`);
+    put(
+      'modules/app_fixture/module.json',
+      JSON.stringify(manifestWith({ stageStandIn: { module: 'a\u009bb', as: 'image_generation' } })),
+    );
+    const refusal = ((): string => {
+      try {
+        bundleApps(folders());
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return '';
+    })();
+    expect(refusal).toContain(String.raw`application.stageStandIn.module: "a\u009bb" does not match`);
+    expect(refusal).not.toMatch(/\p{Cc}/u);
+  });
+
+  it.each(['title', 'summary', 'teams'])('refuses a manifest with no %s, as the manifest parse does', (key) => {
+    const application = Object.fromEntries(
+      Object.entries(MANIFEST.application as Record<string, unknown>).filter(([name]) => name !== key),
+    );
+    put('modules/app_fixture/module.json', JSON.stringify({ ...MANIFEST, application }));
+    expect(() => bundleApps(folders())).toThrow(`${MANIFEST_FILE()}: application.${key}: missing`);
+  });
+
+  it('refuses an application key it does not know, as the manifest parse does: a typo is no stage left out', () => {
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ stageStandin: STAND_IN })));
+    expect(() => bundleApps(folders())).toThrow(`${MANIFEST_FILE()}: application.stageStandin: unknown field`);
+  });
+
+  it('takes an application with an api, which the manifest parse takes', () => {
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ api: { member: 'chat', major: 1 } })));
+    expect(bundleApps(folders())[0]?.slug).toBe('fixture');
+  });
+});
+
+/** What the manifest's `application.api` holds (chat R6): the team member that serves it and its major. */
+const API = { member: 'chat', major: 1 };
+
+/** The fixture's bundle.json as the bundler wrote it before `api` existed, byte for byte (R209: it must stay so). */
+const FIXTURE_WITHOUT_API = `{
+  "slug": "fixture",
+  "version": "0.1.0",
+  "title": "Fixture",
+  "summary": "A fixture.",
+  "teams": [
+    "image_generation"
+  ],
+  "contract": {
+    "major": 1,
+    "minMinor": 0
+  },
+  "entry": "app.js",
+  "id": "2afe403526fc7a54832b9fbdf173d9593f1c40f8552a29c8593f178341593b38",
+  "files": {
+    "app.css": "089788a45ed0cde27e63dc25ee8b5434c67c449b1f1a47ae9a6e37638d0a531e",
+    "app.js": "50e92258ca004a1492e4053bb6dc37da66e3e652fe9993f2af66a743f40c51fb",
+    "kit/contract.js": "d65cddbd0ba6a0469230c5a8f067f178749794fbe58d9a2f8204d6bee27397f2",
+    "view.js": "b75495122862821d5d10eda150eda834e22ac4a3e3bb8892b8ed260d0c6b05b2"
+  }
+}
+`;
+/** The same with a `stageStandIn`, the shape of Image Generation's. */
+const FIXTURE_WITH_STAGE_ONLY = `{
+  "slug": "fixture",
+  "version": "0.1.0",
+  "title": "Fixture",
+  "summary": "A fixture.",
+  "teams": [
+    "image_generation"
+  ],
+  "contract": {
+    "major": 1,
+    "minMinor": 0
+  },
+  "entry": "app.js",
+  "stage": {
+    "module": "suite_app_stage",
+    "as": "image_generation"
+  },
+  "id": "2afe403526fc7a54832b9fbdf173d9593f1c40f8552a29c8593f178341593b38",
+  "files": {
+    "app.css": "089788a45ed0cde27e63dc25ee8b5434c67c449b1f1a47ae9a6e37638d0a531e",
+    "app.js": "50e92258ca004a1492e4053bb6dc37da66e3e652fe9993f2af66a743f40c51fb",
+    "kit/contract.js": "d65cddbd0ba6a0469230c5a8f067f178749794fbe58d9a2f8204d6bee27397f2",
+    "view.js": "b75495122862821d5d10eda150eda834e22ac4a3e3bb8892b8ed260d0c6b05b2"
+  }
+}
+`;
+
+function bundleJsonText(): string {
+  return readFileSync(join(root, 'dist/apps/fixture/bundle.json'), 'utf8');
+}
+
+describe("bundle.json's api (chat P2 T5d, R209)", () => {
+  it('writes api: true between stage and id when the manifest has an api and a stageStandIn', () => {
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ api: API, stageStandIn: STAND_IN })));
+    const [record] = bundleApps(folders());
+    expect(record?.api).toBe(true);
+    const text = bundleJsonText();
+    expect(JSON.parse(text)).toEqual(record);
+    expect(Object.keys(JSON.parse(text) as object)).toEqual([
+      'slug',
+      'version',
+      'title',
+      'summary',
+      'teams',
+      'contract',
+      'entry',
+      'stage',
+      'api',
+      'id',
+      'files',
+    ]);
+    expect(text).toContain('\n  },\n  "api": true,\n  "id": "');
+  });
+
+  it('writes api: true between entry and id when the manifest has an api and no stageStandIn', () => {
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ api: API })));
+    const [record] = bundleApps(folders());
+    expect(record?.api).toBe(true);
+    expect(Object.keys(JSON.parse(bundleJsonText()) as object)).toEqual([
+      'slug',
+      'version',
+      'title',
+      'summary',
+      'teams',
+      'contract',
+      'entry',
+      'api',
+      'id',
+      'files',
+    ]);
+    expect(bundleJsonText()).toContain('\n  "entry": "app.js",\n  "api": true,\n  "id": "');
+  });
+
+  it('writes nothing when the manifest has no api: the bundle.json is byte for byte what it was', () => {
+    bundleApps(folders());
+    expect(bundleJsonText()).toBe(FIXTURE_WITHOUT_API);
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ stageStandIn: STAND_IN })));
+    bundleApps(folders());
+    expect(bundleJsonText()).toBe(FIXTURE_WITH_STAGE_ONLY);
+  });
+
+  it('keeps the api out of the bundle id, as the stage is: the same ui/ gives the same id and files', () => {
+    const [plain] = bundleApps(folders());
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ api: API })));
+    const [withApi] = bundleApps(folders());
+    put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ api: API, stageStandIn: STAND_IN })));
+    const [withBoth] = bundleApps(folders());
+    expect(withApi?.id).toBe(plain?.id);
+    expect(withBoth?.id).toBe(plain?.id);
+    expect(withApi?.files).toEqual(plain?.files);
+    expect(withBoth?.files).toEqual(plain?.files);
+  });
+
+  it.each([{ api: null }, { api: false }, { api: true }, { api: 0 }, { api: 'chat' }, { api: [] }])(
+    'refuses $api, which is no api declaration, rather than write api: true for it',
+    ({ api }) => {
+      put('modules/app_fixture/module.json', JSON.stringify(manifestWith({ api })));
+      expect(() => bundleApps(folders())).toThrow(`${MANIFEST_FILE()}: application.api: must be an object`);
+    },
+  );
+});
+
+describe("the daemon's loader reads the bundler's own bundle.json (chat R25)", () => {
+  it('serves the application whole: the facts and the stage beside the fields it reads leave it intact', async () => {
+    put(
+      'modules/app_fixture/module.json',
+      JSON.stringify({
+        ...manifestWith({ stageStandIn: STAND_IN }),
+        licence: { id: 'Apache-2.0', url: 'https://www.apache.org/licenses/LICENSE-2.0.txt', read: '2026-12-03' },
+        files: { 'src/app.ts': 'a'.repeat(64) },
+      }),
+    );
+    const [record] = bundleApps(folders());
+    expect(record?.stage).toEqual(STAND_IN);
+    const logger = new RecordingLogger();
+    const [loaded, ...others] = (await AppsServer.load({ folders: appsFolders(root), logger })).list();
+    expect(others).toEqual([]);
+    expect(loaded).toMatchObject({ bundle: record?.id, intact: true, version: '0.1.0' });
+    expect(loaded?.application.stageStandIn).toEqual(STAND_IN);
+    expect(logger.events('error')).toEqual([]);
+  });
+
+  it('serves an application with an api whole: api: true beside the fields it reads leaves it intact (R209)', async () => {
+    put(
+      'modules/app_fixture/module.json',
+      JSON.stringify({
+        ...manifestWith({ api: API, stageStandIn: STAND_IN }),
+        licence: { id: 'Apache-2.0', url: 'https://www.apache.org/licenses/LICENSE-2.0.txt', read: '2026-12-03' },
+        files: { 'src/app.ts': 'a'.repeat(64) },
+      }),
+    );
+    const [record] = bundleApps(folders());
+    expect(record?.api).toBe(true);
+    const logger = new RecordingLogger();
+    const [loaded, ...others] = (await AppsServer.load({ folders: appsFolders(root), logger })).list();
+    expect(others).toEqual([]);
+    expect(loaded).toMatchObject({ bundle: record?.id, intact: true, version: '0.1.0' });
+    expect(loaded?.application.api).toEqual(API);
+    expect(logger.events('error')).toEqual([]);
   });
 });
 

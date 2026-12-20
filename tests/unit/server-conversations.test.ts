@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { UnknownHandle, type Channel, type MemberJournal } from '../../src/daemon/channel/index.js';
+import type { HeldUpload, HeldUploads } from '../../src/daemon/files/held.js';
 import type { FileSpaces } from '../../src/daemon/files/index.js';
 import type { ApprovalRequest } from '../../src/daemon/modules/approvals.js';
 import { present } from '../../src/shared/assert-present.js';
@@ -136,19 +137,45 @@ const post = (body: unknown) =>
   });
 
 /**
- * A stand-in for the file spaces' conversation side (R3a): `claim` gives ATTACHMENT for UPLOAD, and `rolledBack` settles
- * when `refused` is called. Any other file-space call fails the route.
+ * Stand-ins for a message's file (applications R81a): the kept upload UPLOAD, copied into lab's space as ATTACHMENT under
+ * the same id; `dropped` settles when the kept upload goes, its message refused. Any other call fails the route.
  */
 function uploadSpaces() {
-  const rolledBack = Promise.withResolvers<undefined>();
+  const dropped = Promise.withResolvers<undefined>();
+  const held: HeldUpload = {
+    id: UPLOAD,
+    channel: 'lab',
+    user: 'alice',
+    files: [{ name: 'notes.txt', size: ATTACHMENT.size, sha256: ATTACHMENT.sha256 }],
+    until: NOW,
+    sent: false,
+  };
   const files = {
+    exists: vi.fn<FileSpaces['exists']>(() => true),
+    upload: vi.fn<FileSpaces['upload']>(() =>
+      Promise.resolve({ ok: true, answer: { upload: UPLOAD, files: [{ ...ATTACHMENT, name: 'notes.txt' }] } }),
+    ),
     claim: vi.fn<FileSpaces['claim']>(() => ({ ok: true, attachments: [ATTACHMENT] })),
-    refused: vi.fn<FileSpaces['refused']>(() => {
-      rolledBack.resolve(undefined);
-    }),
+    refused: vi.fn<FileSpaces['refused']>(),
     used: vi.fn<FileSpaces['used']>(),
   };
-  return { files, rolledBack: rolledBack.promise, overrides: { files: files as unknown as FileSpaces } };
+  const uploads = {
+    find: vi.fn<HeldUploads['find']>((_channel, _user, id) => Promise.resolve(id === UPLOAD ? held : undefined)),
+    body: vi.fn<HeldUploads['body']>(async function* () {
+      yield await Promise.resolve(Buffer.from('[]\n'));
+    }),
+    refused: vi.fn<HeldUploads['refused']>(() => {
+      dropped.resolve(undefined);
+      return Promise.resolve();
+    }),
+  };
+  return {
+    files,
+    uploads,
+    held,
+    dropped: dropped.promise,
+    overrides: { files: files as unknown as FileSpaces, uploads: uploads as unknown as HeldUploads },
+  };
 }
 
 /** The input a test's user posts on lab, as the channel records it: `id` its id and conversation, at NOW. */
@@ -406,7 +433,7 @@ describe('POST /v1/conversations: a budget, a topic or one agent (R15, R21; docs
       'a message goes to a topic or to one agent (to), not both',
     ],
     ['a message of 100,001 characters', { message: 'x'.repeat(100_001) }, 'message exceeds 100000 characters'],
-    // docs/plans/model-ladder.md R9: rungs choose for the message's own launch, so only beside a recipe.
+    // docs/plans/archive/model-ladder.md R9: rungs choose for the message's own launch, so only beside a recipe.
     [
       'rungs with no recipe',
       { rungs: { coding: 'mid-model' } },
@@ -461,6 +488,7 @@ describe('POST /v1/conversations: a post the channel refuses or fails ends the s
       ]);
       expect(spaces.files.claim.mock.calls).toEqual(withUpload ? [['lab', UPLOAD]] : []);
       expect(spaces.files.refused.mock.calls).toEqual(withUpload ? [['lab', UPLOAD]] : []);
+      expect(spaces.uploads.refused.mock.calls).toEqual(withUpload ? [[spaces.held]] : []);
       expect(spaces.files.used.mock.calls).toEqual([]);
       expect(delivered).toEqual([]);
       expect(lab.users()).toEqual([]);
@@ -495,6 +523,7 @@ describe('POST /v1/conversations: a post the channel refuses or fails ends the s
       expect(h.logger.entries).toEqual([userOnline('alice')]);
       expect(spaces.files.claim.mock.calls).toEqual(withUpload ? [['lab', UPLOAD]] : []);
       expect(spaces.files.refused.mock.calls).toEqual(withUpload ? [['lab', UPLOAD]] : []);
+      expect(spaces.uploads.refused.mock.calls).toEqual(withUpload ? [[spaces.held]] : []);
       expect(spaces.files.used.mock.calls).toEqual([]);
       expect(lab.users()).toEqual([]);
     },
@@ -506,6 +535,8 @@ describe('POST /v1/conversations: a post the channel refuses or fails ends the s
       const spaces = uploadSpaces();
       h = await serverHarness({}, withUpload ? spaces.overrides : {});
       const lab = h.channels.get('lab');
+      lab.join('keep', { deliver: () => undefined, deliveryTimeoutMs: 60_000 });
+      h.logger.entries.length = 0;
       const body = { channel: 'lab', user: 'alice', message: 'hi', to: 'ghost-1' };
       expect(await streamed(await post(withUpload ? { ...body, attachments: UPLOAD } : body))).toEqual({
         status: 200,
@@ -528,6 +559,7 @@ describe('POST /v1/conversations: a post the channel refuses or fails ends the s
       ]);
       expect(spaces.files.claim.mock.calls).toEqual(withUpload ? [['lab', UPLOAD]] : []);
       expect(spaces.files.refused.mock.calls).toEqual(withUpload ? [['lab', UPLOAD]] : []);
+      expect(spaces.uploads.refused.mock.calls).toEqual(withUpload ? [[spaces.held]] : []);
       expect(spaces.files.used.mock.calls).toEqual([]);
       expect(lab.users()).toEqual([]);
     },
@@ -606,13 +638,13 @@ describe("POST /v1/conversations {recipe}: the recipe's agent brought online bef
     ]);
   });
 
-  it('a client that hangs up while the agent comes online: nothing is posted for nobody to read, its upload is rolled back', async () => {
+  it('a client that hangs up while the agent comes online: nothing is posted for nobody to read, and its upload goes', async () => {
     const online = Promise.withResolvers<never>();
     const ensureOnline = vi.fn<AgentSupervisor['ensureOnline']>((_recipe, _channel, sink) => {
       sink.phase('model', 'model files verified');
       return online.promise;
     });
-    const { files, rolledBack, overrides } = uploadSpaces();
+    const { files, uploads, held, dropped, overrides } = uploadSpaces();
     h = await serverHarness({ ensureOnline }, overrides);
     const lab = h.channels.get('lab');
     const posted = vi.spyOn(lab, 'postToConversation');
@@ -625,16 +657,51 @@ describe("POST /v1/conversations {recipe}: the recipe's agent brought online bef
     await closed;
     // The stream's close released alice at once; the upload waits for the agent's outcome.
     expect(lab.users()).toEqual([]);
-    expect(files.refused.mock.calls).toEqual([]);
+    expect(uploads.refused.mock.calls).toEqual([]);
     online.resolve({} as never);
-    await rolledBack;
-    expect(files.claim.mock.calls).toEqual([['lab', UPLOAD]]);
-    expect(files.refused.mock.calls).toEqual([['lab', UPLOAD]]);
+    await dropped;
+    // Never copied into the space: nobody was there to read it yet.
+    expect([files.upload.mock.calls, files.claim.mock.calls, files.refused.mock.calls]).toEqual([[], [], []]);
+    expect(uploads.refused.mock.calls).toEqual([[held]]);
     expect(files.used.mock.calls).toEqual([]);
     expect(posted.mock.calls).toEqual([]);
     expect(ensureOnline.mock.calls).toEqual([['hello-world', lab, ONLINE_SINK, {}]]);
     // No conversation began: nothing is logged past the user's claim.
     expect(h.logger.entries).toEqual([userOnline('alice')]);
+  });
+
+  it('a keyed send whose page hangs up while its upload is looked up posts nothing, and its upload goes, and the key is free', async () => {
+    const { uploads, held, overrides } = uploadSpaces();
+    const asked = Promise.withResolvers<undefined>();
+    const found = Promise.withResolvers<HeldUpload>();
+    uploads.find.mockImplementationOnce(() => {
+      asked.resolve(undefined);
+      return found.promise;
+    });
+    h = await serverHarness({}, overrides);
+    const lab = h.channels.get('lab');
+    const posted = vi.spyOn(lab, 'postToConversation');
+    const closed = nextResponseClosed();
+    const hangUp = new AbortController();
+    const first = present(h, 'h')
+      .request(Routes.conversations, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ channel: 'lab', user: 'alice', message: 'hi', key: 'k1', attachments: UPLOAD }),
+        signal: hangUp.signal,
+      })
+      .catch(() => undefined);
+    await asked.promise;
+    hangUp.abort();
+    await first;
+    await closed;
+    found.resolve(held);
+    // The same key, sent again: it waits for the first send to end, so its post is after everything the first did.
+    const again = reading(await post({ channel: 'lab', user: 'alice', message: 'hi', key: 'k1' }));
+    await again.until('posted');
+    expect(uploads.refused.mock.calls).toEqual([[held]]);
+    expect(posted.mock.calls).toHaveLength(1);
+    await again.hangUp();
   });
 });
 
@@ -857,6 +924,47 @@ describe('POST /v1/approvals/<id> approved: the call made, then its result strea
         },
       },
     ]);
+  });
+
+  it('a reader that hangs up while the approved call runs has no watch begun for it, and the result is still given', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
+    const running = Promise.withResolvers<ApprovedCall['outcome']>();
+    const delivered = Promise.withResolvers<undefined>();
+    const { run, supervisor } = approved(
+      () => running.promise,
+      (outcome) => {
+        const lab = present(h, 'h').channels.get('lab');
+        const message = lab.postApproved({
+          to: 'hewo-1',
+          user: 'alice',
+          text: 'made the call',
+          approved: {
+            approval: APPROVAL,
+            module: 'bank',
+            tool: 'transfer',
+            arguments: '{"amount":5}',
+            outcome,
+          },
+        });
+        delivered.resolve(undefined);
+        return { ok: true, message, channel: lab };
+      },
+    );
+    h = await serverHarness(supervisor);
+    const lab = h.channels.get('lab');
+    const handed: Delivery[] = [];
+    lab.join('hewo', { deliver: (d) => handed.push(d), deliveryTimeoutMs: 60_000 });
+    const watched = vi.spyOn(lab, 'watch');
+    const closed = nextResponseClosed();
+    const stream = reading(await approval('POST', JSON.stringify({ sha256: SHA256 })));
+    await stream.hangUp();
+    await closed;
+    running.resolve(OUTCOME);
+    await delivered.promise;
+    // Its call was made and its result given to the agent; nobody is there to watch the conversation it began.
+    expect([run.perform.mock.calls, run.deliver.mock.calls]).toEqual([[[]], [[OUTCOME]]]);
+    expect(handed).toHaveLength(1);
+    expect(watched.mock.calls).toEqual([]);
   });
 
   it.each([

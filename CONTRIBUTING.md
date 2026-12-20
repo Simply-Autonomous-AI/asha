@@ -39,7 +39,8 @@ npm install && npm run build
   `src/daemon/compose.ts`, `src/daemon/repo/routes.ts`, `src/shared/protocol.ts`, `src/shared/sse.ts`,
   `src/shared/lines.ts`, or a path under `src/daemon/channel/`, `src/daemon/agents/`, `src/daemon/model-gateway/`,
   `src/daemon/run-models/` or `src/cli/`; and the guards: each unit test whose recorded reads of the tree hold a changed
-  path, present or deleted, from `tests/unit/tree-reads.json`, since no import shows what a test reads from disk. The
+  path, present or deleted, from `tests/unit/tree-reads.json`, since no import shows what a test reads from disk; their
+  `git ls-files` and `git grep` in the checkout see your new files too, before you add them (`tools/affected/new-files.mts`). The
   unit config's setup file watches every file a test reads or lists and every child process it starts, through
   `util.promisify` too (git in the checkout, or a program given a path in it, counts as reading the whole tree; a
   program given only a working folder in the checkout is not seen, debt D353), and fails the test when it read a path
@@ -52,8 +53,13 @@ npm install && npm run build
   them, knip (`npm run lint:unused`) when code, `package.json`, `knip.jsonc` or a tsconfig changed, Prettier on them,
   the whole-project typecheck (`npm run typecheck`) when a TypeScript file, a tsconfig, `package.json` or
   `package-lock.json` changed, and the secret scan on them (`npm run scan:secrets` given those files: gitleaks'
-  default rules over a copy of exactly them, with no git, so a file not yet added is scanned too). It fails when any
-  step fails, and when a changed file under `src/` has no unit test that imports it. The typecheck and knip add about
+  default rules over a copy of exactly them, with no git, so a file not yet added is scanned too). A changed
+  integration test runs too, whole; a changed test file of a suite it does not run — an agent, eval, studio, training or
+  live test, a screenshot — is named in its last lines as not run, and so are an integration test that drives a browser
+  (it never starts one), one that signs code where that cannot work, and a helper only integration tests use. It fails when any
+  step fails, and when a changed file under `src/` has no unit test that imports it (the A2UI renderer kept as a byte copy in
+  `src/app-shell/vendor/` apart: it defines custom elements when it runs, so `tests/unit/a2ui-vendor.test.ts` holds its bytes to its record
+  instead). The typecheck and knip add about
   17 s to a small TypeScript change; the guards about 75 s to any change (326 tests read the tree, 95 of them all
   of it, among them `docs.test.ts`), against about 160 s for the whole unit suite (2026-12-06). In the coding team's container it reads the run's changed paths from the
   file `ASHA_CHANGED_PATHS` names; without that variable it takes the diff against `origin/main` and the untracked

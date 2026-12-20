@@ -1,4 +1,4 @@
-// This host's times of each ladder rung (docs/plans/image-generation.md R26; A21): src/daemon/modules/rung-timings.ts
+// This host's times of each ladder rung (docs/plans/archive/image-generation.md R26; A21): src/daemon/modules/rung-timings.ts
 // over a real file in a temporary home, written through an injected writer that keeps every version.
 
 import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';

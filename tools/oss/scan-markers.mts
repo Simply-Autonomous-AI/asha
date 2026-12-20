@@ -1,4 +1,4 @@
-// npm run oss:scan-markers -- <dir> (docs/plans/oss-release.md R9): the marker scan of one folder or repository, its
+// npm run oss:scan-markers -- <dir> (docs/plans/archive/oss-release.md R9): the marker scan of one folder or repository, its
 // markers read from the file ASHA_OSS_MARKERS names (tools/oss/markers.mts). Prints each match by kind and location,
 // never a value; exits 1 on a match or a refusal, 2 for a usage error.
 //

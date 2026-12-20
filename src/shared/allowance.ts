@@ -1,4 +1,4 @@
-// A team's allowance (docs/plans/film-crew.md R32): what one unit of its work may post, write and return, declared in
+// A team's allowance (docs/plans/archive/film-crew.md R32): what one unit of its work may post, write and return, declared in
 // team.json, and the arithmetic by which a production sizes its channel from the units it still has to make. The
 // daemon, the agent SDK, the CLI and the portal share the bounds' shape and its defaults, so no two of them can
 // disagree about what a space holds. Nothing here refuses for free disk: a bytes figure is a ceiling, never a

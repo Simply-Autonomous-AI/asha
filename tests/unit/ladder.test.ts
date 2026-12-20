@@ -1,8 +1,8 @@
-// A pack command's ladder (docs/plans/image-generation.md R2–R6; A1–A3, A5's pure half): the manifest's `ladder`
+// A pack command's ladder (docs/plans/archive/image-generation.md R2–R6; A1–A3, A5's pure half): the manifest's `ladder`
 // block and the environment's floor, refused by their exact messages; the budget on fake machine sizes; the offer's
 // fit; R5's refusal text; which rungs' models an install takes; and the pack's own team's residents. The case of
 // the entries a laddered environment's server is given, whose template is a catalogue entry of the repository's
-// image_generation pack, is in the internal ladder-tree.test.ts (docs/plans/oss-release.md R12).
+// image_generation pack, is in the internal ladder-tree.test.ts (docs/plans/archive/oss-release.md R12).
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -369,7 +369,7 @@ describe("the environment's floor (R3; A2's parser half)", () => {
       new ManifestInvalid(
         'pack_test',
         'python[0].memoryGiB',
-        `is ${String(memoryGiB)}, and must be the ladders' floor 15: the least rung peak of each command, the largest of those, rounded up (docs/plans/image-generation.md R3)`,
+        `is ${String(memoryGiB)}, and must be the ladders' floor 15: the least rung peak of each command, the largest of those, rounded up (docs/plans/archive/image-generation.md R3)`,
       ),
     );
   });
@@ -628,7 +628,7 @@ describe("the offer's fit (R4, R6; A3)", () => {
   });
 });
 
-describe('a host budget beside what the other host environments hold (docs/plans/film-crew.md R33)', () => {
+describe('a host budget beside what the other host environments hold (docs/plans/archive/film-crew.md R33)', () => {
   const VIDEO = "512 GiB less the system's 4, colima's 96, a 19 GiB, b 41 GiB, image_generation/images 27 GiB";
   const edit = { env: 'image_generation/images', rung: 'joyai-image-edit', peakGiB: 95.9, floorGiB: 27 };
 

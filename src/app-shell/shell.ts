@@ -1,12 +1,13 @@
-// The daemon's shell page's script (docs/plans/applications.md, Version 1, "The shell"): served at /apps/shell/ and
-// loaded by the page the daemon serves at /apps/<slug>/. It takes the session as the portal does (the fragment
-// `asha --app` opened, then this tab's sessionStorage), asks `GET /v1/apps`, refuses by R10's rule with a sentence
-// naming the cause, then imports the bundle's entry from the page's own address and mounts it with a LocalHost.
+// The daemon's shell page's script (docs/plans/archive/applications.md, Version 1, "The shell"): served at /apps/shell/ and
+// loaded by the page the daemon serves at /apps/<slug>/. It takes its own application key (the opening code in the
+// fragment `asha --app` opened, traded once; then this tab's sessionStorage: src/app-shell/app-session.ts), asks
+// `GET /v1/apps`, refuses by R10's rule with a sentence naming the cause, then imports the bundle's entry from the
+// page's own address and mounts it with a LocalHost.
 
 import { CAPABILITIES, CONTRACT, type Capability, type Mount } from '../app-kit/contract.js';
 import { DaemonClient, LEAVING_HOLD_MS, PageLeaving, PortalFailure } from '../portal/client.js';
-import { takeSession } from '../portal/session.js';
 import type { AppSummary, AppsResponse } from '../shared/protocol.js';
+import { forgetAppSession, reopenLine, takeAppSession, type AppSession } from './app-session.js';
 import { LocalHost } from './local-host.js';
 
 /**
@@ -34,9 +35,13 @@ export function refusalOf(answer: AppsResponse, slug: string): string | undefine
   return undefined;
 }
 
-/** The capabilities of `GET /v1/apps` that contract 1.0 knows, in its order. */
-export function capabilitiesOf(answer: AppsResponse): readonly Capability[] {
-  return CAPABILITIES.filter((c) => answer.capabilities.includes(c));
+/**
+ * The capabilities of `GET /v1/apps` that the contract knows, in its order, for the application `slug`: `api.call` is
+ * given to the page of an application with an API (chat step 9) and to no other, whatever the server states.
+ */
+export function capabilitiesOf(answer: AppsResponse, slug: string): readonly Capability[] {
+  const hasApi = answer.apps.find((app) => app.slug === slug)?.api !== undefined;
+  return CAPABILITIES.filter((c) => answer.capabilities.includes(c) && (c !== 'api.call' || hasApi));
 }
 
 /** Shows `sentence` in the page's one element, in place of the application. */
@@ -47,7 +52,7 @@ function say(element: HTMLElement, sentence: string): void {
   element.replaceChildren(p);
 }
 
-/** Opens the application in `win`'s page: the session, the server's answer, then the bundle mounted or a sentence. */
+/** Opens the application in `win`'s page: its key, the server's answer, then the bundle mounted or a sentence. */
 export async function openApplication(win: Window): Promise<void> {
   const element = win.document.getElementById('app');
   if (element === null) throw new Error('the shell page has no #app element');
@@ -56,14 +61,27 @@ export async function openApplication(win: Window): Promise<void> {
     say(element, 'This address names no application.');
     return;
   }
-  const session = takeSession(win);
-  if (session?.user === undefined) {
+  let session: AppSession | undefined;
+  try {
+    session = await takeAppSession(win, slug);
+  } catch (error) {
+    // The trade failed: no key to report with, so the line is shown and nothing else is sent.
+    if (!(error instanceof PortalFailure)) throw error;
+    say(element, error.line.trim());
+    return;
+  }
+  if (session === undefined) {
     say(element, `Open this application with asha --app ${slug}.`);
     return;
   }
+  const sent = session.key;
   const client = new DaemonClient({
-    credential: session.credential,
+    credential: sent,
     leaving: new PageLeaving({ win, holdMs: LEAVING_HOLD_MS }),
+    unauthorizedLine: reopenLine(slug),
+    onUnauthorized: () => {
+      forgetAppSession(win, slug, sent);
+    },
   });
   let answer: AppsResponse;
   try {
@@ -91,7 +109,7 @@ export async function openApplication(win: Window): Promise<void> {
       client,
       app: slug,
       user: session.user,
-      capabilities: capabilitiesOf(answer),
+      capabilities: capabilitiesOf(answer, slug),
       objectUrl: (blob) => URL.createObjectURL(blob),
       saveBlob: (blob, name) => {
         saveBlob(
@@ -108,6 +126,9 @@ export async function openApplication(win: Window): Promise<void> {
         );
       },
       setTimeout: (handler, ms) => win.setTimeout(handler, ms),
+      clearTimeout: (timer) => {
+        win.clearTimeout(timer as number);
+      },
     }),
   );
 }

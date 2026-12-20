@@ -1,4 +1,4 @@
-// Where everything stands on the stage (docs/plans/applications.md, Version 1, "The stage", R66): a port of the chosen
+// Where everything stands on the stage (docs/plans/archive/applications.md, Version 1, "The stage", R66): a port of the chosen
 // mock's own placement, the function `centred()` of web/mockups/applications/b-production-board-v4.html at web
 // 51d6285 (its lines 1294 to 1388), with what that function reads from the page — the stage's width and height, the
 // widest agent label, the entry's label, the person's label, the widest model label and whether the key line shows —

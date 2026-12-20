@@ -1,4 +1,4 @@
-// The marker scan (docs/plans/oss-release.md R9, R10): the values that must never be published — the owner's login,
+// The marker scan (docs/plans/archive/oss-release.md R9, R10): the values that must never be published — the owner's login,
 // home, name and email, the NAS, the AWS account, private paths, where a key lives, the other project's name — read
 // only from the file ASHA_OSS_MARKERS names, one `<kind><TAB><value>` a line, which must exist, be readable by its
 // owner alone and lie outside the internal repository and the scanned folder; and BUILT_IN_MARKERS, the two values
@@ -110,7 +110,7 @@ export const BUILT_IN_MARKERS: readonly Marker[] = [
 ];
 
 /**
- * The one text a published file may hold that a marker would find (docs/plans/oss-release.md R25a, amended 2026-10-17 by
+ * The one text a published file may hold that a marker would find (docs/plans/archive/oss-release.md R25a, amended 2026-10-17 by
  * the owner's answer to `release-model-name`, option (b), "Keep the address as the one exception"): the Pico V2 model's
  * Hugging Face address, which names its publisher. It is taken out of a line, exactly as written, before the line is
  * matched, so the name anywhere else — another spelling, another case, the address's earlier form — is still found.

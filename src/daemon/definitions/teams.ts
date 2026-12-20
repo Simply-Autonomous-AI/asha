@@ -1,9 +1,9 @@
 // A team (docs/plans/archive/collaborating-agents.md R5, R11): a folder teams/<team>/
 // holding team.json, every member's recipe and every document those recipes
 // name. team.json is a closed object {"id", "description", "members", "entry"}
-// (docs/plans/team-default-recipient.md R1: `entry` names the member a message
+// (docs/plans/archive/team-default-recipient.md R1: `entry` names the member a message
 // goes to when its sender names none, or "everyone"), with the optional "persist",
-// "roots", "allowance" (docs/plans/film-crew.md R32), "resume" (R29a) and "dataFolder" (model-training-team R21); each
+// "roots", "allowance" (docs/plans/archive/film-crew.md R32), "resume" (R29a) and "dataFolder" (model-training-team R21); each
 // member {"name", "recipe"} is launched on one channel under its own name as
 // its channel base name, so the first launch of a team on a fresh channel gives
 // the handles <name>-1. A file that breaks a rule fails before any container
@@ -27,7 +27,7 @@ import {
 } from '../../shared/protocol.js';
 import { DefinitionError, parseRecipe, parseRoots, type ParsedRecipe, type RootSpec } from './index.js';
 
-/** A team's members are at most this many (collaborating-agents R11; twenty since docs/plans/film-crew.md R1a). */
+/** A team's members are at most this many (collaborating-agents R11; twenty since docs/plans/archive/film-crew.md R1a). */
 const TEAM_MAX_MEMBERS = 20;
 
 interface TeamMember {
@@ -47,7 +47,7 @@ interface TeamMember {
    */
   readonly launchable: readonly LaunchableRecipe[];
   /**
-   * Its mode in the team's workspace (docs/plans/coding-team.md R8): present on every member of a team that declares
+   * Its mode in the team's workspace (docs/plans/archive/coding-team.md R8): present on every member of a team that declares
    * one, and on no member of any other team.
    */
   readonly workspace?: WorkspaceMode;
@@ -80,7 +80,7 @@ export interface Team {
   readonly file: string;
   readonly members: readonly TeamMember[];
   /**
-   * Where a message to the team goes when its sender names no addressee (docs/plans/team-default-recipient.md R1): one
+   * Where a message to the team goes when its sender names no addressee (docs/plans/archive/team-default-recipient.md R1): one
    * member's name, or EVERYONE — the whole channel.
    */
   readonly entry: string;
@@ -89,33 +89,33 @@ export interface Team {
    * — the default, when absent. "files" is refused until the channel file space exists (docs/plans/archive/agent-files.md).
    */
   readonly persist: readonly ChannelAsset[];
-  /** Host folders every member's command plugin calls may name (docs/plans/extension-modules.md R30): [] when absent. */
+  /** Host folders every member's command plugin calls may name (docs/plans/archive/extension-modules.md R30): [] when absent. */
   readonly roots: readonly RootSpec[];
   /**
-   * What a production of the team may post, write and return, by unit (docs/plans/film-crew.md R32): its members size
+   * What a production of the team may post, write and return, by unit (docs/plans/archive/film-crew.md R32): its members size
    * their channel from it with `size`. Undefined when absent: the channel keeps the fixed bounds every channel has.
    */
   readonly allowance?: Allowance;
   /**
-   * The team evicts its oldest files to make room (docs/plans/image-generation.md R40): `"oldest"`, the only value. An
+   * The team evicts its oldest files to make room (docs/plans/archive/image-generation.md R40): `"oldest"`, the only value. An
    * upload or a write-back that would pass the space's bytes or entries first removes the root's oldest groups of
    * files, with their returned files (FileSpaces.evictOldest). Undefined when absent: a full space refuses, as before.
    */
   readonly evict?: 'oldest';
   /**
-   * The member a relaunch resumes, and the message it is sent (docs/plans/film-crew.md R29a): when the team is launched
+   * The member a relaunch resumes, and the message it is sent (docs/plans/archive/film-crew.md R29a): when the team is launched
    * onto a channel whose saved files are restored and that member last asked to be resumed, the daemon posts `text` to
    * it from the user of the conversation it was working in. Undefined when absent: nothing is resumed.
    */
   readonly resume?: TeamResume;
   /**
-   * The team's spaces, each private to the members it names (docs/plans/model-training-team.md R29): [] when absent.
+   * The team's spaces, each private to the members it names (docs/plans/archive/model-training-team.md R29): [] when absent.
    */
   readonly spaces: readonly TeamSpace[];
-  /** The team's workspace (docs/plans/coding-team.md R8); undefined when absent: each member mounts the channel alone. */
+  /** The team's workspace (docs/plans/archive/coding-team.md R8); undefined when absent: each member mounts the channel alone. */
   readonly workspace?: TeamWorkspace;
   /**
-   * The team takes a data folder (docs/plans/model-training-team.md R21, Answered 34): `asha --set-data-folder` accepts
+   * The team takes a data folder (docs/plans/archive/model-training-team.md R21, Answered 34): `asha --set-data-folder` accepts
    * it, and its launch needs one. Only `true`; undefined when absent.
    */
   readonly dataFolder?: true;
@@ -675,7 +675,7 @@ function parseMember(props: {
   };
 }
 
-/** A team's `workspace` (docs/plans/coding-team.md R8): exactly `{"path": "/repo"}`; a host path is never one. */
+/** A team's `workspace` (docs/plans/archive/coding-team.md R8): exactly `{"path": "/repo"}`; a host path is never one. */
 function teamWorkspace(raw: unknown, bad: (rule: string) => TeamDefinitionError): TeamWorkspace {
   if (
     typeof raw !== 'object' ||
@@ -685,7 +685,7 @@ function teamWorkspace(raw: unknown, bad: (rule: string) => TeamDefinitionError)
     (raw as Record<string, unknown>)['path'] !== '/repo'
   )
     throw bad(
-      'workspace must be {"path": "/repo"}: the workspace is a docker volume inside asha\'s VM, never a host path (docs/plans/coding-team.md R8)',
+      'workspace must be {"path": "/repo"}: the workspace is a docker volume inside asha\'s VM, never a host path (docs/plans/archive/coding-team.md R8)',
     );
   return { path: '/repo' };
 }
@@ -700,20 +700,21 @@ function memberWorkspace(
   bad: (rule: string) => TeamDefinitionError,
 ): WorkspaceMode | undefined {
   if (!declared) {
-    if (raw !== undefined) throw bad('workspace is given, but the team declares none (docs/plans/coding-team.md R8)');
+    if (raw !== undefined)
+      throw bad('workspace is given, but the team declares none (docs/plans/archive/coding-team.md R8)');
     return undefined;
   }
   if (raw === undefined)
     throw bad(
-      'missing field workspace: the team declares a workspace, so each member says "read-write" or "read-only" (docs/plans/coding-team.md R8)',
+      'missing field workspace: the team declares a workspace, so each member says "read-write" or "read-only" (docs/plans/archive/coding-team.md R8)',
     );
   if (raw !== 'read-write' && raw !== 'read-only')
-    throw bad('workspace must be "read-write" or "read-only" (docs/plans/coding-team.md R8)');
+    throw bad('workspace must be "read-write" or "read-only" (docs/plans/archive/coding-team.md R8)');
   return raw;
 }
 
 /**
- * A team's `spaces` (docs/plans/model-training-team.md R29): 1 to 4 closed objects {name, members, bytes, entries}, the
+ * A team's `spaces` (docs/plans/archive/model-training-team.md R29): 1 to 4 closed objects {name, members, bytes, entries}, the
  * name matching SPACE_NAME and none twice, 1 to 8 of the team's member names none twice, and bytes and entries whole
  * numbers from 1 to SPACE_MAX_BOUND. Anything else fails the load naming the field.
  */
@@ -775,7 +776,7 @@ function spaceBound(raw: unknown, field: string, bad: (rule: string) => TeamDefi
 }
 
 /**
- * A team's `resume` (docs/plans/film-crew.md R29a): a closed object `{member, text}`, `member` the team's entry — a
+ * A team's `resume` (docs/plans/archive/film-crew.md R29a): a closed object `{member, text}`, `member` the team's entry — a
  * member, never "everyone" — and `text` 1 to 200 characters; refused unless the team persists its files, since the
  * record a relaunch resumes from is kept with them.
  */
@@ -799,7 +800,7 @@ function teamResume(
   return { member, text };
 }
 
-/** A team's `allowance` (docs/plans/film-crew.md R32): `{base, units}` as allowanceProblem rules it, or the load fails naming the figure. */
+/** A team's `allowance` (docs/plans/archive/film-crew.md R32): `{base, units}` as allowanceProblem rules it, or the load fails naming the figure. */
 function teamAllowance(raw: unknown, bad: (rule: string) => TeamDefinitionError): Allowance | undefined {
   if (raw === undefined) return undefined;
   const problem = allowanceProblem(raw);
@@ -808,7 +809,7 @@ function teamAllowance(raw: unknown, bad: (rule: string) => TeamDefinitionError)
 }
 
 /**
- * A team's `entry` (docs/plans/team-default-recipient.md R1): the name of one of its members, or EVERYONE. Anything else
+ * A team's `entry` (docs/plans/archive/team-default-recipient.md R1): the name of one of its members, or EVERYONE. Anything else
  * fails the load, naming the members it could have named.
  */
 function teamEntry(raw: unknown, names: readonly string[], bad: (rule: string) => TeamDefinitionError): string {

@@ -1,4 +1,4 @@
-// Every committed recipe's grants against the launch's own module checks (docs/plans/extension-modules.md R34, through
+// Every committed recipe's grants against the launch's own module checks (docs/plans/archive/extension-modules.md R34, through
 // src/daemon/modules/launch.ts): a grant of a tool used in a turn — two model calls at their bound, the tool's bound and
 // the SDK's margin — fits the recipe's messageTimeoutMs, and a job command is exempt (resource-scheduler R14, R16).
 // Added 2026-11-27 after resource-scheduler step 6's two studio runs were refused at launch on
@@ -101,6 +101,7 @@ async function refusal(installed: ReadonlyMap<string, InstalledModule>, file: st
         installCommand: (id) => `./asha --install-module path=modules/${id}`,
         installFailure: () => undefined,
         loadRefusal: () => undefined,
+        missingSecrets: () => Promise.resolve([]),
       },
       recipe,
       file,

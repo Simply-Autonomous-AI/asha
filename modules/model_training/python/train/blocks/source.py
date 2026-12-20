@@ -1,4 +1,4 @@
-# What a block reads of a rows file, a folder of them or a place of several files of `input/` (docs/plans/model-training-team.md
+# What a block reads of a rows file, a folder of them or a place of several files of `input/` (docs/plans/archive/model-training-team.md
 # R36; Answered 24 and 70), shared by `import-rows` and `validate-evals`: one file, or a folder's `.jsonl` files joined in
 # path order (a hidden file left out, any other refused), or, given the `sha256` its listing gave, one file of `input/`, or,
 # given a `place`, the files it lists. A file of `input/` that is not what its listing gave fails the job as

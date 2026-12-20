@@ -1,4 +1,4 @@
-// The Running view on the apps' fake DOM (docs/plans/low-text-round.md R1 (f) to (i), R2; A3): the timeline as the
+// The Running view on the apps' fake DOM (docs/plans/archive/low-text-round.md R1 (f) to (i), R2; A3): the timeline as the
 // one progress picture, a bar a step pressed for the drawer and kept in place through a redraw, and the headline's one
 // title and one time. The view is made with the page's own context parts (sender.ts, dom.ts) and fed the reducer's
 // model of the studio's run (tests/fixtures/apps/studio-run.ts) or the page tests' generation, cut where each case
@@ -329,10 +329,10 @@ describe('the Running view: the timeline is the one progress picture (low-text-r
     close.click();
     expect([drawer(view).hidden, pressed()]).toEqual(closed);
     expect(win.document.activeElement).toBe(build);
-    // Escape inside a closed drawer moves no focus.
+    // Escape inside a closed drawer moves no focus (close.focus() does nothing there, as in a browser: it stays on the bar).
     close.focus();
     drawer(view).dispatch(new FakeEvent('keydown', { key: 'Escape' }));
-    expect(win.document.activeElement).toBe(close);
+    expect(win.document.activeElement).toBe(build);
   });
 
   it('keeps a bar in place through ten further events: the focused bar is the same element, still focused, not moved', () => {

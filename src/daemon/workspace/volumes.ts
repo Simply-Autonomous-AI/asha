@@ -1,4 +1,4 @@
-// A team's workspace and packages volumes (docs/plans/coding-team.md R8, R32): one pair per launch of a team that
+// A team's workspace and packages volumes (docs/plans/archive/coding-team.md R8, R32): one pair per launch of a team that
 // declares `workspace`, docker volumes inside asha's VM and never a host path, labelled with the home and the run, and
 // removed when the team's launch fails or its channel stops, however the run ended; at the daemon's stop, the runtime's
 // reclaim removes them by the home's label, as it does the channel spaces. The workspace is mounted at /repo in each member's

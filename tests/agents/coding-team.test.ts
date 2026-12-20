@@ -1,4 +1,4 @@
-// The coding team's twin in asha's own VM (docs/plans/coding-team.md R29, R9, R34; A29, A9): the pack
+// The coding team's twin in asha's own VM (docs/plans/archive/coding-team.md R29, R9, R34; A29, A9): the pack
 // modules/suite_coding_team — the pack's seven members, modes, director image and protocol, every model member on the
 // test-only images/suite-coding-team-member, whose opencode is a script (src/stand-in.ts), every recipe naming
 // pico-v2-q8_0 and no ladder, which the launch serves and nothing calls — on R28's demo repository or a variant of it

@@ -1,4 +1,4 @@
-# The identity check of a fuse (docs/plans/model-training-team.md R10, R16; Answered 91), shared by `parity` and
+# The identity check of a fuse (docs/plans/archive/model-training-team.md R10, R16; Answered 91), shared by `parity` and
 # `fuse`: a fused model compared with its base tensor by tensor, by value, and its tensor count with the profile's.
 # Made from `fuse_identity.py` of the Pico V3 pipeline at its snapshot commit 41155a00, as the Pico V3 tools at their
 # commit 5b885f55 carry it (vendor/pico-v2/v2pipeline/convert/, Apache-2.0): `weight_map`, `categorise`, `Drift` and

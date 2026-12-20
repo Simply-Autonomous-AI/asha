@@ -1,4 +1,4 @@
-// The module commands (docs/plans/extension-modules.md R4, R24, R26, R28, R36): `--install-module`,
+// The module commands (docs/plans/archive/extension-modules.md R4, R24, R26, R28, R36): `--install-module`,
 // `--uninstall-module` and `--set-secret`. Install and uninstall run in the CLI alone, never beside a daemon of the
 // home — refused while one answers — holding daemon.lock, so no daemon starts meanwhile and none ever sees the modules
 // directory change. `--set-secret` reads the value, one line, from standard input (never an argument or the
@@ -193,7 +193,7 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
         insideGitTree,
         beforeStaging: () => Promise.resolve(undefined),
         readArchive: readHandle,
-        // A team pack's Python environments (docs/plans/nonneural-3d-modeler.md R2 (c)): the wheels downloaded by hash on the
+        // A team pack's Python environments (docs/plans/archive/nonneural-3d-modeler.md R2 (c)): the wheels downloaded by hash on the
         // host, the environment image built --network=none through the runtime, the download and the build skipped
         // when colima holds the tag.
         packRuntime: packRuntime(
@@ -223,7 +223,7 @@ export async function installCommand(ctx: Ctx, argv: readonly string[]): Promise
         return EXIT.ok;
       }
       // The image, built once at install from the installed directory (R5, R28), offline. A team pack has none: its
-      // environments' images and venvs, built above, are what its commands run in (docs/plans/nonneural-3d-modeler.md R4–R7).
+      // environments' images and venvs, built above, are what its commands run in (docs/plans/archive/nonneural-3d-modeler.md R4–R7).
       if (installed.manifest.kind !== 'TeamPack') {
         ctx.progress(`› container_runtime: ${await runtime.ensureRunning()}\n`);
         const images = new ModuleImages({

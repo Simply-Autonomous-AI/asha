@@ -1,6 +1,6 @@
 {
   "name": "asha",
-  "version": "0.2.12",
+  "version": "0.2.15",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>",
@@ -27,13 +27,15 @@
     "node": "^24.0.0"
   },
   "scripts": {
-    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.portal.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.apps.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.dom-tests.json",
+    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.portal.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.apps.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.apps-fixtures.json && node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit -p tsconfig.dom-tests.json",
     "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 .",
     "lint:unused": "knip",
     "lint:fix": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 --fix .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc -p tsconfig.portal.json && tsc -p tsconfig.apps.json && node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/apps/bundle.mts && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/agent-packages/build.mts",
+    "api:check": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/apps/api-check.mts",
+    "build": "rm -rf dist && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/build-stamp/stamp.mts begin && tsc -p tsconfig.build.json && tsc -p tsconfig.portal.json && tsc -p tsconfig.apps.json && node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/apps/bundle.mts && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/agent-packages/build.mts && node --experimental-strip-types --disable-warning=ExperimentalWarning tools/build-stamp/stamp.mts finish",
+    "build:fixture-app": "rm -rf dist-fixtures/build && tsc -p tsconfig.apps-fixtures.json && node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/apps/bundle.mts --fixture",
     "test": "vitest run --config vitest.config.mts",
     "tree-reads": "ASHA_TREE_READS=write vitest run --config vitest.config.mts --allowOnly=false --reporter=default --reporter=./tests/helpers/tree-reads.reporter.ts",
     "test:affected": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/affected/run.mts",
@@ -51,6 +53,7 @@
     "demos:reel": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./tools/demos/register.mjs tools/demos/reel.mts",
     "eval:routing": "npm run build && node dist/evals/routing/run.js",
     "eval:studio": "npm run build && vitest run --config vitest.studio.config.mts",
+    "eval:chat": "npm run eval:studio -- chat-model",
     "test:train": "vitest run --config vitest.train.config.mts",
     "eval:routing:gate": "node dist/evals/routing/run.js --held-out --gate --out .tmp/routing-gate qwen3-8b-q4_k_m",
     "report": "npm run build && node dist/evals/report.js",

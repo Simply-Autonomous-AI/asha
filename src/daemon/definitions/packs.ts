@@ -1,4 +1,4 @@
-// The team packs the daemon resolves definitions from (docs/plans/nonneural-3d-modeler.md R3): the repository tree's
+// The team packs the daemon resolves definitions from (docs/plans/archive/nonneural-3d-modeler.md R3): the repository tree's
 // modules/<id>/ folders whose module.json is a TeamPack — the packs ship in the repository (the owner's answer to
 // `pack-portability`, answered 7) — and every installed TeamPack under ASHA_HOME/modules/<id>/, which shadows the
 // tree's copy of the same id. Only manifests are read, never a pack's code; a broken one fails the start, naming the
@@ -49,7 +49,7 @@ async function treePack(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; // a folder with no module.json is no module
     throw new Error(`${file} does not read as JSON: ${(error as Error).message}`, { cause: error });
   }
-  // Every folder parses, an Application too (docs/plans/applications.md R54), which defines no team.
+  // Every folder parses, an Application too (docs/plans/archive/applications.md R54), which defines no team.
   const manifest = parseAnyModuleManifest(raw, file, name);
   return manifest.kind === 'TeamPack' ? { id: manifest.id, manifest, dir } : undefined;
 }

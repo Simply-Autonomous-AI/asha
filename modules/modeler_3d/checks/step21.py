@@ -1,4 +1,4 @@
-"""The faceted AP214 STEP writer and its Part-21 reader (docs/plans/nonneural-3d-modeler.md R17, B11).
+"""The faceted AP214 STEP writer and its Part-21 reader (docs/plans/archive/nonneural-3d-modeler.md R17, B11).
 
 The writer (``write``) emits an ISO 10303-21 file, schema ``AUTOMOTIVE_DESIGN``
 (AP214), holding per part: a ``PRODUCT`` (its ``name`` the part's) →

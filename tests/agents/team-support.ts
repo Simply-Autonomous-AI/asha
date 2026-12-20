@@ -1,5 +1,5 @@
-// The generic helpers a team's agent suites assert through (docs/plans/nonneural-3d-modeler-removal.md R3; first
-// written for the Non-neural 3D Modeler's suites, docs/plans/nonneural-3d-modeler.md R19, R21, A15): the daemon-log
+// The generic helpers a team's agent suites assert through (docs/plans/archive/nonneural-3d-modeler-removal.md R3; first
+// written for the Non-neural 3D Modeler's suites, docs/plans/archive/nonneural-3d-modeler.md R19, R21, A15): the daemon-log
 // reader, the module-command summaries, the transcript's internal-message reader and the returned-files reader the
 // build assertions read, and the file bound R21 gives a suite file. Everything the suites run goes through ./asha,
 // colima and the pinned local models; nothing is faked. These pure helpers are unit-tested in

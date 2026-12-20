@@ -1,4 +1,4 @@
-// The decision model's in-use files (docs/plans/decider-tool.md R6, R7a): `<models>/.decider-in-use/<daemon pid>`, held by
+// The decision model's in-use files (docs/plans/archive/decider-tool.md R6, R7a): `<models>/.decider-in-use/<daemon pid>`, held by
 // a daemon from its first agent selecting `decide` until its last is gone, holding `<decider pid> <socket path>` once the
 // decision model is spawned. `asha --remove-decider` refuses while one names a live daemon (R15b). A daemon killed with
 // SIGKILL leaves its file — and its decider, a child that outlives its parent (debt-paydown's probe P4) — behind; the

@@ -1,4 +1,4 @@
-// The director's reply read into its parts for the Results card (docs/plans/applications.md, Version 1, "The page";
+// The director's reply read into its parts for the Results card (docs/plans/archive/applications.md, Version 1, "The page";
 // the lead, 2026-12-04): an edit's reply in the team's exact wording, the fixture generation's reply, a REVISE, a reply
 // with no `Made with` line, and a rung no tool lists, each against exact values.
 

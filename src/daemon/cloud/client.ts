@@ -85,8 +85,11 @@ export function cloudAddress(text: string): { readonly origin: string } | { read
     : { origin };
 }
 
-/** The web origin a cloud's verification page must be at: the table's, else the cloud's own origin. */
-function webOrigin(cloud: string): string {
+/**
+ * The web origin of a cloud: the table's, else the cloud's own origin. A cloud's verification page must be at it, and it
+ * is the one origin a page of the website reaches this server's direct path from (docs/plans/chat.md 5.8a, S-m; R183).
+ */
+export function webOrigin(cloud: string): string {
   return WEB_ORIGINS[cloud] ?? cloud;
 }
 

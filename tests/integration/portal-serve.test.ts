@@ -3,6 +3,7 @@
 // one stop trigger, and an upload refused for holding asha's credential — through the CLI — with every way a refused
 // body's drain can end. The daemon is the real one, with the integration tier's fakes (tests/helpers/portal-harness.ts).
 
+import { createHash } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The start agrees in its home first, through the production writer (licence-agreement R7).
 import { startDaemon } from '../helpers/agreed-daemon.js';
+import { HELD_MAX_UPLOADS } from '../../src/daemon/files/held.js';
 import { DRAIN_MAX_BYTES, UPLOAD_STALL_MS, drainBounds } from '../../src/daemon/files/index.js';
 import { LIFETIME_CHECK_MS } from '../../src/daemon/lifetime.js';
 import { PORTAL_CSP, PORTAL_MODULES, PORTAL_STATIC_FILES, PortalFileMissing } from '../../src/daemon/portal/index.js';
@@ -117,6 +119,7 @@ describe("the portal's files (A2; R2, R13)", () => {
         answer.headers['content-type'] === type &&
         answer.headers['cache-control'] === 'no-store' &&
         answer.headers['x-content-type-options'] === 'nosniff' &&
+        answer.headers['referrer-policy'] === 'no-referrer' &&
         answer.headers['content-security-policy'] === PORTAL_CSP &&
         !answer.body.toString('latin1').includes(h.credential);
       if (!ok) wrong.push(`${path}: ${String(answer.status)} ${String(answer.headers['content-type'])}`);
@@ -530,16 +533,29 @@ describe("an upload holding asha's credential, and the drain of a refused body (
   /** The bytes the refused upload's manifest names, which its drain's bounds grow with. */
   const NAMED_BYTES = 25_000_000;
   const MANIFEST = JSON.stringify([{ name: 'a.bin', size: NAMED_BYTES, sha256: 'a'.repeat(64) }]);
+  /** 'full' with every upload a channel may keep (applications R81a): the next is refused 429 as its manifest is read. */
+  async function full(): Promise<void> {
+    const body = `${JSON.stringify([{ name: 'a', size: 0, sha256: createHash('sha256').digest('hex') }])}\n`;
+    for (let i = 0; i < HELD_MAX_UPLOADS; i += 1) {
+      const kept = await control(`${Routes.channelFiles}?channel=full&user=alice`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body,
+      });
+      expect([kept.status, (await kept.text()).slice(0, 10)]).toEqual([200, '{"upload":']);
+    }
+  }
   /** The drains `harness`'s daemon logged — the current test's unless a poll passes the harness it captured. */
   const drains = (harness: PortalHarness = h) =>
     harness.logger.entries.filter((e) => e.event === 'files.body_drained').map((e) => [e.level, e.fields['outcome']]);
 
   it('a client that stops sending after the refusal: stalled at UPLOAD_STALL_MS (manual clock), the connection closed', async () => {
+    await full();
     // The clock the drain's bounds are read on, faked before the upload begins.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { answer, closed, write } = upload('nospace', MANIFEST);
+    const { answer, closed, write } = upload('full', MANIFEST);
     await write(Buffer.alloc(1_000));
-    expect(await answer).toBe(409);
+    expect(await answer).toBe(429);
     await refused();
     await vi.advanceTimersByTimeAsync(UPLOAD_STALL_MS - 1);
     expect(drains()).toEqual([]);
@@ -557,9 +573,10 @@ describe("an upload holding asha's credential, and the drain of a refused body (
   it(`a client that keeps sending a byte every 20 s: over_time at ${String(DRAIN_MS)} ms (manual clock), the connection closed`, async () => {
     expect(DRAIN_MS).toBe(110_000);
     expect(DRIP_MS).toBeLessThan(UPLOAD_STALL_MS);
+    await full();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { answer, closed, write } = upload('nospace', MANIFEST);
-    expect(await answer).toBe(409);
+    const { answer, closed, write } = upload('full', MANIFEST);
+    expect(await answer).toBe(429);
     await refused();
     let at = 0;
     // A byte every 20 s, under UPLOAD_STALL_MS, so the drain never stalls; the last one 10 s before its bound.
@@ -578,8 +595,9 @@ describe("an upload holding asha's credential, and the drain of a refused body (
   });
 
   it('a client that hangs up during the drain: hung_up', async () => {
-    const { socket, answer } = upload('nospace', MANIFEST);
-    expect(await answer).toBe(409);
+    await full();
+    const { socket, answer } = upload('full', MANIFEST);
+    expect(await answer).toBe(429);
     socket.destroy();
     // Bounded at 3 s, under the test's own 5 s, on this test's own daemon.
     const harness = h;
@@ -593,17 +611,18 @@ describe("an upload holding asha's credential, and the drain of a refused body (
 
   it(`a body of exactly ${String(DRAIN_MAX_BYTES)} bytes is drained to its end; one byte more is over_bound`, async () => {
     expect(DRAIN_MAX_BYTES).toBe(250_008_192);
+    await full();
     for (const [extra, outcome] of [
       [0, 'ended'],
       [1, 'over_bound'],
     ] as const) {
       h.logger.entries.length = 0;
-      const { socket, answer, write } = upload('nospace', MANIFEST, DRAIN_MAX_BYTES + extra);
+      const { socket, answer, write } = upload('full', MANIFEST, DRAIN_MAX_BYTES + extra);
       const rest = DRAIN_MAX_BYTES + extra - Buffer.byteLength(`${MANIFEST}\n`);
       const block = Buffer.alloc(1 << 20, 0x62);
       for (let sent = 0; sent < rest && !socket.destroyed; sent += block.length)
         await write(sent + block.length > rest ? block.subarray(0, rest - sent) : block);
-      expect(await answer).toBe(409);
+      expect(await answer).toBe(429);
       await vi.waitFor(
         () => {
           expect(drains()).toEqual([[outcome === 'ended' ? 'info' : 'warn', outcome]]);
@@ -616,15 +635,17 @@ describe("an upload holding asha's credential, and the drain of a refused body (
   }, 120_000);
 
   it('the daemon stopped during a drain: the drain ends closed, and the daemon stops', async () => {
-    const { answer, write } = upload('nospace', MANIFEST);
+    await full();
+    const { answer, write } = upload('full', MANIFEST);
     await write(Buffer.alloc(10));
-    expect(await answer).toBe(409);
+    expect(await answer).toBe(429);
     await h.close();
     expect(drains()).toEqual([['warn', 'closed']]);
     expect(h.logger.events()).toContain('daemon.stopped');
   });
 
   it('twelve refused uploads on one kept-alive connection, each drained to its end, leave no listener behind (no MaxListeners warning)', async () => {
+    await full();
     const warnings: string[] = [];
     const onWarning = (w: Error) => warnings.push(w.name);
     process.on('warning', onWarning);
@@ -635,10 +656,10 @@ describe("an upload holding asha's credential, and the drain of a refused body (
       const body = `${MANIFEST}\n`;
       for (let i = 1; i <= 12; i += 1) {
         socket.write(
-          `POST ${Routes.channelFiles}?channel=nospace&user=alice HTTP/1.1\r\nHost: 127.0.0.1:${String(h.daemon.port)}\r\nAuthorization: Bearer ${h.credential}\r\nContent-Type: application/octet-stream\r\nContent-Length: ${String(body.length)}\r\n\r\n${body}`,
+          `POST ${Routes.channelFiles}?channel=full&user=alice HTTP/1.1\r\nHost: 127.0.0.1:${String(h.daemon.port)}\r\nAuthorization: Bearer ${h.credential}\r\nContent-Type: application/octet-stream\r\nContent-Length: ${String(body.length)}\r\n\r\n${body}`,
         );
         await vi.waitFor(() => {
-          expect(seen.split('HTTP/1.1 409').length - 1).toBe(i);
+          expect(seen.split('HTTP/1.1 429').length - 1).toBe(i);
         });
         await vi.waitFor(() => {
           expect(h.logger.entries.filter((e) => e.event === 'files.body_drained')).toHaveLength(i);
@@ -653,17 +674,9 @@ describe("an upload holding asha's credential, and the drain of a refused body (
   });
 
   it('a drain holds no lock: during a stalled drain on lab, a second upload to lab is answered 200 within 5,000 ms', async () => {
-    // lab's space, made ready as the CLI makes it.
-    const space = await control(Routes.channelSpace, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ channel: 'lab', recipe: 'hello-world' }),
-    });
-    await space.text();
     const { answer } = upload('lab', 'not a manifest');
     expect(await answer).toBe(400);
     const content = Buffer.from('second\n');
-    const { createHash } = await import('node:crypto');
     const manifest = JSON.stringify([
       { name: 'b.txt', size: content.length, sha256: createHash('sha256').update(content).digest('hex') },
     ]);
@@ -694,7 +707,7 @@ describe('what can be launched, and the pattern demos (portal-scene-chat R13, R1
     const answer = await control(Routes.definitions);
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual({
-      // A fixed recipe keeps its model and gains modelLadder: null (docs/plans/model-ladder.md R12).
+      // A fixed recipe keeps its model and gains modelLadder: null (docs/plans/archive/model-ladder.md R12).
       recipes: [
         { id: 'hello-world', description: 'Greets whoever asks.', model: 'tiny-model', modelLadder: null },
         { id: 'rememberer', description: 'Remembers things.', model: 'tiny-model', modelLadder: null },

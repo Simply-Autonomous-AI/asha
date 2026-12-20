@@ -1,4 +1,4 @@
-// The thumbnail container's notice at the act that makes thumbnails run (docs/plans/licence-agreement.md R11; the owner's
+// The thumbnail container's notice at the act that makes thumbnails run (docs/plans/archive/licence-agreement.md R11; the owner's
 // answer (a) to `web-cc4-sharp-bundle-licences`): switching Cloud Connect 4's file storage on — `asha --cloud artifacts
 // on`, or the files agreement at `asha --login` — is refused until the home's agreement holds the notice at its
 // fingerprint. The check is the daemon's own (`LicenceAgreements.check`, R3's lists and digest), run in this process over
@@ -6,9 +6,7 @@
 // a terminal, `--accept-all-licenses` without one — and its yes is appended through the same writer (R4). The lists are
 // the tree's known items: a pack installed in the home is asked, at the launch that uses it, as any later item is.
 
-import { join } from 'node:path';
-
-import { LicenceAgreementInvalid, LicenceAgreements } from '../daemon/licences/index.js';
+import { LicenceAgreementInvalid, LicenceAgreementLocked } from '../daemon/licences/index.js';
 import {
   EXIT,
   FILES_NEEDING,
@@ -18,9 +16,10 @@ import {
   LICENCES_QUESTION_FILES,
   agreementText,
 } from '../shared/lines.js';
-import { LICENCE_AGREEMENT_FILE, type HarnessPaths } from '../shared/paths.js';
+import type { HarnessPaths } from '../shared/paths.js';
 import type { AgreementHow, AgreementOffer } from '../shared/protocol.js';
 import { visible } from '../shared/visible.js';
+import { homeLicenceAgreements } from './accept-licences.js';
 import type { Ctx } from './commands.js';
 
 /** What the file-storage commands ask of the licence agreement. */
@@ -36,13 +35,7 @@ const TARGET = 'file storage';
 
 /** The home's licence agreement as the file-storage commands read and write it. */
 export function thumbnailerLicence(ctx: Ctx, paths: HarnessPaths): ThumbnailerLicence {
-  const gate = new LicenceAgreements({
-    file: join(paths.home, LICENCE_AGREEMENT_FILE),
-    root: ctx.root,
-    installed: new Map(),
-    clock: () => new Date(ctx.now()),
-    logger: ctx.createLogger(paths),
-  });
+  const gate = homeLicenceAgreements(ctx, paths);
   return {
     outstanding: async () => (await gate.check(TARGET, { recipes: [], team: null, thumbnailer: true }))?.agreement,
     agree: async (offer, how) => (await gate.agree({ how, agreement: offer }, ctx.version)).ok,
@@ -55,7 +48,8 @@ export type AskThumbnailer = (question: string) => Promise<boolean | undefined>;
 /**
  * The notice agreed before file storage is switched on (R11): undefined once it is agreed — it was, or the yes is now
  * appended — else the exit code, its line already printed: no terminal and no `--accept-all-licenses` (R6), an answer
- * but `yes`, an interrupt, a lists change between the showing and the yes, or an agreement file that does not parse.
+ * but `yes`, an interrupt, a lists change between the showing and the yes, an agreement file that does not parse, or another
+ * process's lock on it held for the whole wait.
  */
 export async function agreeToThumbnailer(
   ctx: Ctx,
@@ -86,9 +80,22 @@ export async function agreeToThumbnailer(
       return EXIT.failed;
     }
   }
-  if (!(await licence.agree(offer, how))) {
+  return saveYes(ctx, licence, offer, how);
+}
+
+/** The yes appended: undefined once it is, else the exit code, its line printed: the lists changed meanwhile, or another process's lock held for the whole wait. */
+async function saveYes(
+  ctx: Ctx,
+  licence: ThumbnailerLicence,
+  offer: AgreementOffer,
+  how: AgreementHow,
+): Promise<number | undefined> {
+  try {
+    if (await licence.agree(offer, how)) return undefined;
     ctx.stderr(LICENCES_CHANGED_FILES_LINE);
-    return EXIT.failed;
+  } catch (error) {
+    if (!(error instanceof LicenceAgreementLocked)) throw error;
+    ctx.stderr(`✗ ${visible(error.message)}\n`);
   }
-  return undefined;
+  return EXIT.failed;
 }

@@ -1,4 +1,4 @@
-// The routing first-request comparison (docs/plans/extension-modules.md R38; A38 (b)): evals/routing/compare.ts.
+// The routing first-request comparison (docs/plans/archive/extension-modules.md R38; A38 (b)): evals/routing/compare.ts.
 
 import { describe, expect, it } from 'vitest';
 

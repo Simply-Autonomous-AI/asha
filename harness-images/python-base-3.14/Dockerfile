@@ -1,4 +1,4 @@
-# The Python environments' base for 3.14 (docs/plans/nonneural-3d-modeler.md R5, B1): a `container` environment's image is
+# The Python environments' base for 3.14 (docs/plans/archive/nonneural-3d-modeler.md R5, B1): a `container` environment's image is
 # built FROM it, its lock's wheels installed at build with --no-index (the build reaches no network). Debian
 # slim-bookworm, because the wheels are manylinux_2_28 ones.
 #

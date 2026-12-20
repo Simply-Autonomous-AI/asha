@@ -72,7 +72,7 @@ const FIRST_FOLDER = 'upload-0000000000000001';
 const FIRST_ID = '00000000000000000000000000000002';
 
 /**
- * A measurement of the ready() space (docs/plans/film-crew.md R32b): one page of its listing — a root one-shot on its
+ * A measurement of the ready() space (docs/plans/archive/film-crew.md R32b): one page of its listing — a root one-shot on its
  * volume that reads metadata only — and never a copy of /channel.
  */
 const MEASURE = `listSpace ${VOLUME} "" 10000`;
@@ -654,7 +654,7 @@ describe('creating a space (R10, A3)', () => {
   });
 });
 
-describe("a team's private space (docs/plans/model-training-team.md R29)", () => {
+describe("a team's private space (docs/plans/archive/model-training-team.md R29)", () => {
   const TRAIN = `${VOLUME}.train`;
   const TRAIN_BOUNDS = { name: 'train', bytes: 4_294_967_296, entries: 10_000 };
 
@@ -2550,6 +2550,13 @@ describe('the file table (R6, A5)', () => {
   });
 });
 
+/** What a refused download of lab's out.txt logs, naming the rule. */
+const refusedDownload = (rule: string) => ({
+  level: 'error',
+  event: 'files.refused',
+  fields: { channel: 'lab', reason: 'download_refused', name: 'out.txt', error: new Error(rule) },
+});
+
 describe('returning files (R12, R12a, A6)', () => {
   const ret = (spaces: ChannelFileSpaces, paths: string[]) =>
     spaces.returnFiles({ channel: 'lab', conversation: 'c1', user: 'alice', handle: 'hewo-1', paths });
@@ -3168,11 +3175,6 @@ describe('returning files (R12, R12a, A6)', () => {
       `copyOut ${HOLDER} /channel/out.txt`,
       `copyOut ${HOLDER} /channel/out.txt`,
     ]);
-    const refusedDownload = (rule: string) => ({
-      level: 'error',
-      event: 'files.refused',
-      fields: { channel: 'lab', reason: 'download_refused', name: 'out.txt', error: new Error(rule) },
-    });
     expect(logger.entries).toEqual([
       CREATED,
       {
@@ -3187,9 +3189,50 @@ describe('returning files (R12, R12a, A6)', () => {
           sha256: sha(content),
         },
       },
-      refusedDownload('the reader ended the download'),
+      // The reader's own end, once it was given bytes, is ordinary (debt Y14): an event of its own, and no error.
+      {
+        level: 'info',
+        event: 'files.download_ended',
+        fields: { channel: 'lab', name: 'out.txt', sent: 3_583, size: 10_000 },
+      },
       refusedDownload('the daemon is stopping'),
     ]);
+  });
+
+  it('a reader that gives up before it is given a byte, and a copy that fails as the reader leaves, are errors: the daemon did not serve the file', async () => {
+    const { runtime, spaces, logger } = await ready();
+    present(runtime.volumes.get(VOLUME), 'the lab volume').entries.set('out.txt', file(Buffer.alloc(10_000, 5)));
+    const id = draw(1, 16);
+    expect(await ret(spaces, ['/channel/out.txt'])).toMatchObject({ ok: true });
+    const before = logger.entries.length;
+    // docker never answers the copy, and the reader's own bound ends its wait.
+    const waited = new AbortController();
+    runtime.onCopying = () => {
+      waited.abort(new Error('the reader hung up'));
+    };
+    const nothing = recordingSink();
+    expect(await spaces.download(id, nothing.sink, waited.signal)).toEqual({
+      ok: false,
+      reason: 'refused',
+      rule: 'the reader ended the download',
+    });
+    expect(nothing.calls).toEqual([]);
+    expect(logger.entries.slice(before)).toEqual([refusedDownload('the reader ended the download')]);
+    // The copy itself fails while a reader given bytes is already gone: its own failure is what is logged.
+    runtime.onCopying = () => undefined;
+    const gone = new AbortController();
+    const cut = recordingSink();
+    const failing: DownloadSink = {
+      begin: () => undefined,
+      write: async (chunk) => {
+        await cut.sink.write(chunk);
+        gone.abort(new Error('the reader hung up'));
+        throw new Error('docker cp was killed by SIGKILL');
+      },
+    };
+    expect(await spaces.download(id, failing, gone.signal)).toMatchObject({ ok: false, reason: 'refused' });
+    expect(cut.calls).toEqual([['write', 3_583]]);
+    expect(logger.entries.slice(before + 1)).toEqual([refusedDownload('docker cp was killed by SIGKILL')]);
   });
 
   it("a return's copy out holds the channel's lock: an upload behind it measures only once the copy is done", async () => {
@@ -4255,7 +4298,7 @@ describe("a command plugin call's read of the space and its write-back (extensio
     expect(logger.entries).toEqual([CREATED]);
   });
 
-  // docs/plans/image-generation.md R40 (the short review of 2026-12-06, R1-DESIGN-001): at the space's bound a channel
+  // docs/plans/archive/image-generation.md R40 (the short review of 2026-12-06, R1-DESIGN-001): at the space's bound a channel
   // whose team evicts its oldest files keeps the newest picture — the oldest build's files and their returned ids go.
   describe('a channel whose team evicts its oldest files (image-generation R40)', () => {
     /** At the root: build 1 (mtime 1,000–1,001), build 2 (2,000), its critic's edit 2e (2,500), a temp file (0). */
@@ -5432,7 +5475,7 @@ describe("a command plugin call's read of the space and its write-back (extensio
     ]);
   });
 
-  // Pinned here, a test the public copy ships (docs/plans/oss-release.md R12): the two cases above, an upload and a
+  // Pinned here, a test the public copy ships (docs/plans/archive/oss-release.md R12): the two cases above, an upload and a
   // plugin's read each refused space_busy, wait exactly these figures, and film-crew R23's join timeout counts each.
   it('UPLOAD_LOCK_WAIT_MS is 60 s and RETURN_LOCK_WAIT_MS 10 s: how long an upload or a write-back, and a return or a plugin’s read, waits for its channel’s lock before space_busy (agent-files R3a, R12)', () => {
     expect([UPLOAD_LOCK_WAIT_MS, RETURN_LOCK_WAIT_MS]).toEqual([60_000, 10_000]);
@@ -5742,7 +5785,7 @@ describe("a command plugin call's read of the space and its write-back (extensio
   });
 });
 
-describe('a space measured by listing it, page by page, never by copying it (docs/plans/film-crew.md R32b)', () => {
+describe('a space measured by listing it, page by page, never by copying it (docs/plans/archive/film-crew.md R32b)', () => {
   const live = () => new AbortController().signal;
   /** A plugin's write-back of one file: its tar, as the call's copy-out read it. */
   const written = (name: string, content: string) => () =>
@@ -5917,11 +5960,11 @@ describe('a space measured by listing it, page by page, never by copying it (doc
   });
 });
 
-// docs/plans/film-crew.md R32 (A7): what a space may hold is its own figure, which an allowance's `size` call raises
+// docs/plans/archive/film-crew.md R32 (A7): what a space may hold is its own figure, which an allowance's `size` call raises
 // and nothing lowers, at each of the daemon's sites — an upload's and a write-back's measure, the returned files and
 // the file table, the largest returned file and the bound on answering a return — and the lock's waits follow the
 // entries bound, a docker call a page of a measurement (debt D186).
-describe("a space's bounds, raised by an allowance (docs/plans/film-crew.md R32)", () => {
+describe("a space's bounds, raised by an allowance (docs/plans/archive/film-crew.md R32)", () => {
   const live = () => new AbortController().signal;
   const ret = (spaces: ChannelFileSpaces, paths: string[]) =>
     spaces.returnFiles({ channel: 'lab', conversation: 'c1', user: 'alice', handle: 'editor-1', paths });
@@ -6223,7 +6266,7 @@ describe("a space's bounds, raised by an allowance (docs/plans/film-crew.md R32)
     }
   });
 
-  // docs/plans/film-crew.md R32a (A7): under an allowance no returned file and no file-table record is dropped.
+  // docs/plans/archive/film-crew.md R32a (A7): under an allowance no returned file and no file-table record is dropped.
   const again = async (spaces: ChannelFileSpaces, ids: string[], times: number): Promise<void> => {
     for (let i = 0; i < times; i += 1) {
       const returned = await ret(spaces, ['/channel/out.txt']);
@@ -6381,7 +6424,7 @@ describe("a space's bounds, raised by an allowance (docs/plans/film-crew.md R32)
   }, 30_000);
 });
 
-// A checkpoint's own two calls on the file spaces (docs/plans/film-crew.md R34 item 1), and the usage a `size` reads
+// A checkpoint's own two calls on the file spaces (docs/plans/archive/film-crew.md R34 item 1), and the usage a `size` reads
 // (R32): the short unit-test review of 80e54c15, R1-SEM-006, and the code review's R1-RELIABILITY-003.
 describe("a checkpoint's listing and copies, without a lock held across them (film-crew R34 item 1)", () => {
   const live = () => new AbortController().signal;
@@ -6563,7 +6606,7 @@ describe("a download's bound (A12, 2026-11-30)", () => {
   });
 });
 
-describe('a returned file deleted (docs/plans/files-delete-rename.md R15, R16, R20; A7)', () => {
+describe('a returned file deleted (docs/plans/archive/files-delete-rename.md R15, R16, R20; A7)', () => {
   const ret = (spaces: ChannelFileSpaces, paths: string[]) =>
     spaces.returnFiles({ channel: 'lab', conversation: 'c1', user: 'alice', handle: 'hewo-1', paths });
   const fetched = async (spaces: ChannelFileSpaces, id: string) => spaces.download(id, recordingSink().sink);
@@ -6777,7 +6820,7 @@ describe('a returned file deleted (docs/plans/files-delete-rename.md R15, R16, R
   });
 });
 
-describe("a fill's deleted returned files (docs/plans/files-delete-rename.md R17; A10)", () => {
+describe("a fill's deleted returned files (docs/plans/archive/files-delete-rename.md R17; A10)", () => {
   const archive = () =>
     sends(
       Buffer.concat([

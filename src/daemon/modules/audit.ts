@@ -1,4 +1,4 @@
-// The audit of consequential calls (docs/plans/extension-modules.md R14): `ASHA_HOME/audit/consequential.jsonl`, one
+// The audit of consequential calls (docs/plans/archive/extension-modules.md R14): `ASHA_HOME/audit/consequential.jsonl`, one
 // JSON line before each call is sent and one with its outcome, append-only — the file is only ever opened to append,
 // by the daemon alone, and no code path truncates or rewrites it. Each line's fields are exactly R14's; the arguments
 // appear only as their sha256, never a secret or a value.

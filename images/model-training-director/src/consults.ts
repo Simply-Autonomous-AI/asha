@@ -1,4 +1,4 @@
-// What the director does with one try of a consult (docs/plans/model-training-team.md R3, R13, R36; the build notes'
+// What the director does with one try of a consult (docs/plans/archive/model-training-team.md R3, R13, R36; the build notes'
 // answer forms: "the director asks once more when they are not"): an answer read by its member's forms, a refusal for
 // memory, or a consult past its bound. The turns that send the consult and receive its answer as a later delivery
 // call this on each try; it decides, from the try alone, whether to use the answer, ask once more or end the run.

@@ -1,4 +1,4 @@
-// The module sandbox on the real container runtime (docs/plans/extension-modules.md R5, R6, R7, R30, R33, R34, R38;
+// The module sandbox on the real container runtime (docs/plans/archive/extension-modules.md R5, R6, R7, R30, R33, R34, R38;
 // A5, A28's colima cases, A30's colima cases, A38 (d)). No daemon and no model: the module host, the plugin runner and
 // the runtime are composed here as the daemon composes them (compose.ts, createModuleServices), for a home id no daemon
 // has, under $TMPDIR (which colima does not mount), confined (ensureReady) and reclaimed at the end. Fixture modules

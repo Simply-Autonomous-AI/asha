@@ -185,6 +185,28 @@ describe('the full stop of a persisted agent (A8a cases 1–6)', () => {
     ]);
   });
 
+  it('(4b) a container that exits during the ack wait ends the wait then, not at 65 s: stop_unsaved and kill at once; its entry kept for the next run (R234)', async () => {
+    const { h, c } = await holding();
+    const stopping = h.supervisor.stopAll('daemon stopping');
+    await to(3_000);
+    // The agent is gone before it acked: no ack can come, so nothing is left to wait for.
+    h.runtime.exit(c, 137);
+    let stoppedAt: number | undefined;
+    void stopping.then(() => {
+      stoppedAt = Date.now();
+    });
+    await to(65_000);
+    // Before: the wait went on to its 65 s deadline though no ack could come.
+    expect(stoppedAt).toBe(3_000);
+    expect(at(h, 'state.stop_unsaved').map((e) => [e.level, e.fields])).toEqual([
+      ['warn', { identity: 'main/-/keeper' }],
+    ]);
+    expect(at(h, 'state.promoted')).toEqual([]);
+    expect((await PendingRecord.load({ fs, dir: h.state.agentDir(IDENTITY) })).entries.map((e) => e.text)).toEqual([
+      'task',
+    ]);
+  });
+
   it('(5) a checkpoint that never finishes is abandoned at 5 s, save_failed timeout, the previous generation byte-identical, then drained with the floor or more', async () => {
     const { h, c, delivery } = await holding();
     h.ack(c, delivery);

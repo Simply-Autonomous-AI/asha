@@ -1,4 +1,4 @@
-// The director's record packed for the copy-out (docs/plans/coding-team.md R21, R5; Answered 36 and 37): every folder
+// The director's record packed for the copy-out (docs/plans/archive/coding-team.md R21, R5; Answered 36 and 37): every folder
 // and regular file under /director/record/, found by lstat and never through a link, written in code-unit order as one
 // uncompressed tar by the harness's one tar writer (src/shared/tar-write.ts) at RECORD_ARCHIVE, root's at 0400, with
 // exclusive create. Each entry's name must meet R21's names rule and the record must hold at most 10,000 entries and

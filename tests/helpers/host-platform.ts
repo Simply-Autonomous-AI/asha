@@ -1,5 +1,5 @@
 // What a unit test may assume of the machine it runs on (debt D277). The product's host is macOS; the unit suite also
-// runs on Linux, in the Coding Team's containers (docs/plans/coding-team-on-harness.md), so a test is one of three:
+// runs on Linux, in the Coding Team's containers (docs/plans/archive/coding-team-on-harness.md), so a test is one of three:
 //
 //  - portable: it takes the machine's own answer through this file (the Python 3.14 of the host, below) or an injected
 //    path or platform, and passes on both;
@@ -28,17 +28,19 @@ export const MACOS_ONLY = {
   memoryPressure: "the studio's guard.sh reads macOS's memory_pressure, which Linux has not",
   numpyBuild:
     "review.py picks its still blocks by float noise that differs between numpy builds: the exact scores are the Mac's build's",
+  caseInsensitiveVolume:
+    "APFS, the Mac's default volume, does not tell upper and lower case apart, so a path spelled in capitals is the folder it names in lower case; Linux's file systems do tell them apart, and the same spelling names nothing there",
 } as const;
 
 /** A key of {@link MACOS_ONLY}. */
 export type MacOnly = keyof typeof MACOS_ONLY;
 
 /**
- * The keys of {@link MACOS_ONLY} that only tests the public export leaves out use (the film crew's and the video pack's:
- * docs/plans/oss-release.md R2, R12): tests/unit/host-platform.test.ts finds every other key in a shipped test, and its
- * internal twin, host-platform-tree.test.ts, these in the tests only this repository holds.
+ * The keys of {@link MACOS_ONLY} that only tests the public export leaves out use (the film crew's and the video pack's, and
+ * the stage placers': docs/plans/archive/oss-release.md R2, R12): tests/unit/host-platform.test.ts finds every other key in a
+ * shipped test, and its internal twin, host-platform-tree.test.ts, these in the tests only this repository holds.
  */
-export const INTERNAL_ONLY_KEYS: readonly MacOnly[] = ['memoryPressure', 'numpyBuild'];
+export const INTERNAL_ONLY_KEYS: readonly MacOnly[] = ['memoryPressure', 'numpyBuild', 'caseInsensitiveVolume'];
 
 /**
  * For `describe.skipIf(skipOffMacOS('<key>'))(…)` and `it.skipIf(…)(…)`: true off macOS. The key names what exists only

@@ -1,11 +1,11 @@
-// The Results view, Mock B v4's `#result` scoped to images (docs/plans/applications.md, Version 1, "The page", R72):
+// The Results view, Mock B v4's `#result` scoped to images (docs/plans/archive/applications.md, Version 1, "The page", R72):
 // the newest reply's image, shown by the host, and its files; how it was made; and the past images. The past-images
 // grid is shared with the New view. Version 1.4 (R110 to R113): the final picture, its last; the pictures drawn along
 // the way as a strip, each read only when it comes into view and each with its Download.
 // Since image-generation R43 (the owner, 2026-12-06): a picture pressed opens full screen (viewer.ts); a request for
 // another sends the request again with what it asks for added (reply.ts, `askAgain`), never its own label alone; "How
 // it was made" is the numbered steps that occurred, each a closed disclosure; and a request at work is said by a pill.
-// Since the low-text round (docs/plans/low-text-round.md R3 to R10; the owner, 2026-12-06: "The A mocks are the best
+// Since the low-text round (docs/plans/archive/low-text-round.md R3 to R10; the owner, 2026-12-06: "The A mocks are the best
 // for showing model names as pills"): one row of actions under the picture (Download, Edit and Share as icons, then
 // Faster, Better and Models); the models as a sheet of pills behind Models, each with the time the reply's own line
 // gives; how the request was read as a tag on the picture; who sent it as a button and a time pill; the files as

@@ -1,5 +1,5 @@
 // Every pattern scenario's proof can fail without a model
-// (docs/plans/orchestration-patterns.md R13, A10; docs/plans/archive/patterns-phase-1.md
+// (docs/plans/archive/orchestration-patterns.md R13, A10; docs/plans/archive/patterns-phase-1.md
 // R3, A3): each checker runs on its committed fixtures — the passing
 // conversation, which must give no failure, and one per mutation its scenario
 // lists, each of which must fail naming the claim it breaks. The fixtures are
@@ -11,7 +11,7 @@
 // tests/agents/patterns/phase-2.ts (patterns-phase-2 R3, A3), phase 3's
 // tests/agents/patterns/phase-3.ts, as each is built (patterns-phase-3 R3, A3).
 // That the checkers cover exactly the plan's scenarios is pattern-proofs-plan.test.ts's, which stays with the plans
-// in the internal repository (docs/plans/oss-release.md R2, R12).
+// in the internal repository (docs/plans/archive/oss-release.md R2, R12).
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

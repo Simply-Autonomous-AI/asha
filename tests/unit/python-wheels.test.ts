@@ -1,4 +1,4 @@
-// The test wheel cache's checks (tools/python-wheels/cache.mts; docs/plans/model-training-team.md, Status mt6m): the
+// The test wheel cache's checks (tools/python-wheels/cache.mts; docs/plans/archive/model-training-team.md, Status mt6m): the
 // distribution a wheel file is of, whether a set of wheels is exactly a lock's, and where a lock's cache lives. The
 // setup command that downloads them (fetch.mts) reaches the network and is run by hand, never here.
 

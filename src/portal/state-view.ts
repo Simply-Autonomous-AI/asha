@@ -11,6 +11,7 @@ import {
   ErasePrinter,
   listLines,
   narrowed,
+  onlyKeptWorkspaces,
   nothingMatchesLine,
   refusalLine,
   removedLines,
@@ -106,6 +107,11 @@ export class StateView {
     try {
       const listed = await this.client.json<StateListResponse>('GET', Routes.state);
       const matching = narrowed(listed.body, selector, user !== undefined);
+      // An erase whose only match is a kept workspace: the daemon says it is kept, with nothing to confirm (R197).
+      if (user !== undefined && matching.assets.length === 0 && onlyKeptWorkspaces(listed.body, selector)) {
+        await this.run(selector, user);
+        return;
+      }
       if (matching.assets.length === 0 && matching.pending.length === 0) {
         out.stderr(`${nothingMatchesLine(selector)}\n`);
         return;

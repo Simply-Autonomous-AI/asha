@@ -1,4 +1,4 @@
-// The critic's boxes measured, its set and its scoring (evals/image-critic/boxes.ts; docs/plans/image-generation.md
+// The critic's boxes measured, its set and its scoring (evals/image-critic/boxes.ts; docs/plans/archive/image-generation.md
 // R48 (j), A75): each picture of the set by its sha256 (the probe's nine cut from its sheet, byte for byte the previews),
 // each consult the director's own, naming the picture at its channel name and an edit's source; the ball's truth the
 // placement scenario's own red-region centroid of the fixture; each truth's mark by the fixed bounds; and the scoring —

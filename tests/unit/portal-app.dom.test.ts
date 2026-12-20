@@ -2,7 +2,8 @@
 // portal-scene-chat R14, R17), imported afresh by each test over a fake page (tests/helpers/fake-dom.ts) on the global
 // window and document, its session, client, failure display and views replaced by doubles that record what the page
 // gives them: a page with no credential says so and locks its views; one with a credential makes one client with the
-// page's leaving, one colour allocator shared by both chats, and each view; the tabs show one view at a time, each
+// page's leaving, one colour allocator shared by both chats, and each view (the Applications view given the page's
+// user, chat step 17); the tabs show one view at a time, each
 // reading its lists again when shown; the daemon's health line, or its failure shown; the page's own errors and
 // unhandled rejections shown and reported; and a page that cannot even be wired says why at its top.
 
@@ -82,6 +83,13 @@ vi.mock('../../src/portal/launch-view.js', () => ({
     }
   },
 }));
+vi.mock('../../src/portal/apps-view.js', () => ({
+  AppsView: class extends doubles.View {
+    constructor(...args: unknown[]) {
+      super('apps', args);
+    }
+  },
+}));
 vi.mock('../../src/portal/status-view.js', () => ({
   StatusView: class extends doubles.View {
     constructor(...args: unknown[]) {
@@ -97,7 +105,7 @@ vi.mock('../../src/portal/state-view.js', () => ({
   },
 }));
 
-const VIEWS = ['send', 'watch', 'launch', 'status', 'state', 'help'] as const;
+const VIEWS = ['send', 'watch', 'launch', 'apps', 'status', 'state', 'help'] as const;
 const SESSION: Session = { credential: 'ab'.repeat(32), user: 'ann' };
 const HEALTH = { pid: 42, version: '1.2.3', startedAt: '2026-11-05T10:00:00.000Z' };
 
@@ -205,7 +213,7 @@ describe('a page with a credential: the client, the views, the tabs (R8)', () =>
     const { AgentColours } = await import('../../src/portal/agent-colour.js');
     const { PageLeaving } = await import('../../src/portal/client.js');
     const client = doubles.clients[0];
-    const [send, watch, launch, status, state] = ['send', 'watch', 'launch', 'status', 'state'].map(view);
+    const [send, watch, launch, apps, status, state] = ['send', 'watch', 'launch', 'apps', 'status', 'state'].map(view);
     expect([
       doubles.clients.length,
       (client?.props as { credential: string }).credential,
@@ -215,6 +223,7 @@ describe('a page with a credential: the client, the views, the tabs (R8)', () =>
       send?.args[3] === watch?.args[3],
       watch?.args.slice(0, 3),
       launch?.args,
+      apps?.args,
       status?.args,
       state?.args,
     ]).toEqual([
@@ -226,6 +235,7 @@ describe('a page with a credential: the client, the views, the tabs (R8)', () =>
       true,
       [p.win, client, 'ann'],
       [p.doc, client],
+      [p.win, client, 'ann'],
       [p.win, client],
       [p.doc, client],
     ]);
@@ -248,6 +258,7 @@ describe('a page with a credential: the client, the views, the tabs (R8)', () =>
   it.each([
     ['watch', 'shown'],
     ['launch', 'refresh'],
+    ['apps', 'refresh'],
     ['status', 'refresh'],
     ['state', 'refresh'],
   ] as const)('the %s tab shows its view alone and calls its %s', async (kind, method) => {

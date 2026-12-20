@@ -447,7 +447,7 @@ describe("ensureAshaVm: asha's VM made sure of, and its figures, for a process w
 });
 
 describe('VM_SIZE_SETS: the sizing record, copied (R17, A14)', () => {
-  // The record's copy (tests/fixtures/README.md; docs/plans/oss-release.md R12): the record itself, its shape, its
+  // The record's copy (tests/fixtures/README.md; docs/plans/archive/oss-release.md R12): the record itself, its shape, its
   // samples' hashes and figures and its formula, is checked against its origin by the internal
   // tests/unit/asha-vm-sizes-record.test.ts.
   const record = JSON.parse(

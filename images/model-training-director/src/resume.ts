@@ -1,4 +1,4 @@
-// Resuming a job across a daemon's stop (docs/plans/model-training-team.md R4; the plan's Answered 55, the lead's call
+// Resuming a job across a daemon's stop (docs/plans/archive/model-training-team.md R4; the plan's Answered 55, the lead's call
 // under the owner's 2026-11-26 instruction). The ledger is the director's only state, so a job's start is a ledger
 // line of its own, `started`, appended once the scheduler answers it: a block, its job and the sha256 of the arguments
 // it was started with. A step re-entered after a stop finds its started job as the last of the `started` lines at the

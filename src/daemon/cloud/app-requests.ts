@@ -1,4 +1,4 @@
-// An application's two frames on the console's session (docs/plans/applications.md, Version 1, R62, R63): `app_req`,
+// An application's two frames on the console's session (docs/plans/archive/applications.md, Version 1, R62, R63): `app_req`,
 // from an owner's tab, `{k, rid, op, app}` with `op` `state` or `launch`; and `app_res`, the host's answer,
 // `{k, rid, ok: true, contract, capabilities, version, bundle, run}` or `{k, rid, ok: false, reason, detail}`. Both are
 // read and checked here with their exact keys, an answer before it is sealed (a frame built wrongly is a defect that
@@ -85,8 +85,11 @@ const APP_REFUSALS = [
 ] as const;
 type AppRefusal = (typeof APP_REFUSALS)[number];
 
-/** The capabilities an answer may state (R62, R82): never `licences.agree` in version 1. */
-const STATED = ['channels.say', 'channels.watch', 'files.attach', 'files.view', 'run.launch'] as const;
+/**
+ * The capabilities an answer may state (R62, R82): never `licences.agree` in version 1. `api.call` (docs/plans/chat.md,
+ * Part 2, S2) only for an application with an API, while the website's access to it is not `off`.
+ */
+const STATED = ['api.call', 'channels.say', 'channels.watch', 'files.attach', 'files.view', 'run.launch'] as const;
 export type StatedCapability = (typeof STATED)[number];
 
 /** An `app_res`, without `k`. */
@@ -233,6 +236,9 @@ export interface AppsControl {
   ): () => void;
 }
 
+/** The launches whose answers are kept for a page that asks again: far more than one person has under way. */
+const LAUNCHES_REMEMBERED = 8;
+
 /** How a launch's stream ended. */
 export type AppLaunchEnd =
   | { readonly ok: true }
@@ -248,7 +254,9 @@ export interface AppRequestsDeps {
   /** The machine's launch switch for the current binding, read at every request (R63). */
   readonly launchOn: () => Promise<boolean>;
   /** What the session may do now besides launching (R62's last sentence), from the channels mode and file storage. */
-  readonly granted: () => Promise<readonly Exclude<StatedCapability, 'run.launch'>[]>;
+  readonly granted: () => Promise<readonly Exclude<StatedCapability, 'run.launch' | 'api.call'>[]>;
+  /** Whether the website's access to the applications with an API is not `off` now (T9: the relay's own reading). */
+  readonly apiOn: () => boolean;
 }
 
 /** The session asking, as the relay knows it: its caller, its role, and a way to answer it. */
@@ -261,19 +269,26 @@ function cut(text: string): string {
   return text.slice(0, DETAIL_MAX);
 }
 
+/**
+ * A launch refused for licences, for an application without an API (R62; R282: the fix, as the exact command): that
+ * application's page on the website takes no agreement, so the owner agrees once where the machine is.
+ */
+const LICENCES_DETAIL =
+  'Its licences are not agreed yet. On the server, run asha --app <slug> once, press Agree there, then start it here again.';
+
 /** A launch's last event, as the answer names it (R62): undefined while none has ended it. */
 type Ending =
   | { readonly kind: 'run'; readonly run: AppRunState }
   | { readonly kind: 'refused'; readonly reason: AppRefusal; readonly detail: string };
 
-function endingOf(event: AppRunEvent): Ending | undefined {
+function endingOf(event: AppRunEvent, slug: string): Ending | undefined {
   if (event.type === 'run') return { kind: 'run', run: event.run };
   if (event.type !== 'error') return undefined;
   if (event.reason === 'licences_not_agreed')
     return {
       kind: 'refused',
       reason: 'licences',
-      detail: 'Open the application on the server once (asha --app <slug>) and agree to its licences there.',
+      detail: LICENCES_DETAIL.replace('<slug>', slug),
     };
   if (event.reason === 'partly_up')
     return {
@@ -290,13 +305,23 @@ function endingOf(event: AppRunEvent): Ending | undefined {
  */
 export class AppRequests {
   private launching = false;
+  /**
+   * The launch under way, by its caller and id, and who hears its end; the last ones' answers, by the same. A page whose
+   * session was lost asks again on its next one under the same id (the web plan live-resilience R27): that is this launch
+   * and not another, so it is started once and the newest to ask is answered.
+   */
+  private current: { readonly key: string; answer: (answer: AppAnswer) => void } | undefined;
+  private readonly ended = new Map<string, AppAnswer>();
 
   constructor(private readonly deps: AppRequestsDeps) {}
 
-  /** Answers one request, by `answer`, once. An operator's never reaches here: the registry names `owner` only. */
+  /**
+   * Answers one request, by `answer`, once. An operator's reaches here for `state` alone (the relay drops any other op of
+   * theirs), and is answered only for an application with an API (R104).
+   */
   async handle(asker: AppAsker, request: AppRequest, answer: (answer: AppAnswer) => void): Promise<void> {
     try {
-      if (request.op === 'state') answer(await this.state(request));
+      if (request.op === 'state') answer(await this.state(asker, request));
       else await this.launch(asker, request, answer);
     } catch (error) {
       this.deps.logger.error('cloud.app_request_failed', { op: request.op, app: request.app, cal: asker.cal, error });
@@ -304,65 +329,78 @@ export class AppRequests {
     }
   }
 
-  /** What the session may do now (R62): the granted names, and `run.launch` while the switch is on, sorted. */
-  private async capabilities(): Promise<StatedCapability[]> {
+  /**
+   * What the session may do now (R62): the granted names, `run.launch` while the switch is on, and for an application with
+   * an API `api.call` while the website's access is not off (S2), sorted.
+   */
+  private async capabilities(api: boolean): Promise<StatedCapability[]> {
     const [granted, on] = await Promise.all([this.deps.granted(), this.deps.launchOn()]);
-    return [...granted, ...(on ? (['run.launch'] as const) : [])].sort(byCodeUnit);
+    const calls = api && this.deps.apiOn() ? (['api.call'] as const) : [];
+    return [...granted, ...(on ? (['run.launch'] as const) : []), ...calls].sort(byCodeUnit);
   }
 
-  /** The application's entry in `GET /v1/apps`, or the refusal for its absence or its state. */
+  /**
+   * The application's entry in `GET /v1/apps`, or the refusal for its absence or its state. To an operator an application
+   * without an API is as none at all (R104): told `unknown-app` before its state is looked at.
+   */
   private async entry(
+    asker: AppAsker,
     request: AppRequest,
     boundMs: number,
   ): Promise<
-    | { readonly ok: true; readonly apps: AppsResponse; readonly bundle: string }
+    | { readonly ok: true; readonly apps: AppsResponse; readonly bundle: string; readonly api: boolean }
     | Extract<AppAnswer, { readonly ok: false }>
   > {
     const apps = await this.deps.control.apps(boundMs);
     const found = apps.apps.find((each) => each.slug === request.app);
-    if (found === undefined)
-      return {
-        rid: request.rid,
-        ok: false,
-        reason: 'unknown-app',
-        detail: 'No application of that name is installed.',
-      };
+    if (found === undefined || (asker.role !== 'owner' && found.api === undefined)) return unknownApp(request.rid);
     if (found.state !== 'ready') return { rid: request.rid, ok: false, reason: 'not-ready', detail: cut(found.state) };
-    return { ok: true, apps, bundle: found.bundle };
+    return { ok: true, apps, bundle: found.bundle, api: found.api !== undefined };
   }
 
   private async answerOf(
     request: AppRequest,
-    apps: AppsResponse,
-    bundle: string,
+    found: { readonly apps: AppsResponse; readonly bundle: string; readonly api: boolean },
     run: AppRunState,
   ): Promise<AppAnswer> {
+    const { apps } = found;
     return {
       rid: request.rid,
       ok: true,
       contract: { major: apps.contract.major, minor: apps.contract.minor },
-      capabilities: await this.capabilities(),
+      capabilities: await this.capabilities(found.api),
       version: apps.version,
-      bundle,
+      bundle: found.bundle,
       run,
     };
   }
 
   /** `state` (R63): both reads within 3 s together. */
-  private async state(request: AppRequest): Promise<AppAnswer> {
+  private async state(asker: AppAsker, request: AppRequest): Promise<AppAnswer> {
     const started = this.deps.now();
-    const found = await this.entry(request, STATE_BOUND_MS);
+    const found = await this.entry(asker, request, STATE_BOUND_MS);
     if (!found.ok) return found;
     // Whole milliseconds: now() is a high-resolution clock, and a fractional bound failed every website open of an
     // application on Prod (2026-12-04, ERR_OUT_OF_RANGE from AbortSignal.timeout).
     const left = Math.max(1, Math.ceil(STATE_BOUND_MS - (this.deps.now() - started)));
     const run = await this.deps.control.appRun(request.app, left);
     if (!run.ok) return refusalOfStatus(request.rid, run.status, run.reason);
-    return this.answerOf(request, found.apps, found.bundle, run.run);
+    return this.answerOf(request, found, run.run);
   }
 
   /** `launch` (R63): the switch first, then one at a time, then the stream within 15 minutes; logged with its outcome. */
   private async launch(asker: AppAsker, request: AppRequest, answer: (answer: AppAnswer) => void): Promise<void> {
+    const key = `${asker.cal} ${request.rid}`;
+    if (this.current?.key === key) {
+      this.current.answer = answer;
+      return;
+    }
+    const before = this.ended.get(key);
+    if (before !== undefined) {
+      answer(before);
+      return;
+    }
+    const mine = { key, answer };
     const done = (given: AppAnswer): void => {
       this.deps.logger.info('cloud.app_launch', {
         cal: asker.cal,
@@ -370,7 +408,8 @@ export class AppRequests {
         app: request.app,
         outcome: given.ok ? 'ok' : given.reason,
       });
-      answer(given);
+      this.remember(key, given);
+      mine.answer(given);
     };
     if (!(await this.deps.launchOn())) {
       done({
@@ -386,27 +425,50 @@ export class AppRequests {
       return;
     }
     this.launching = true;
+    this.current = mine;
     try {
-      const found = await this.entry(request, STATE_BOUND_MS);
+      const found = await this.entry(asker, request, STATE_BOUND_MS);
       if (!found.ok) {
         done(found);
         return;
       }
-      done(await this.stream(request, found.apps, found.bundle));
+      // R92: an application with an API is started through its `api_req` alone, so a start has one path.
+      if (found.api) {
+        done({ rid: request.rid, ok: false, reason: 'failed', detail: API_LAUNCH_REFUSED });
+        return;
+      }
+      done(await this.stream(request, found));
+    } catch (error) {
+      // Answered here, to whoever asks for this launch now, and not by `handle` to the session it was first asked on.
+      this.deps.logger.error('cloud.app_request_failed', { op: request.op, app: request.app, cal: asker.cal, error });
+      done({ rid: request.rid, ok: false, reason: 'failed', detail: 'the server could not answer' });
     } finally {
       this.launching = false;
+      this.current = undefined;
     }
   }
 
+  /** Keeps a launch's answer for the page that asks for it again, the oldest let go past LAUNCHES_REMEMBERED. */
+  private remember(key: string, given: AppAnswer): void {
+    // A refusal for another's launch says nothing of this one: asked again, it may be started.
+    if (!given.ok && given.reason === 'busy') return;
+    this.ended.set(key, given);
+    const oldest = this.ended.keys().next();
+    if (this.ended.size > LAUNCHES_REMEMBERED && oldest.done !== true) this.ended.delete(oldest.value);
+  }
+
   /** The launch's stream to its end, as the answer it gives. */
-  private async stream(request: AppRequest, apps: AppsResponse, bundle: string): Promise<AppAnswer> {
+  private async stream(
+    request: AppRequest,
+    found: { readonly apps: AppsResponse; readonly bundle: string; readonly api: boolean },
+  ): Promise<AppAnswer> {
     const ended = await new Promise<{ readonly end: AppLaunchEnd; readonly ending: Ending | undefined }>((resolve) => {
       let ending: Ending | undefined;
       this.deps.control.launchApp(
         request.app,
         LAUNCH_BOUND_MS,
         (event) => {
-          ending = endingOf(event) ?? ending;
+          ending = endingOf(event, request.app) ?? ending;
         },
         (end) => {
           resolve({ end, ending });
@@ -427,8 +489,15 @@ export class AppRequests {
       return { rid: request.rid, ok: false, reason: 'failed', detail: 'the launch ended without an answer' };
     }
     if (ending.kind === 'refused') return { rid: request.rid, ok: false, reason: ending.reason, detail: ending.detail };
-    return this.answerOf(request, apps, bundle, ending.run);
+    return this.answerOf(request, found, ending.run);
   }
+}
+
+/** The owner's `app_req` launch of an application with an API (R92): its page starts it. */
+const API_LAUNCH_REFUSED = 'This application is started from its own page.';
+
+function unknownApp(rid: string): Extract<AppAnswer, { readonly ok: false }> {
+  return { rid, ok: false, reason: 'unknown-app', detail: 'No application of that name is installed.' };
 }
 
 const NOT_FOUND = 404;
@@ -436,8 +505,7 @@ const CONFLICT = 409;
 
 /** The daemon's refusal of a request to `/v1/apps/run` (R59, R60) as an answer: 404 unknown, 409 not ready. */
 function refusalOfStatus(rid: string, status: number, reason: string): Extract<AppAnswer, { readonly ok: false }> {
-  if (status === NOT_FOUND)
-    return { rid, ok: false, reason: 'unknown-app', detail: 'No application of that name is installed.' };
+  if (status === NOT_FOUND) return unknownApp(rid);
   if (status === CONFLICT) return { rid, ok: false, reason: 'not-ready', detail: cut(reason) };
   return { rid, ok: false, reason: 'failed', detail: cut(`the server answered ${String(status)}`) };
 }

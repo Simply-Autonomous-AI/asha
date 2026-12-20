@@ -1,4 +1,4 @@
-// The composer's quick edits (docs/plans/image-generation.md R44; the owner, 2026-12-06: "There should be suggestion
+// The composer's quick edits (docs/plans/archive/image-generation.md R44; the owner, 2026-12-06: "There should be suggestion
 // pills for standard types of edits"): each a short label and the whole instruction its pill sends, fixed, as an edit
 // of the chosen image. Pure data: home.ts draws the pills and sends the request. An instruction says what to change
 // and what to keep, in the detail an edit model reads; it opens with a capital, as a message of its own does.

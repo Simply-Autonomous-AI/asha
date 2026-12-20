@@ -1,4 +1,4 @@
-// The `validate-evals` block of the model training pack's `train` environment (docs/plans/model-training-team.md R14, R20,
+// The `validate-evals` block of the model training pack's `train` environment (docs/plans/archive/model-training-team.md R14, R20,
 // R30, R31, R36, A34's unit half; its build notes "A written item" and "The blocks"; Answered 50, 54, 68, 70), and the A34
 // case of `adapt-dataset`, without a daemon: job.py run by the host's Python 3.14 as a job is run (the helper
 // tests/helpers/model-training-block-run.ts), the base's tokenizer a fake `tokenizers` package that counts a text's

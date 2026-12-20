@@ -1,4 +1,4 @@
-// The harness's one tar writer (docs/plans/archive/agent-persistence.md R11; docs/plans/coding-team.md Answered 36): normalised
+// The harness's one tar writer (docs/plans/archive/agent-persistence.md R11; docs/plans/archive/coding-team.md Answered 36): normalised
 // ustar headers — every entry owned by uid and gid 1000, directories 0755, files 0644 or 0755, names over 100 bytes in
 // a ustar prefix, a pax extended header where a name or a link's target cannot be held by ustar — and whole entries.
 // It is here, in src/shared, so that the daemon (src/daemon/state/tar.ts, whose reader and normaliser use it) and an

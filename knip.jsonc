@@ -15,11 +15,15 @@
     // The portal's page, loaded by portal/index.html.
     "src/portal/app.ts",
     // The applications' shell, loaded by the daemon's shell page, and each application's entry, imported by the shell
-    // or the website's console (docs/plans/applications.md, Version 1).
+    // or the website's console (docs/plans/archive/applications.md, Version 1).
     "src/app-shell/shell.ts",
     "modules/app_*/src/app.ts",
     // The eval report, run by hand.
     "evals/report.ts",
+    // The chat comparison's runner and its decision record, run on the studio by `npm run eval:chat` (rulings R273, R274):
+    // entries, since the public export leaves out the tests and the studio case that import them (chat R270).
+    "evals/chat/run.ts",
+    "evals/chat/decision.ts",
     // A30's combiner (coding-team, the owner's units of 2026-11-29), run by hand on the Mac.
     "tools/coding-team/combine-a30.mts",
     // The decider, tested but wired to nothing yet (the owner's answer to `decider-release`, 2026-10-17): an entry until decider-tool's wiring imports it.
@@ -32,11 +36,14 @@
     "tests/helpers/cli-process-child.ts",
     // `asha --server` as a process of its own for tests/integration/daemon-exit.test.ts, run by path, never imported.
     "tests/helpers/daemon-exit-child.ts",
-    // The coding team's fake project (docs/plans/coding-team.md R28), a package of its own that nothing here imports:
+    // One writer of the licence agreement as a process of its own for tests/unit/licence-agreement-lock.test.ts, run by path,
+    // never imported.
+    "tests/helpers/licence-writer-child.ts",
+    // The coding team's fake project (docs/plans/archive/coding-team.md R28), a package of its own that nothing here imports:
     // its source is that package's `main`, and its test file is run by its own test command, `node --test`.
     "modules/coding_team/checks/demo-repo/src/index.js",
     "modules/coding_team/checks/demo-repo/test/index.test.js",
-    // The coding team's eval's hidden tests (docs/plans/coding-team.md R30), run by `node --test` on a delivered tip in
+    // The coding team's eval's hidden tests (docs/plans/archive/coding-team.md R30), run by `node --test` on a delivered tip in
     // the eval's scoring container (evals/coding-team/score.ts), never imported here.
     "evals/coding-team/cases/*.test.js",
   ],
@@ -45,6 +52,10 @@
     // once and kept as evidence: neither is code anything imports.
     "tests/fixtures/**",
     "evals/probes/**",
+    // The A2UI renderer the website built, kept byte for byte with its declarations (the widget design's section 8,
+    // R154). Nothing imports it yet: the host that does is a later task, and until then knip would report both files.
+    // It stays here after: a minified bundle is not code knip reads for what it exports.
+    "src/app-shell/vendor/**",
   ],
   // Host tools the tests and the release run, not npm packages.
   "ignoreBinaries": ["jq", "mkfifo", "brew"],

@@ -1,4 +1,4 @@
-// The coding team's result lines (docs/plans/coding-team.md R17, A17's line half; R5's accepted forms): each line of
+// The coding team's result lines (docs/plans/archive/coding-team.md R17, A17's line half; R5's accepted forms): each line of
 // R17's table character for character, BLOCKED's reason cut at 200 characters, the copy-out's refusal line, and the
 // daemon's reading of a run's `result`, accepted only as one of R17's three `accepted:` forms with whole numbers.
 // Deciding which line a run ends with, from /director/record/ alone, is the director's protocol (step 7), not built.

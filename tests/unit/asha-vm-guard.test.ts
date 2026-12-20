@@ -143,7 +143,7 @@ describe('the shared VM named nowhere but vm.ts (docs/plans/archive/asha-vm.md R
     'suites: %s planted in tests/studio/video-preflight.ts fails naming the file and line (A18)',
     (_, literal, name) => {
       // A suite file the public export ships, so a published clone plants it too (it planted tests/studio/film-run.ts
-      // until the film crew left the export: the owner's answer to oss-0-2-8-film-crew; docs/plans/oss-release.md R12).
+      // until the film crew left the export: the owner's answer to oss-0-2-8-film-crew; docs/plans/archive/oss-release.md R12).
       const HOST = 'tests/studio/video-preflight.ts';
       const files = sources(SUITES);
       const text = present(files.find((file) => file.path === HOST)).text;

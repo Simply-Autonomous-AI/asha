@@ -1,4 +1,4 @@
-// The critic's ladder eval on the studio (docs/plans/image-generation.md R48 (l), A77, A78; evals/image-critic/): the real
+// The critic's ladder eval on the studio (docs/plans/archive/image-generation.md R48 (l), A77, A78; evals/image-critic/): the real
 // image_generation team launched on one rung of ladders/image-critic.json (`rung=image-critic:<model>`, model-ladder
 // R9), the box set's pictures (A75) put at its channel root under the names their consults give, and each case sent to
 // the critic as the director's own look consult, one message each, at each of eval.json's repeats; its answer read by

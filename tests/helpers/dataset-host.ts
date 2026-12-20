@@ -1,4 +1,4 @@
-// The twin's dataset host (docs/plans/model-training-team.md A31, R20; D307 in docs/plans/debt.md): one table,
+// The twin's dataset host (docs/plans/archive/model-training-team.md A31, R20; D307 in docs/plans/debt.md): one table,
 // `DATASET_HOSTS`, answered two ways — by the one-process runner's fake (tests/helpers/model-training-twin-run.ts
 // `twinDatasets`), and, for the agent suite, by a server on the loopback that answers the requests the real
 // DatasetStager makes (src/daemon/datasets/index.ts): the search (`GET /api/datasets?search=…`), a repository's revision

@@ -1,7 +1,7 @@
 // Which tools an agent is offered, checked once at launch before any container
 // starts (docs/plans/archive/agent-tools.md R1, R2, R13): the recipe selects by name
 // from its image's manifest and the SDK's common tools; the module tools it is
-// granted are added (docs/plans/extension-modules.md R9 — no grant exists
+// granted are added (docs/plans/archive/extension-modules.md R9 — no grant exists
 // until that plan builds its allow list, so launches pass none today); the
 // channel tools come first on every request. No name may come from two
 // sources, and a recipe never selects a command or network tool from an image.
@@ -112,7 +112,7 @@ function checkClasses(props: {
         props.file,
         'class_forbidden',
         `selects tool "${name}", which ${props.imageSource} declares with class "${tool.class}": a tool that runs a command or reaches a network ` +
-          'is never an image tool; make it a harness plugin module (docs/plans/extension-modules.md R28–R33) and grant it',
+          'is never an image tool; make it a harness plugin module (docs/plans/archive/extension-modules.md R28–R33) and grant it',
       );
     }
   }
@@ -136,7 +136,7 @@ export function resolveTools(props: ResolveToolsProps): ToolSelection {
   for (const name of SELECTABLE_CHANNEL_TOOL_NAMES) declare(name, 'the selectable channel tools (the agent SDK)');
   // Offered by a launch grant, never selected (R29): no image tool may take its name.
   declare(LAUNCH_AGENT_TOOL_NAME, 'the launch tool (a launch grant)');
-  // The decision model's tool (docs/plans/decider-tool.md R10, R11): selected as a common tool is; the recipe parser
+  // The decision model's tool (docs/plans/archive/decider-tool.md R10, R11): selected as a common tool is; the recipe parser
   // already requires its `decisions` beside it.
   declare(DECIDE_TOOL_NAME, 'the decide tool (the agent SDK)');
   for (const tool of props.image.manifest.tools) declare(tool.name, imageSource);

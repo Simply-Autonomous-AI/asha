@@ -1,4 +1,4 @@
-// The coding team's install request (docs/plans/coding-team.md R36, A33's route half): the body is exactly
+// The coding team's install request (docs/plans/archive/coding-team.md R36, A33's route half): the body is exactly
 // {manager, inputs, timeoutMs}; the manager one of npm and pip; the inputs 1 to 64 normalized relative paths, none
 // twice, each a file the manager reads, npm's with a package-lock.json and pip's with a requirements file; the bound
 // the profile's, 1,000 to 1,800,000 ms. The rule is the profile's too (coding-team-profile.test.ts).

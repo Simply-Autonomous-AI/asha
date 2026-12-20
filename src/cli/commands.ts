@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { DaemonDependencies, RunningDaemon, StartDaemonProps } from '../daemon/compose.js';
 import { MODEL_IDLE_UNLOAD_MS, type LifetimeOptions } from '../daemon/lifetime.js';
 import type { Logger } from '../daemon/log.js';
+import { ServiceStarts } from '../daemon/service-starts.js';
 import { portalFolders } from '../daemon/portal/index.js';
 import { timerSchedule } from '../daemon/refusal-log/index.js';
 import { withTimeout } from '../shared/abort.js';
@@ -23,6 +24,7 @@ import {
   workflowStaysLine,
   type WorkflowsResponse,
 } from '../shared/workflow.js';
+import { acceptAllLicencesCommand } from './accept-licences.js';
 import type { OpenAttachment } from './attach.js';
 import { idleAbort, type IdleAbort } from './idle-abort.js';
 import { interactive, type CliInput, type InteractiveSession } from './interactive.js';
@@ -32,6 +34,16 @@ import { listState, resetState } from './state.js';
 import { transcriptCommand } from './transcript.js';
 import { setDataFolderCommand, setFolderCommand, unsetDataFolderCommand, unsetFolderCommand } from './folders.js';
 import { cancelJobCommand, resourcesCommand } from './jobs.js';
+import {
+  installServiceCommand,
+  restartCommand,
+  serviceInstalled,
+  serviceStarting,
+  serviceStatusLines,
+  startService,
+  uninstallServiceCommand,
+} from './service.js';
+import { SUPERVISOR_ENV, type ServiceHost } from './service-job.js';
 import { setTenantCommand, unsetTenantCommand } from './tenants.js';
 import { createVmCommand, resizeVmCommand } from './vm.js';
 import { cloudCommand, loginCommand, logoutCommand } from './login.js';
@@ -54,7 +66,7 @@ import {
   type AttachRequest,
 } from './files.js';
 import { defaultUserOf } from './default-user.js';
-import type { ShutdownSignals } from './signals.js';
+import type { ShutdownSignal, ShutdownSignals } from './signals.js';
 import {
   AGENT_CHAT_TIMEOUT_MS,
   userIdProblem,
@@ -74,6 +86,7 @@ import {
   type WatchEvent,
   rungsProblem,
   type LaunchRungs,
+  type AppOpenResponse,
   type AppsResponse,
 } from '../shared/protocol.js';
 import { APP_SLUG_PATTERN } from '../shared/modules.js';
@@ -172,6 +185,8 @@ export interface CliContext {
   readonly pathExists: (path: string) => Promise<boolean>;
   /** How `--portal` opens the page (docs/plans/archive/portal.md R1). */
   readonly portal: PortalOpener;
+  /** launchd, sudo and the user, for the optional service (docs/plans/archive/persistent-macos.md R7). */
+  readonly service: ServiceHost;
 }
 
 /** `--portal`'s two effects on the machine, injected so each is testable. */
@@ -263,15 +278,26 @@ usage:
                    command here, a live picture of a channel's agents, and
                    their telemetry; user= says who you are there
   asha --app <application> [user=<id>]
-                   open an application, a page of its own for one team (e.g.
-                   image-generation), in your browser; user= says who you are
-                   there
+                   open an application, a page of its own for one team, in
+                   your browser; <application> is its name (one the daemon
+                   does not serve is answered with the ones it does); user=
+                   says who you are there, except for an application with an
+                   API, which always uses this Mac's account
   asha --start     start the daemon in the background if it is not running,
                    and print its pid and version; opens nothing (after an
                    update: asha --stop, update, then asha --start)
   asha --server    run the harness daemon in the foreground
   asha --status    report whether the daemon is running, and its agents
   asha --stop      stop the daemon and every agent it runs
+  asha --install-service
+                   start the daemon by itself whenever this Mac starts, with
+                   no one logged in, and again if it fails (with FileVault on,
+                   once the disk is unlocked); macOS asks for an administrator
+                   password
+  asha --uninstall-service
+                   undo --install-service, and stop the daemon
+  asha --restart   with the service installed, stop the daemon and start it
+                   again, on the new version after brew upgrade asha
   asha --stop channel=<channel>
                    stop one channel's agents, then every model server no
                    agent still needs; the daemon keeps running
@@ -289,10 +315,11 @@ usage:
                    remove every note one team keeps, listed first and
                    confirmed as all is
   asha --reset-state channel=<channel> [name=<name> [team=<team>]] user=<id> [--yes]
-                   erase one user's saved memory from the agents named, and
-                   their lines from the channel's transcript; without name=,
-                   their notes in every team too; files and boards are
-                   shared by every user and are kept
+                   erase one user's saved memory, and their files in a saved
+                   workspace whose image can erase them, from the agents
+                   named, and their lines from the channel's transcript;
+                   without name=, their notes in every team too; files and
+                   boards are shared by every user and are kept
   asha --notes team=<team> [kind=<kind>] [channel=<channel> user=<id>]
                    print a team's notes, newest first: what it learned on
                    this server and what each user prefers; kind= one kind,
@@ -415,6 +442,12 @@ usage:
                    a new local key for your tools (key), what it is paired
                    with (status), or unpair it here and in the cloud
                    (forget). It never starts the daemon
+  asha --accept-all-licenses
+                   by itself: agree, launching nothing, to every model licence
+                   and pack notice this home has not agreed to, print them, and
+                   save the yes as a launch's is (so the website's Chat and
+                   every team then start without asking); says so when none
+                   is outstanding. Needs no daemon
   asha --help      this text
 
   --verbose        with any command: also print progress on stderr (the
@@ -423,14 +456,15 @@ usage:
                    status, the daemon starting on its own) and the models'
                    output as they generate it
   --accept-all-licenses
-                   with a message, --interactive, --launch or --run-workflow:
-                   agree, without being asked, to the model licences and pack
-                   notices a launch is refused for. Without it, a launch in a
-                   home that has not agreed to them lists them on stderr and
-                   asks you to type yes at a terminal (the portal asks in a
-                   dialog); off a terminal it fails. A yes is saved: a licence
-                   or notice is asked again only when added or changed, at the
-                   first launch that uses it. --yes never agrees
+                   with a message, --interactive, --launch or --run-workflow
+                   (by itself it is the command above): agree, without being
+                   asked, to the model licences and pack notices a launch is
+                   refused for. Without it, a launch in a home that has not
+                   agreed to them lists them on stderr and asks you to type
+                   yes at a terminal (the portal asks in a dialog); off a
+                   terminal it fails. A yes is saved: a licence or notice is
+                   asked again only when added or changed, at the first
+                   launch that uses it. --yes never agrees
 
 asha prints only each command's output on stdout; errors (✗) and warnings (⚠)
 always go to stderr. The daemon starts on its own when a message,
@@ -457,7 +491,7 @@ export type Ctx = CliContext & {
   readonly signal: AbortSignal;
   /**
    * `--accept-all-licenses` was given: a launch refused for licences not agreed agrees without asking
-   * (docs/plans/licence-agreement.md R6). Read on such a refusal alone, so it changes nothing on any other command.
+   * (docs/plans/archive/licence-agreement.md R6). Read on such a refusal alone, so it changes nothing on any other command.
    */
   readonly acceptAllLicenses: boolean;
 };
@@ -494,6 +528,9 @@ const MODES = [
   '--start',
   '--status',
   '--stop',
+  '--install-service',
+  '--uninstall-service',
+  '--restart',
   '--help',
   '--list-state',
   '--reset-state',
@@ -562,7 +599,7 @@ export async function runCli(rawArgv: readonly string[], cliContext: CliContext)
   if (argv.includes('--interactive')) return runInteractive(ctx, argv);
   if (argv[0] === '--launch') return runLaunch(ctx, argv.slice(1));
   if (argv[0] === '--run-workflow') return runWorkflowCommand(ctx, argv.slice(1));
-  // Extension modules (docs/plans/extension-modules.md R4, R24, R28), and --reset-state: one flag, args untouched.
+  // Extension modules (docs/plans/archive/extension-modules.md R4, R24, R28), and --reset-state: one flag, args untouched.
   const simple = SIMPLE_COMMANDS[argv[0] ?? ''];
   if (simple !== undefined) return simple(ctx, argv.slice(1));
   if (argv[0] === '--portal') return runPortal(ctx, argv.slice(1));
@@ -620,6 +657,9 @@ const SIMPLE_COMMANDS: Readonly<Record<string, (ctx: Ctx, args: readonly string[
   '--logout': logoutCommand,
   '--cloud': cloudCommand,
   '--connector': connectorCommand,
+  '--install-service': installServiceCommand,
+  '--uninstall-service': uninstallServiceCommand,
+  '--restart': restartCommand,
 };
 
 /** runCli's --interactive: a session's user=, else the login name's default (cli-interactive R16). */
@@ -805,7 +845,11 @@ async function runPortal(ctx: Ctx, argv: readonly string[]): Promise<number> {
   return user === undefined ? EXIT.failed : portal(ctx, user);
 }
 
-/** runCli's --app <slug> [user=<id>] (docs/plans/applications.md R57): the slug and user= checked, as --portal's. */
+/**
+ * runCli's --app <slug> [user=<id>] (docs/plans/archive/applications.md R57): the slug and user= checked, as --portal's.
+ * The login name's default user is not settled here: whether the application takes one is known only once the daemon
+ * has listed it ({@link openApp}).
+ */
 async function runApp(ctx: Ctx, argv: readonly string[]): Promise<number> {
   const [slug, ...rest] = argv;
   const values = parseKeyValues(rest, ['user']);
@@ -822,8 +866,7 @@ async function runApp(ctx: Ctx, argv: readonly string[]): Promise<number> {
     }
     return openApp(ctx, slug, given);
   }
-  const user = defaultUser(ctx);
-  return user === undefined ? EXIT.failed : openApp(ctx, slug, user);
+  return openApp(ctx, slug, undefined);
 }
 
 /** runCli's --stop channel=<name> (portal-demo-stop R4): one channel's agents, the daemon left running. */
@@ -850,6 +893,9 @@ async function runWatch(ctx: Ctx, argv: readonly string[]): Promise<number> {
 /** runCli's fallback: message=…, attaching file= strictly (agent-files R1, R2), the default user applied here
  * alone since parseMessageArgs stays pure (cli-interactive R16). */
 async function runMessage(ctx: Ctx, argv: readonly string[]): Promise<number> {
+  // `--accept-all-licenses` with nothing else on the line (`--verbose` aside) is a command of its own: it agrees to every
+  // licence and notice outstanding, never the usage (the owner's report of 2026-12-19, policy R282).
+  if (argv.length === 0 && ctx.acceptAllLicenses) return acceptAllLicencesCommand(ctx);
   const parsed = parseMessageArgs(argv);
   if (typeof parsed === 'string') {
     ctx.stderr(`${parsed}\n\n${USAGE}`);
@@ -1068,7 +1114,7 @@ export function parseInteractiveArgs(argv: readonly string[]): InteractiveSessio
 }
 
 /**
- * `rung=<ladder>:<model>` values as a launch's rungs (docs/plans/model-ladder.md R9): each ladder at most once, or the
+ * `rung=<ladder>:<model>` values as a launch's rungs (docs/plans/archive/model-ladder.md R9): each ladder at most once, or the
  * usage error naming what is wrong.
  */
 function rungsFrom(
@@ -1202,8 +1248,70 @@ export function lifetimeFrom(env: NodeJS.ProcessEnv, running: (pid: number) => b
   };
 }
 
+/**
+ * The exit code of a server that `asha --restart` stopped (docs/plans/archive/persistent-macos.md R13, R19): launchd starts a
+ * job again after any code but 0. sysexits.h's EX_TEMPFAIL; nothing else exits with it.
+ */
+const RESTART_EXIT = 75;
+
 async function server(ctx: Ctx): Promise<number> {
   const paths = harnessPaths(ctx.env);
+  const startedBy = ctx.env[SUPERVISOR_ENV];
+  return startedBy === undefined ? serve(ctx, paths) : serveUnderLaunchd(ctx, paths, startedBy);
+}
+
+/**
+ * `--server` started by launchd (persistent-macos R12, R13, R19): a crash loop ended by an exit 0, which launchd leaves
+ * alone; SIGUSR2 a stop that exits 75, which it starts again. A stop that was asked for exits so even when its clean-up
+ * failed, or launchd would undo the stop; the daemon has logged that failure (daemon.stop_failed).
+ */
+async function serveUnderLaunchd(ctx: Ctx, paths: HarnessPaths, startedBy: string): Promise<number> {
+  const starts = new ServiceStarts({ paths, logger: ctx.createLogger(paths), now: ctx.now });
+  if ((await starts.begin()) === 'gave_up') return EXIT.ok;
+  // The first request decides: a restart asked of a server already stopping does not bring it back.
+  let first: 'stop' | 'restart' | undefined;
+  let up: Promise<void> | undefined;
+  const code = await serve(ctx, paths, {
+    startedBy,
+    up: () => {
+      up = starts.up();
+    },
+    asked: (what) => {
+      first ??= what;
+    },
+  });
+  await up;
+  // A start that failed by itself, never asked to stop, keeps its place in the count.
+  if (code !== EXIT.ok) return code;
+  await starts.asked();
+  return first === 'restart' ? RESTART_EXIT : EXIT.ok;
+}
+
+/** What launchd's server does besides (serveUnderLaunchd). */
+interface UnderLaunchd {
+  readonly startedBy: string;
+  /** The daemon answers. Not waited for: the stop's outcome must be listened to from its start. */
+  readonly up: () => void;
+  /** A signal asked it to stop, or to stop and be started again. */
+  readonly asked: (what: 'stop' | 'restart') => void;
+}
+
+/** The shutdown signals listened to from now on, those that come before `listener` is given kept for it. */
+function keptSignals(ctx: Ctx): (listener: (signal: ShutdownSignal) => void) => void {
+  const kept: ShutdownSignal[] = [];
+  let deliver = (signal: ShutdownSignal): void => {
+    kept.push(signal);
+  };
+  ctx.shutdownSignals((signal) => {
+    deliver(signal);
+  });
+  return (listener) => {
+    deliver = listener;
+    kept.splice(0).forEach(listener);
+  };
+}
+
+async function serve(ctx: Ctx, paths: HarnessPaths, launchd?: UnderLaunchd): Promise<number> {
   // Read before anything starts: a lifetime the environment gets wrong fails the start, naming it (R4, R6).
   let lifetime: LifetimeOptions;
   try {
@@ -1214,6 +1322,9 @@ async function server(ctx: Ctx): Promise<number> {
     return EXIT.failed;
   }
   const logger = ctx.createLogger(paths);
+  // Under launchd a signal is taken from before the start: daemon.json names the daemon before startDaemon returns, and
+  // a SIGTERM with no handler then would end the process as a crash, which launchd starts again.
+  const signals = launchd === undefined ? undefined : keptSignals(ctx);
   const daemon = await ctx.startDaemon({
     paths,
     root: ctx.root,
@@ -1229,6 +1340,7 @@ async function server(ctx: Ctx): Promise<number> {
     // The portal's page, read at start from this installation (docs/plans/archive/portal.md R2).
     portal: portalFolders(ctx.root),
     lifetime,
+    ...(launchd === undefined ? {} : { startedBy: launchd.startedBy }),
   });
   ctx.stdout(
     `asha ${ctx.version} serving on 127.0.0.1:${String(daemon.port)} (pid ${String(ctx.pid)}); home ${paths.home}\n`,
@@ -1236,13 +1348,23 @@ async function server(ctx: Ctx): Promise<number> {
   // The handlers stay installed until the process exits. Every signal goes to the daemon's one stop trigger
   // (docs/plans/archive/portal.md R14), as the portal's POST /v1/stop does: the first starts the stop; any later one — a second
   // Ctrl-C, a shutdown during `asha --stop`, the terminal closing, a stop the page began — is logged and changes nothing.
-  ctx.shutdownSignals((signal) => {
+  (signals ?? ctx.shutdownSignals)((signal) => {
+    launchd?.asked('stop');
     daemon.requestStop({ source: 'signal', signal });
   });
+  if (launchd !== undefined) {
+    ctx.service.restartSignal(() => {
+      launchd.asked('restart');
+      daemon.requestStop({ source: 'signal', signal: 'SIGUSR2' });
+    });
+    launchd.up();
+  }
   // Settles when the stop settles, whoever began it: --server then exits 0, or with the stop's failure. Either way the
   // process must then end by itself; one still held past the bound logs what holds it and exits (exit-hold.ts).
   try {
     await daemon.stopped;
+  } catch (error) {
+    if (launchd === undefined) throw error;
   } finally {
     ctx.exitWhenHeld(logger);
   }
@@ -1258,25 +1380,90 @@ async function server(ctx: Ctx): Promise<number> {
 async function portal(ctx: Ctx, user: string): Promise<number> {
   const daemon = await runningDaemon(ctx);
   if (daemon === undefined) return EXIT.failed;
-  return openForwarded(ctx, daemon, { path: '/', user, title: 'asha portal', label: 'portal' });
+  return openForwarded(ctx, daemon, {
+    path: '/',
+    fragment: { c: daemon.credential, u: user },
+    title: 'asha portal',
+    label: 'portal',
+  });
 }
 
 /**
- * `asha --app <slug>` (docs/plans/applications.md R57): the daemon found or started as --portal finds it, its
- * applications read from `GET /v1/apps` (bounded as the workflows listing is), a slug it does not serve refused naming
- * those it does; then opened as the portal is, at `/apps/<slug>/`, through the same forwarding file.
+ * `asha --app <slug>` (docs/plans/archive/applications.md R57; docs/plans/chat.md R3, R4): the daemon found or started
+ * as --portal finds it, its applications read from `GET /v1/apps` (bounded as the workflows listing is), a slug it does
+ * not serve refused naming those it does; then a one-time opening code asked of `POST /v1/apps/open` with the daemon's
+ * key, and the page opened at `/apps/<slug>/` through the same forwarding file with that code in its fragment and
+ * nothing else: the page trades it for a key of its own and never holds the daemon's. An application with an API always
+ * uses this Mac's account, so `user=` for it is refused (exit 2) and none is sent, the login name settling nothing
+ * here: a login name that gives no user ID is the daemon's refusal to word, which names it and does not offer `user=`.
+ * Any other application is asked for `given` or, without it, the login name's default user (settled here, once it is
+ * known to be wanted, with its note or its refusal).
  */
-async function openApp(ctx: Ctx, slug: string, user: string): Promise<number> {
+async function openApp(ctx: Ctx, slug: string, given: string | undefined): Promise<number> {
   const daemon = await runningDaemon(ctx);
   if (daemon === undefined) return EXIT.failed;
   const listing = await appsListing(ctx, daemon);
   if (typeof listing === 'number') return listing;
-  if (!listing.apps.some((a) => a.slug === slug)) {
+  const app = listing.apps.find((a) => a.slug === slug);
+  if (app === undefined) {
     const known = listing.apps.map((a) => a.slug).join(', ');
     ctx.stderr(`✗ no application named ${slug}: the daemon serves ${known === '' ? 'none' : known}\n`);
     return EXIT.failed;
   }
-  return openForwarded(ctx, daemon, { path: `/apps/${slug}/`, user, title: 'asha app', label: 'app' });
+  if (app.api !== undefined && given !== undefined) {
+    ctx.stderr(`✗ ${app.title} always uses this Mac's account; leave out user=\n`);
+    return EXIT.usage;
+  }
+  const user = app.api === undefined ? (given ?? defaultUser(ctx)) : undefined;
+  if (app.api === undefined && user === undefined) return EXIT.failed;
+  const code = await openingCode(ctx, daemon, user === undefined ? { app: slug } : { app: slug, user });
+  if (typeof code === 'number') return code;
+  return openForwarded(ctx, daemon, {
+    path: `/apps/${slug}/`,
+    fragment: { o: code },
+    title: 'asha app',
+    label: 'app',
+  });
+}
+
+/** An opening code as the daemon makes it: 64 lowercase hex characters (R3). */
+const OPENING_CODE = /^[0-9a-f]{64}$/;
+
+/**
+ * The one-time opening code `POST /v1/apps/open` gives for `request`, with the daemon's key as the bearer, bounded as
+ * the listing is; or the exit code once a failure is printed. The code is never printed or logged here.
+ */
+async function openingCode(
+  ctx: Ctx,
+  daemon: FoundDaemon,
+  request: { readonly app: string; readonly user?: string },
+): Promise<string | number> {
+  const signal = withTimeout(ctx.timing.streamIdleMs, ctx.signal);
+  try {
+    const response = await ctx.fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.appsOpen}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${daemon.credential}`, 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+    });
+    if (!response.ok) {
+      ctx.stderr(daemonRefusedLine('refused the application opening', response.status, await response.text()));
+      return EXIT.failed;
+    }
+    const { code } = (await response.json()) as Partial<AppOpenResponse>;
+    if (typeof code !== 'string' || !OPENING_CODE.test(code)) {
+      ctx.stderr(`✗ the daemon did not answer an opening code for ${request.app}\n`);
+      return EXIT.failed;
+    }
+    return code;
+  } catch (error) {
+    if (ctx.signal.aborted) return EXIT.interrupted;
+    if (signal.aborted) {
+      ctx.stderr(`✗ the application opening: no answer in ${String(ctx.timing.streamIdleMs)} ms\n`);
+      return EXIT.failed;
+    }
+    throw error;
+  }
 }
 
 /** The daemon's applications (R58), bounded by the stream idle bound; or the exit code once a failure is printed. */
@@ -1304,16 +1491,22 @@ async function appsListing(ctx: Ctx, daemon: FoundDaemon): Promise<AppsResponse 
 
 /**
  * The forwarding page written to ASHA_HOME/portal.html, `0600`, sending the browser to `page.path` on the daemon with
- * the credential and the user ID in the fragment; then `open` on it, bounded by PORTAL_OPEN_MS; `<label>: <address>`
- * printed once it opened, else the ✗ line naming the file.
+ * `page.fragment`'s fields in the fragment (the portal's: the credential and the user ID; an application's: its opening
+ * code alone); then `open` on it, bounded by PORTAL_OPEN_MS; `<label>: <address>` printed once it opened, else the ✗
+ * line naming the file.
  */
 async function openForwarded(
   ctx: Ctx,
   daemon: FoundDaemon,
-  page: { readonly path: string; readonly user: string; readonly title: string; readonly label: string },
+  page: {
+    readonly path: string;
+    readonly fragment: Readonly<Record<string, string>>;
+    readonly title: string;
+    readonly label: string;
+  },
 ): Promise<number> {
   const { portalFile } = harnessPaths(ctx.env);
-  const fragment = new URLSearchParams({ c: daemon.credential, u: page.user }).toString();
+  const fragment = new URLSearchParams(page.fragment).toString();
   const address = `http://127.0.0.1:${String(daemon.port)}${page.path}`;
   const target = JSON.stringify(`${address}#${fragment}`);
   await ctx.portal.writeFile(
@@ -1364,7 +1557,7 @@ async function runStart(ctx: Ctx, args: readonly string[]): Promise<number> {
  * line, naming the log, and exit 1.
  */
 async function start(ctx: Ctx): Promise<number> {
-  const daemon = await runningDaemon(ctx);
+  const daemon = await runningDaemon(ctx, true);
   if (daemon === undefined) return EXIT.failed;
   ctx.stdout(`asha is running (pid ${String(daemon.health.pid)}, version ${daemon.health.version})\n`);
   return EXIT.ok;
@@ -1375,6 +1568,7 @@ async function status(ctx: Ctx): Promise<number> {
   if (found.kind === 'failed') return EXIT.failed;
   if (found.kind === 'absent') {
     ctx.stdout('not running\n');
+    for (const line of await serviceStatusLines(ctx, undefined)) ctx.stdout(`${line}\n`);
     return EXIT.failed;
   }
   // The true state, with "not running"'s exit code: it takes no new work (debt-paydown R16).
@@ -1383,15 +1577,27 @@ async function status(ctx: Ctx): Promise<number> {
     return EXIT.failed;
   }
   if (found.kind === 'legacy') throw new Error('findDaemon returned a legacy daemon without stopping');
-  for (const line of statusLines(found.health, found.port)) ctx.stdout(`${line}\n`);
+  for (const line of [...statusLines(found.health, found.port), ...(await serviceStatusLines(ctx, found))])
+    ctx.stdout(`${line}\n`);
   return EXIT.ok;
 }
 
+/** `--stop`: the server stopped and, with the service installed, what starts it again (persistent-macos R3). */
 async function stop(ctx: Ctx): Promise<number> {
+  const code = await stopServer(ctx);
+  if (code === EXIT.ok && (await serviceInstalled(ctx)))
+    ctx.stdout('it stays stopped until asha --start, or until this Mac restarts\n');
+  return code;
+}
+
+export async function stopServer(ctx: Ctx): Promise<number> {
   // A daemon from before credentials is found too: stopping it is how it is replaced.
   const daemon = await findDaemon(ctx, { warnStale: false, stopping: true });
   if (daemon.kind === 'failed') return EXIT.failed;
   if (daemon.kind === 'absent') {
+    const starting = await serviceStarting(ctx);
+    if (starting === 'answers') return stopServer(ctx);
+    if (starting === 'failed') return EXIT.failed;
     ctx.stdout('not running\n');
     return EXIT.ok;
   }
@@ -1710,7 +1916,7 @@ async function channelCandidates(
 }
 
 /**
- * The request as it is sent (docs/plans/team-default-recipient.md R3–R6): `to=everyone` sends it to everyone; a
+ * The request as it is sent (docs/plans/archive/team-default-recipient.md R3–R6): `to=everyone` sends it to everyone; a
  * message that names no addressee — no `to=`, `topic=`, `recipe=` or `conversation=` — goes to the entry member of the
  * one team online on its channel, said with --verbose, or to everyone when no team is online or the team's entry is
  * everyone. More than one team or agent it could mean, or a team whose entry member is not online, refuses it, naming
@@ -2203,7 +2409,7 @@ async function healthLookup(
     ctx.warnedBuilds.add(health.build);
     ctx.stderr(
       `⚠ the running daemon (pid ${String(health.pid)}, started ${health.startedAt}) runs a different build (${health.build}) ` +
-        `than this asha (${ctx.build}), and so do its agents. Run asha --stop to use this build.\n`,
+        `than this asha (${ctx.build}), and so do its agents. Run asha ${health.supervisor === undefined ? '--stop' : '--restart'} to use this build.\n`,
     );
   }
   return { kind: 'running', port: file.port, credential, health };
@@ -2273,7 +2479,7 @@ async function isStoppingDaemon(ctx: Ctx, pid: number): Promise<boolean> {
 }
 
 /** Polls every pollMs until `pid` has exited, up to serverStopMs: whether it did. */
-async function stoppedWithin(ctx: Ctx, pid: number): Promise<boolean> {
+export async function stoppedWithin(ctx: Ctx, pid: number): Promise<boolean> {
   const deadline = ctx.now() + ctx.timing.serverStopMs;
   while (ctx.now() < deadline) {
     if (!ctx.isAlive(pid)) return true;
@@ -2300,13 +2506,17 @@ export async function findDaemonAfterStop(ctx: Ctx, options: FindOptions): Promi
   return { kind: 'failed' };
 }
 
-/** The running daemon, started first if none is; undefined once a failure has been reported. */
-export async function runningDaemon(ctx: Ctx): Promise<FoundDaemon | undefined> {
+/**
+ * The running daemon, started first if none is; undefined once a failure has been reported. With the service installed
+ * launchd starts it, and no command does (docs/plans/archive/persistent-macos.md R4); `asked` is `--start`'s, which may ask for
+ * the administrator password a stopped service needs.
+ */
+export async function runningDaemon(ctx: Ctx, asked = false): Promise<FoundDaemon | undefined> {
   const found = await findDaemonAfterStop(ctx, { warnStale: true, stopping: false });
   if (found.kind === 'running') return found;
   if (found.kind === 'failed' || ctx.signal.aborted) return undefined;
   if (found.kind === 'legacy') throw new Error('findDaemon returned a legacy daemon without stopping');
-  return startServer(ctx);
+  return (await serviceInstalled(ctx)) ? startService(ctx, asked) : startServer(ctx);
 }
 
 /** startServer's one poll: the daemon once running, 'retry' to poll again, or undefined once this has given up. */

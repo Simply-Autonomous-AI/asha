@@ -1,4 +1,4 @@
-// The coding team's install route's work (docs/plans/coding-team.md R36, R35; A33's route half): who may ask, once a
+// The coding team's install route's work (docs/plans/archive/coding-team.md R36, R35; A33's route half): who may ask, once a
 // run, of a pack that lists its registries, with a body naming a manager of the two; the install itself injected.
 
 import { describe, expect, it } from 'vitest';

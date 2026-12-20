@@ -1,4 +1,4 @@
-// A public dataset's licence, read by two members and decided by rule (docs/plans/model-training-team.md R20, R20a,
+// A public dataset's licence, read by two members and decided by rule (docs/plans/archive/model-training-team.md R20, R20a,
 // R28; A18's director half): the eval-builder's reading and the analyst's, each in its answer form, the licence
 // file's text, and the specification's accepted identifiers. The harness records the reading without making it: a
 // dataset is used only when both agree it permits the use, the quoted clause is in the text and the identifier is one

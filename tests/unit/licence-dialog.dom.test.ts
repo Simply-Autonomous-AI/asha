@@ -1,4 +1,4 @@
-// The licence agreement in the page (src/portal/licences.ts; docs/plans/licence-agreement.md R5, A5), against a fake DOM
+// The licence agreement in the page (src/portal/licences.ts; docs/plans/archive/licence-agreement.md R5, A5), against a fake DOM
 // (tests/helpers/fake-dom.ts) and a scripted client (tests/helpers/fake-daemon-client.ts): the dialog — each licence by
 // id with its models and their sources, a link only for an `https:` source, each notice's text in full, all set as
 // text, R2's closing sentence, Agree and launch and Cancel — and the launch view's launch through it: Agree and launch

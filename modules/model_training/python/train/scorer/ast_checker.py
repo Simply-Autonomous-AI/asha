@@ -9,7 +9,7 @@
 # berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py of ShishirPatil/gorilla at commit
 # f7cf7359b7ac615a0b294831c5ba2bc95ee4a000 (sha256 2aae7a68461a8f76c0be3894c8901b66b56967a1989d3ab066051e3fb97f1538,
 # read 2026-11-29), the commit the Pico V3 tools' bfcl_local.py pins (HARNESS_PIN), for the `score` block's
-# `function-calling` accuracy (docs/plans/model-training-team.md R16, R30; Answered 88). The file carries no header of
+# `function-calling` accuracy (docs/plans/archive/model-training-team.md R16, R30; Answered 88). The file carries no header of
 # its own; its repository's LICENSE is the Apache License 2.0, unedited.
 #
 # Changes from the original (the License's section 4(b)), and nothing else: the checker's arithmetic, its messages and

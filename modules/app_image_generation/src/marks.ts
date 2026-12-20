@@ -1,4 +1,4 @@
-// The page's marks (docs/plans/low-text-round.md, P0): the parts of the page's context (dom.ts `PageContext`) that a
+// The page's marks (docs/plans/archive/low-text-round.md, P0): the parts of the page's context (dom.ts `PageContext`) that a
 // view draws a request or a file with — who sent it and when, its file's Download in three forms, the line a failed
 // save or share is said on, and Share outside the viewer. app.ts hands them the host, the conversations this page
 // sent and the viewer's share; a test hands them the reader's offset, so no case depends on the machine's zone.

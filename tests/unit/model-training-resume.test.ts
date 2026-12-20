@@ -1,4 +1,4 @@
-// Resuming an interrupted job after a daemon's stop (docs/plans/model-training-team.md R4; Answered 55): a job's start
+// Resuming an interrupted job after a daemon's stop (docs/plans/archive/model-training-team.md R4; Answered 55): a job's start
 // is a `started` line of the ledger, and a step re-entered after a stop waits on the job its last started line names
 // instead of starting another — a succeeded one taken as it is, an interrupted one started again with `resume` when
 // its command is resumable and afresh otherwise, a refused resume ending the run `stopped: block <name> failed (not

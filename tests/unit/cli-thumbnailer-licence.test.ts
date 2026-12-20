@@ -1,4 +1,4 @@
-// The thumbnail container's notice as the file-storage commands read and write it (docs/plans/licence-agreement.md R11,
+// The thumbnail container's notice as the file-storage commands read and write it (docs/plans/archive/licence-agreement.md R11,
 // A11): the daemon's own check run over the home's agreement file in the CLI's process, the yes appended through the same
 // writer, and an agreement file that does not parse an error and never a yes. The commands that ask it are in
 // cloud-channels-cli.test.ts.
@@ -9,9 +9,10 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { thumbnailerLicence } from '../../src/cli/thumbnailer-licence.js';
+import { agreeToThumbnailer, thumbnailerLicence } from '../../src/cli/thumbnailer-licence.js';
 import type { Ctx } from '../../src/cli/commands.js';
-import { LicenceAgreementInvalid } from '../../src/daemon/licences/index.js';
+import { LicenceAgreementInvalid, LicenceAgreementLocked } from '../../src/daemon/licences/index.js';
+import { EXIT } from '../../src/shared/lines.js';
 import { THUMBNAILER_NOTICE } from '../../src/daemon/licences/thumbnailer.js';
 import { LICENCE_AGREEMENT_FILE, harnessPaths } from '../../src/shared/paths.js';
 import { RecordingLogger } from '../helpers/fakes.js';
@@ -77,5 +78,21 @@ describe("the thumbnail container's notice over the home's agreement file (R11; 
     const w = await world();
     await writeFile(w.file, '{"agreements": 7}');
     await expect(w.licence.outstanding()).rejects.toThrow(LicenceAgreementInvalid);
+  });
+});
+
+describe("the agreement file's lock held by another process for the whole wait (review I-4)", () => {
+  it('is one ✗ line and exit 1, nothing agreed, never a stack', async () => {
+    const said: string[] = [];
+    const ctx = { acceptAllLicenses: true, stderr: (text: string) => said.push(text) } as unknown as Ctx;
+    const licence = {
+      outstanding: () => Promise.resolve(OFFER),
+      agree: () =>
+        Promise.reject(new LicenceAgreementLocked('/path/to/asha-home/licence-agreement.json.lock', 4242, 10_000)),
+    };
+    expect(await agreeToThumbnailer(ctx, licence, () => Promise.resolve(true))).toBe(EXIT.failed);
+    expect(said.at(-1)).toBe(
+      '✗ /path/to/asha-home/licence-agreement.json.lock is held by live process 4242, which is writing the licence agreement; waited 10000 ms for it: nothing was written, run it again\n',
+    );
   });
 });

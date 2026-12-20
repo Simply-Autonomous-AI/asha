@@ -1,4 +1,4 @@
-// The coding team's install's two containers (docs/plans/coding-team.md R36, R10, A33's spec half), over a fake
+// The coding team's install's two containers (docs/plans/archive/coding-team.md R36, R10, A33's spec half), over a fake
 // runtime and fake fetch networks: the inputs read out of the director's container as one-entry tars and refused
 // unless regular files of at most 1 MiB, passed to the fetch container as one tar under their relative paths; the two
 // specs exactly R36's; the argument lists the build notes'; the build only after a fetch that exited 0 in its bound.

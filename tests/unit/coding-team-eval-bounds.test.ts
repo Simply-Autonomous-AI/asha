@@ -1,9 +1,9 @@
-// The bounds the coding team's three studio files on the real pack share with their runner (docs/plans/coding-team.md
+// The bounds the coding team's three studio files on the real pack share with their runner (docs/plans/archive/coding-team.md
 // step 11, R30, R31; tests/agents/coding-team-eval-bounds.ts): one case is its launch, the eval's own 8 h (R27: the
 // pack's director has no clock on the whole run), the CLI's wait and its calls; a suite is its runs' cases; and the runner names each suite's home by the
 // name its test file gives agentSuite, so the model servers it stops after a run are that suite's — that last, a check
 // of the probe's runner evals/probes/coding-team-2026-11-28/studio/lock.sh, is the internal
-// tests/unit/coding-team-eval-bounds-lock.test.ts (the published tree holds no probe; docs/plans/oss-release.md R2, R12).
+// tests/unit/coding-team-eval-bounds-lock.test.ts (the published tree holds no probe; docs/plans/archive/oss-release.md R2, R12).
 import { describe, expect, it } from 'vitest';
 
 import {

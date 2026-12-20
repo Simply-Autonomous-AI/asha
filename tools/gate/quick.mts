@@ -1,4 +1,4 @@
-// `npm run check:quick` (docs/plans/film-crew-v2.md R3, A3): the film crew's default check — its lanes 1 and 2, the
+// `npm run check:quick` (docs/plans/archive/film-crew-v2.md R3, A3): the film crew's default check — its lanes 1 and 2, the
 // unit and contract lane and the mock integration lane — through root.mts's runner within 20 minutes. It names the
 // lanes it runs before it starts; a step that reaches its bound is killed and recorded red, never re-run into a pass.
 

@@ -1,4 +1,4 @@
-"""engine.run over the video_generation pack's six commands, every model faked (docs/plans/video-generation.md R4,
+"""engine.run over the video_generation pack's six commands, every model faked (docs/plans/archive/video-generation.md R4,
 R5, R13–R15, R21, R30, R33; A3, A4, A9, A20, A21, A22).
 
 ``python3 -I -B video-generation-engine.py <the video folder> <work folder>`` — imports ``engine`` (and through it
@@ -194,7 +194,7 @@ def dropped_most(film: Any) -> dict[str, int]:
 
 
 def film_script(call: Any, root: Path, encode: Any, engine: Any, review_module: Any) -> dict[str, Any]:
-    """concat and review on a merge (docs/plans/film-crew.md R21, R22), after the clip team's calls so their order
+    """concat and review on a merge (docs/plans/archive/film-crew.md R21, R22), after the clip team's calls so their order
     stands. The picture items are flat colours that change with the frame — item k's frame t is (10 + 60k, 2t,
     200 - 2t) — so every output frame says which frames made it; a sounded item's sound is one level, left k/4 and
     right -k/4, so every output sample does too. The review's items are textured (the floors refuse a flat picture).
@@ -625,7 +625,7 @@ def film_script(call: Any, root: Path, encode: Any, engine: Any, review_module: 
 
 
 def vace_q8(vace: Any, root: Path) -> dict[str, Any]:
-    """vace.py's Q8_0 experts (docs/plans/video-generation.md R2 and R30's Q8 amendment, step 4's follow-on): its pure
+    """vace.py's Q8_0 experts (docs/plans/archive/video-generation.md R2 and R30's Q8 amendment, step 4's follow-on): its pure
     pieces — the shapes a converter may record read, each recorded tensor put back, a quantized one dequantized first,
     and the refusals — and `vace.load` with torch, diffusers, transformers and gguf faked, so what each expert is
     loaded from and with is recorded: the GGUF read twice (its metadata, then diffusers' `load_gguf_checkpoint`), the
@@ -843,7 +843,7 @@ def body(folder: str, work: str) -> dict[str, Any]:
         for key, value in list(full.items()):
             if isinstance(value, str) and value.startswith("in:"):
                 full[key] = str(call_dir / "in" / "channel" / value[3:])
-            elif isinstance(value, list):  # a `paths` argument (docs/plans/film-crew.md R24b): the daemon gives a list
+            elif isinstance(value, list):  # a `paths` argument (docs/plans/archive/film-crew.md R24b): the daemon gives a list
                 full[key] = [str(call_dir / "in" / "channel" / v[3:]) for v in value]
         before_calls, before_encodes, before_adapters = len(calls), len(fake_av.ENCODES), len(adapter_log)
         ticks = iter(clock or [100.0, 161.7])
@@ -1142,7 +1142,7 @@ def body(folder: str, work: str) -> dict[str, Any]:
                       inputs={"b5.mp4": five_mp4})
     review_two = call("review", {"video": "in:b1.mp4", "segments": 2, "name": "r2", "pipeline": "cpu"},
                       inputs={"b1.mp4": b1_mp4})
-    # R11b (docs/plans/film-crew.md): five figures are cropped, six to an image each — thirty JPEGs — in the order
+    # R11b (docs/plans/archive/film-crew.md): five figures are cropped, six to an image each — thirty JPEGs — in the order
     # located; the longest five-figure line the schema's 160 characters hold is read whole.
     five_figures = "; ".join(f"{kind} f0{k} {100 * k} 100 {100 * k + 150} 600"
                              for k, kind in enumerate(("person", "animal", "person", "person", "animal"), start=1))
@@ -1154,7 +1154,7 @@ def body(folder: str, work: str) -> dict[str, Any]:
         longest_read = "read"
     except ValueError as e:
         longest_read = str(e)
-    # frame (docs/plans/film-crew.md R20): the first and the last frame of the five-segment clip, each PNG compared
+    # frame (docs/plans/archive/film-crew.md R20): the first and the last frame of the five-segment clip, each PNG compared
     # with the decoded frame it names and with its neighbour; then each refusal, with what out holds after it.
     def framed(result: dict[str, Any], video: Path, name: str) -> dict[str, Any]:
         out_dir = Path(result["outDir"])

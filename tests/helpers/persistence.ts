@@ -27,7 +27,7 @@ import {
   tarFile,
   type StateFs,
 } from '../../src/daemon/state/index.js';
-import type { TranscriptArchive } from '../../src/daemon/transcripts/index.js';
+import type { TranscriptArchive, TranscriptSink } from '../../src/daemon/transcripts/index.js';
 import { DaemonTracer } from '../../src/daemon/traces/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import type {
@@ -61,6 +61,7 @@ import type { InstalledModule } from '../../src/daemon/modules/index.js';
 import { TeamNotesStore } from '../../src/daemon/notes/index.js';
 import { TeamNotesService } from '../../src/daemon/notes/service.js';
 import { TEAM_NOTE_SCOPES } from '../../src/shared/notes.js';
+import { redact } from '../../src/daemon/modules/redact.js';
 
 /** The image a persisted memory recipe needs (R1, R12). */
 export const KEEPER_MANIFEST = { tools: [], keepsMemory: true, eraseUser: true, stateSchema: 1 };
@@ -182,7 +183,7 @@ export interface Harness {
   readonly tokens: Map<string, string>;
   /** What each container's connect answered, its welcome's source, by name (docs/plans/archive/team-notes.md R12). */
   readonly welcomes: Map<string, OnlineAgent>;
-  /** Each `bounds` event a container's stream was sent, by container name, in order (docs/plans/film-crew.md R32). */
+  /** Each `bounds` event a container's stream was sent, by container name, in order (docs/plans/archive/film-crew.md R32). */
   readonly boundsHeard: Map<string, SpaceBounds[]>;
   /** Every report to `sink` and `teamSink`: members, phases, announcements (with resumed), resent conversations, launched. */
   readonly reports: string[];
@@ -248,6 +249,12 @@ export interface HarnessOptions {
   readonly runId?: string;
   /** The channels' transcripts the state store lists, resets and erases (docs/plans/archive/inspectable-logs.md R6). */
   readonly transcripts?: TranscriptArchive;
+  /** The users an agent's API calls in flight are for, by its token (chat step 11, R55); none by default. */
+  readonly apiUsers?: (token: string) => readonly string[];
+  /** What the channels write their events to (inspectable-logs R1): a real writer to see what an erase leaves of a restart's lines. */
+  readonly transcript?: TranscriptSink;
+  /** What an erase of a thread asks the applications' remembered prompts and sends to forget (chat step 11, R61). */
+  readonly forgetThread?: NonNullable<AgentSupervisorProps['forgetThread']>;
   /** The prefix of every id the channels mint (`id` by default): a restart's harness gives another, so two runs' ids differ, as the daemon's random ones do. */
   readonly idPrefix?: string;
   /** Modules installed ahead of the run, beside the fixture tool (extension-modules): a recipe may grant them. */
@@ -261,7 +268,7 @@ export interface HarnessOptions {
   readonly jobs?: AgentSupervisorProps['jobs'];
   /** The channels' run models a stop or a reset removes (model-training-team R33); a recorder by default. */
   readonly runModels?: AgentSupervisorProps['runModels'];
-  /** A team's workspace volumes (docs/plans/coding-team.md R8): none wired by default, as before the team. */
+  /** A team's workspace volumes (docs/plans/archive/coding-team.md R8): none wired by default, as before the team. */
   readonly workspaces?: (runtime: FakeRuntime, logger: RecordingLogger) => AgentSupervisorProps['workspaces'];
   /** The colima VM's memory and CPUs a launch's task is fitted to (docs/plans/archive/coding-agent.md R14); 8 GiB and 4 CPUs by default, the most a task may ask. */
   readonly vm?: { readonly memoryGiB: number; readonly cpus: number };
@@ -333,6 +340,8 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     resources: FITS_EVERY_LAUNCH,
     jobs: options.jobs ?? NO_JOBS_TO_RESET,
     runModels: options.runModels ?? new RecordingRunModels(),
+    // No secret is stored in this test's home: the daemon's redaction with none (R192).
+    redacted: (text) => redact(text, []),
     ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces(runtime, logger) }),
     ...(options.installs === undefined ? {} : { installs: options.installs }),
     ...(options.folders === undefined ? {} : { folders: options.folders }),
@@ -349,6 +358,8 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     llamaServerVersion: () =>
       Promise.resolve({ ok: true, line: 'version: 0.7.0 (build 1, commit 0)', version: [0, 7, 0] }),
     ashaHome: home,
+    ...(options.apiUsers === undefined ? {} : { apiUsers: options.apiUsers }),
+    ...(options.forgetThread === undefined ? {} : { forgetThread: options.forgetThread }),
     // The notes routes over the same store, as compose.ts builds them (docs/plans/archive/team-notes.md R4–R7).
     ...(notes === undefined ? {} : { notes: new TeamNotesService({ store: notes, scopes: TEAM_NOTE_SCOPES, logger }) }),
   });
@@ -362,6 +373,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     maxAgentPostsPerConversation: 32,
     users: new MemoryUserLedger(),
     tracer,
+    ...(options.transcript === undefined ? {} : { transcript: options.transcript }),
   });
   const inbox = new Map<string, Delivery[]>();
   const tokens = new Map<string, string>();

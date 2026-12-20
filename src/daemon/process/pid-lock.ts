@@ -1,9 +1,12 @@
 // An exclusive lock file holding its owner's pid. Used for the daemon (one per
 // harness home) and the model cache (one writer). A lock whose owner is dead is
-// cleared and retaken — a crash must not wedge the harness.
+// cleared and retaken — a crash must not wedge the harness. So is one whose
+// owner's pid another process has since been given, as after a power cut and a
+// reboot (docs/plans/archive/persistent-macos.md R14).
 
+import { execFile, type ExecFileException } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { link, open, readFile, rename, unlink } from 'node:fs/promises';
+import { link, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 
 import type { Logger } from '../log.js';
 
@@ -31,6 +34,60 @@ export interface PidLockFs {
   sleep(ms: number): Promise<void>;
   /** The clock the waits are bounded by. */
   now(): number;
+  /** Whether process `pid` started after the file at `path` was written, and so never wrote it (startedAfterWritten). */
+  startedAfter(pid: number, path: string): Promise<boolean>;
+}
+
+/** The bound on `ps`, which answers at once unless the process table is wedged. */
+const PS_TIMEOUT_MS = 2_000;
+/**
+ * A process takes its lock within a second of its start, and a clock set back between the two, likeliest just after a
+ * boot, would make its start look later: only a start this much after the write is another process's.
+ */
+const START_SLACK_MS = 5_000;
+
+type ExecFile = (
+  file: string,
+  args: readonly string[],
+  options: {
+    readonly timeout: number;
+    readonly killSignal: NodeJS.Signals;
+    readonly env: Readonly<Record<string, string>>;
+  },
+  callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+) => unknown;
+
+/**
+ * `startedAfter` from `ps -o lstart=`, read in UTC and the C locale, and the file's modification time. ps gives whole
+ * seconds, rounded down, and START_SLACK_MS is allowed, so a true answer is certain. A process or a file gone by now answers false; any other failure
+ * of ps rejects, so a lock is never cleared on a guess.
+ */
+export function startedAfterWritten(run: ExecFile): PidLockFs['startedAfter'] {
+  return async (pid, path) => {
+    const failed = (reason: string, cause?: unknown): Error =>
+      new Error(`ps -o lstart= -p ${pid.toString()} failed: ${reason}`, { cause });
+    const started = await new Promise<string>((resolve, reject) => {
+      run(
+        '/bin/ps',
+        ['-o', 'lstart=', '-p', pid.toString()],
+        { timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL', env: { LC_ALL: 'C', TZ: 'UTC' } },
+        (error, stdout, stderr) => {
+          if (error === null || (error.code === 1 && stdout === '' && stderr === '')) resolve(stdout.trim());
+          else if (error.killed === true) reject(failed(`timed out after ${PS_TIMEOUT_MS.toString()} ms`, error));
+          else reject(failed(`exit ${String(error.code)} ${stderr.trim()}`, error));
+        },
+      );
+    });
+    if (started === '') return false;
+    const at = Date.parse(`${started} UTC`);
+    if (Number.isNaN(at)) throw failed(`answered ${JSON.stringify(started)}`);
+    try {
+      return at > (await stat(path)).mtimeMs + START_SLACK_MS;
+    } catch (error) {
+      if (errnoOf(error) === 'ENOENT') return false;
+      throw error;
+    }
+  };
 }
 
 const nodePidLockFs: PidLockFs = {
@@ -48,6 +105,7 @@ const nodePidLockFs: PidLockFs = {
   rename: (from, to) => rename(from, to),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => Date.now(),
+  startedAfter: startedAfterWritten(execFile),
 };
 
 export interface PidLockProps {
@@ -75,7 +133,8 @@ const errnoOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoEx
  * The pid is written to a file of our own first and hard-linked to the lock
  * path, which fails with EEXIST if it exists: the lock appears with its pid
  * already in it, so no other taker can read it empty and take it for stale.
- * A stale lock is cleared only while holding the clear-sentinel `<file>.clear`
+ * A holder is live when its pid is, and that process did not start after the
+ * lock was written. A stale lock is cleared only while holding the clear-sentinel `<file>.clear`
  * (debt-paydown R19, D29): inside it, the lock is removed only if it still holds
  * the dead pid read, so two clearers can no longer both remove a lock and both
  * take it. Left open (D29, narrowed): a clearer that dies inside the sentinel,
@@ -102,9 +161,7 @@ export async function acquirePidLock(props: PidLockProps): Promise<() => Promise
         throw error;
       }
       const holder = Number.parseInt(content, 10);
-      if (Number.isInteger(holder) && props.isAlive(holder)) throw new LockHeld(props.file, holder);
-      // Left by a process that died holding it (or, unreadable, by one that died writing it the old way): recoverable by design.
-      props.logger.warn('lock.stale_cleared', { file: props.file, holder });
+      await refuseHeld(fs, props, holder);
       await clearStale({ ...props, fs }, own, content);
     }
     throw new Error(
@@ -113,6 +170,21 @@ export async function acquirePidLock(props: PidLockProps): Promise<() => Promise
   } finally {
     await fs.unlink(own);
   }
+}
+
+/**
+ * Throws LockHeld when `holder` is live and wrote the lock. Else says that the lock is stale: left by a process that died
+ * holding it (or, unreadable, by one that died writing it the old way), or one whose number another process has now.
+ */
+async function refuseHeld(fs: PidLockFs, { file, isAlive, logger }: PidLockProps, holder: number): Promise<void> {
+  if (!Number.isInteger(holder) || !isAlive(holder)) logger.warn('lock.stale_cleared', { file, holder });
+  else if (await holds(fs, holder, file)) throw new LockHeld(file, holder);
+  else logger.warn('lock.stale_cleared', { file, holder, reason: 'pid_reused' });
+}
+
+/** Whether the live process `pid` is the one that wrote `path`, not one given its number since (startedAfterWritten). */
+async function holds(fs: PidLockFs, pid: number, path: string): Promise<boolean> {
+  return !(await fs.startedAfter(pid, path));
 }
 
 /**
@@ -160,7 +232,7 @@ async function acquireSentinel(
     const holding = await readSentinelHolder(fs, sentinel);
     if (holding === undefined) continue;
     const clearer = Number.parseInt(holding, 10);
-    if (Number.isInteger(clearer) && props.isAlive(clearer)) {
+    if (Number.isInteger(clearer) && props.isAlive(clearer) && (await holds(fs, clearer, sentinel))) {
       if (fs.now() >= deadline)
         throw new Error(
           `${sentinel} has been held by live process ${clearer.toString()} for ${SENTINEL_WAIT_MS.toString()} ms`,

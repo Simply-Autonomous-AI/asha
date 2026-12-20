@@ -18,9 +18,88 @@ while [ -L "$script" ]; do
 done
 repo="$(cd "$(dirname "$script")" && pwd)"
 
+# The path that starts this asha again whatever an upgrade does to its files, for `asha --install-service`: this script's,
+# unless what ran it gave a better one (the Homebrew formula's wrapper, whose files move at every version).
+export ASHA_PROGRAM="${ASHA_PROGRAM:-$repo/asha}"
+
+# The server started by launchd (`asha --install-service`, whose job sets ASHA_SUPERVISOR and ASHA_HOME): there is no
+# terminal, so all it prints is appended to its log, and each start is counted before Node runs. launchd starts a job
+# that failed again every 10 s for ever and stops only at an exit 0: the server ends a loop it sees itself
+# (src/daemon/service-starts.ts), and this ends one in which it never ran: no Node or the wrong one, no build or a stale one. A home that is gone
+# wants no server, and has no log to say so in.
+if [ "${1:-}" = "--server" ] && [ -n "${ASHA_SUPERVISOR:-}" ]; then
+  [ -d "$ASHA_HOME" ] || exit 0
+  mkdir -p "$ASHA_HOME/logs"
+  exec >>"$ASHA_HOME/logs/server.log" 2>&1
+  starts="$ASHA_HOME/service-starts"
+  if [ -f "$starts" ] && [ "$(wc -l <"$starts")" -ge 6 ]; then
+    echo "asha: 6 starts in a row failed before the server ran; not starting it again. Once the cause above is fixed: asha --start"
+    mv "$starts" "$ASHA_HOME/service-gave-up"
+    exit 0
+  fi
+  date +%s >>"$starts"
+fi
+
+# The Node this needs: package.json's engines.node, a caret range on one major. tests/unit/node-version.test.ts holds the two
+# together, and the test that runs this script holds the refusal below to it. Checked before anything of the build is read
+# or run: an older Node fails inside the build with errors that name no version, and one pass of `node --version` is all it
+# costs (about 30 ms of an asha start's 160).
+NODE_RANGE='^24.0.0'
+want="${NODE_RANGE#^}"
+want="${want%%.*}"
+hint="brew install node@$want && export PATH=\"\$(brew --prefix node@$want)/bin:\$PATH\""
+node_path="$(command -v node || true)"
+case "$node_path" in
+  */.nvm/*) hint="nvm install $want && nvm use $want" ;;
+esac
+if [ -z "$node_path" ]; then
+  echo "asha: Node.js not found, $NODE_RANGE needed (engines in package.json) — get it with: $hint" >&2
+  exit 1
+fi
+# A node that cannot say its version (a broken shim) is refused below as unknown, never left to end the script unheard.
+found="$(node --version)" || found=''
+found="${found#v}"
+case "${found%%.*}" in
+  '' | *[!0-9]*) major='' ;;
+  *) major="${found%%.*}" ;;
+esac
+if [ "$major" != "$want" ]; then
+  echo "asha: Node.js ${found:-unknown} found, $NODE_RANGE needed (engines in package.json) — get it with: $hint" >&2
+  exit 1
+fi
+
 main="$repo/dist/src/cli/main.js"
 if [ ! -f "$main" ]; then
   echo "asha: not built — run \`npm install && npm run build\` in $repo first" >&2
   exit 1
+fi
+
+# In a git checkout (a release has no .git: Homebrew's files are the tarball's, built where it was cut), dist/ must be what
+# `npm run build` made of the source beside it: a build older than the source meets files it does not read and fails
+# deep inside with a stack (a module.json with a field its parser has not heard of). `npm run build` stamps dist/ with a
+# digest of its inputs when it begins and marks it done when it ends (tools/build-stamp/stamp.mts, which says why a digest of
+# the content and not a timestamp or HEAD: so no correct build is ever refused). The test here is only the cheap half
+# (about 10 ms): a stamp that is missing, unfinished or of a build nobody could judge, or a source file (a name the build
+# reads: .ts, .mts, .mjs, .js, .json, .css, .svg; never a swap file or a note) newer than the stamp, sends the script to
+# node, which compares the digests and refuses only when they differ. Everything else goes straight on.
+if [ -e "$repo/.git" ]; then
+  stamp="$repo/dist/build-stamp.json"
+  build_inputs="src images modules tools/apps tools/agent-packages tools/demos package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.portal.json tsconfig.apps.json"
+  roots=()
+  for input in $build_inputs; do
+    if [ -e "$repo/$input" ]; then roots+=("$repo/$input"); fi
+  done
+  suspect=0
+  # No stamp, no end mark, or a stamp of a build nobody could judge (it says so, once per start, and goes on): node says which.
+  if [ ! -f "$stamp" ] || [ ! -f "$repo/dist/build-done" ] || grep -q '"inputs":null' "$stamp"; then
+    suspect=1
+  elif newer="$(find "${roots[@]}" \( -name node_modules -o -name __pycache__ \) -prune -o -type f \( -name '*.ts' -o -name '*.mts' -o -name '*.mjs' -o -name '*.js' -o -name '*.json' -o -name '*.css' -o -name '*.svg' \) ! -name .DS_Store -newer "$stamp" -print -quit)"; then
+    if [ -n "$newer" ]; then suspect=1; fi
+  else
+    echo "asha: could not look for changes to the source (find failed), going on" >&2
+  fi
+  if [ "$suspect" = 1 ]; then
+    node --experimental-strip-types --disable-warning=ExperimentalWarning "$repo/tools/build-stamp/stamp.mts" check || exit "$?"
+  fi
 fi
 exec node "$main" "$@"

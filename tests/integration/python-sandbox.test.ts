@@ -1,4 +1,4 @@
-// The host environment's App Sandbox, for real (docs/plans/nonneural-3d-modeler.md R7, B6–B7; A7's integration half, macOS
+// The host environment's App Sandbox, for real (docs/plans/archive/nonneural-3d-modeler.md R7, B6–B7; A7's integration half, macOS
 // only): a throwaway venv's bundle built and signed by the real code — the entitlements rendered, `codesign` ad hoc —
 // verifying, and its interpreter, sandboxed, refusing everything outside the entitlements while the work folder stays
 // writable; and a host server in the pack's serve.py shape (the mesh environment's serve.py, kept at
@@ -297,5 +297,5 @@ describe('the App-Sandbox bundle, for real (R7, B6–B7; A7)', () => {
     }
   }, 120_000);
   // The image_generation pack's own serve.py case reads that pack, which the public export leaves out: it is
-  // tests/integration/python-sandbox-tree.test.ts's, an internal twin (docs/plans/oss-release.md R12).
+  // tests/integration/python-sandbox-tree.test.ts's, an internal twin (docs/plans/archive/oss-release.md R12).
 });

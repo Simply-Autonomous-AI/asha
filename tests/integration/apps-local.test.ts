@@ -1,4 +1,4 @@
-// The applications served by a real daemon (docs/plans/applications.md, Version 1, R56, R58, R59; A55): the daemon
+// The applications served by a real daemon (docs/plans/archive/applications.md, Version 1, R56, R58, R59; A55): the daemon
 // started on a fixture tree holding the image-generation application, built, and a tree team named image_generation,
 // with the container runtime, model store and model server faked; no team is launched, so no model loads and no
 // container starts. The launch itself is A43's (injected) and A56's (live).
@@ -11,16 +11,15 @@
 
 import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { RunningDaemon } from '../../src/daemon/compose.js';
-import { bundleIdOf } from '../../src/daemon/apps/index.js';
 import { AppReads, READ_CALL_MS } from '../../src/daemon/cloud/app-reads.js';
 import { AppRequests, type AppAnswer } from '../../src/daemon/cloud/app-requests.js';
 import { DirectUploads, readUpS3 } from '../../src/daemon/cloud/app-uploads-s3.js';
@@ -33,6 +32,7 @@ import { PORTAL_CSP } from '../../src/daemon/portal/index.js';
 import { present } from '../../src/shared/assert-present.js';
 import { LICENCE_AGREEMENT_FILE, harnessPaths } from '../../src/shared/paths.js';
 import { startDaemon } from '../helpers/agreed-daemon.js';
+import { APP_JS, BUNDLE_ID, appsRoot } from '../helpers/apps-root.js';
 import {
   FAKE_VM,
   FIXTURE_RECIPE,
@@ -43,76 +43,12 @@ import {
   REAL_PROCESSES,
   REAL_STATE,
   TEST_LIFETIME,
-  fixtureRoot,
 } from '../helpers/daemon-fakes.js';
 import { ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
 import { portalStub } from '../helpers/portal-folders.js';
 
-const ROOT = join(import.meta.dirname, '..', '..');
-const APP_JS = "import { x } from './kit/x.js';\nexport function mount() { return x; }\n";
-const KIT_JS = 'export const x = 1;\n';
-const APP_CSS = '.asha-app { color: #eef3ff; }\n';
-const SHELL_JS = "import './local-host.js';\n";
-const LOCAL_HOST_JS = 'export const host = 1;\n';
-
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
-}
-
-const FILES = { 'app.css': sha256(APP_CSS), 'app.js': sha256(APP_JS), 'kit/x.js': sha256(KIT_JS) };
-const BUNDLE_ID = bundleIdOf(FILES);
-
-async function put(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
-
-/**
- * The daemon's fixture tree with the tree's own app_image_generation manifest, its bundle built (by hand, as the
- * bundler lays it out: tests/unit/apps-bundle.test.ts holds the bundler to it), the shell's modules, and a team named
- * image_generation of one member on the fixture recipe, so that the application is `ready` with nothing to install.
- */
-async function appsRoot(): Promise<string> {
-  const root = await fixtureRoot();
-  await put(
-    join(root, 'modules', 'app_image_generation', 'module.json'),
-    await readFile(join(ROOT, 'modules', 'app_image_generation', 'module.json'), 'utf8'),
-  );
-  const app = join(root, 'dist', 'apps', 'image-generation');
-  await put(join(app, 'ui', 'app.js'), APP_JS);
-  await put(join(app, 'ui', 'app.css'), APP_CSS);
-  await put(join(app, 'ui', 'kit', 'x.js'), KIT_JS);
-  await put(
-    join(app, 'bundle.json'),
-    JSON.stringify({
-      slug: 'image-generation',
-      version: '0.1.0',
-      contract: { major: 1, minMinor: 0 },
-      entry: 'app.js',
-      id: BUNDLE_ID,
-      files: FILES,
-    }),
-  );
-  await put(
-    join(root, 'dist', 'apps', 'shell.json'),
-    JSON.stringify({ modules: ['src/app-shell/local-host.js', 'src/app-shell/shell.js'] }),
-  );
-  await put(join(root, 'dist', 'apps-build', 'src', 'app-shell', 'shell.js'), SHELL_JS);
-  await put(join(root, 'dist', 'apps-build', 'src', 'app-shell', 'local-host.js'), LOCAL_HOST_JS);
-  await put(
-    join(root, 'teams', 'image_generation', 'team.json'),
-    JSON.stringify({
-      id: 'image_generation',
-      description: 'A fixture team standing in for the image generation pack.',
-      entry: 'director',
-      members: [{ name: 'director', recipe: 'director.json' }],
-    }),
-  );
-  await put(
-    join(root, 'teams', 'image_generation', 'director.json'),
-    JSON.stringify({ ...FIXTURE_RECIPE, id: 'director' }),
-  );
-  return root;
 }
 
 let root: string;
@@ -158,7 +94,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await daemon.stop();
-  // The space asked for with the fixture's recipe staged its image's build context, immutable: removed as the daemon does.
+  // The space made for the application staged its image's build context, immutable: removed as the daemon does.
   await removeStagedTree(home);
   await rm(root, { recursive: true, force: true });
 });
@@ -198,20 +134,22 @@ describe('the applications on a real daemon (R56, R58, R59; A55)', () => {
     const response = await fetch(`${base}/v1/apps`, { headers: authorized() });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { apps: unknown[]; contract: unknown; capabilities: unknown };
-    expect(body.contract).toEqual({ major: 1, minor: 3 });
+    expect(body.contract).toEqual({ major: 1, minor: 6 });
     expect(body.capabilities).toEqual([
+      'api.call',
       'channels.say',
       'channels.watch',
       'files.attach',
       'files.view',
       'licences.agree',
+      'modules.setup',
       'run.launch',
     ]);
     expect(body.apps).toEqual([
       {
         slug: 'image-generation',
         title: 'Image Generation',
-        summary: 'Make a picture from words, or edit one, and watch the team work.',
+        summary: 'Generate images on your own server and see the images you have made before.',
         version: '0.1.0',
         bundle: BUNDLE_ID,
         contract: { major: 1, minMinor: 0 },
@@ -421,49 +359,36 @@ describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
     return hash.digest('hex');
   })();
 
-  /**
-   * The daemon over loopback as the uploads reach it, but for the space: asked for with the fixture's recipe, since no
-   * team is launched here and a space with no agent to read it is refused (an application's run has one).
-   */
+  /** The daemon over loopback as the uploads reach it: no team is launched here, the usual order (R81). */
   const control = (): LoopbackControl =>
-    new LoopbackControl({
-      port: () => daemon.port,
-      credential,
-      fetch: (input: string | URL | Request, init?: RequestInit) => {
-        const url = input instanceof Request ? input.url : input.toString();
-        if (!url.endsWith('/v1/channel/space') || typeof init?.body !== 'string') return globalThis.fetch(input, init);
-        const body = JSON.stringify({ ...(JSON.parse(init.body) as object), recipe: FIXTURE_RECIPE.id });
-        return globalThis.fetch(input, { ...init, body });
-      },
-    });
+    new LoopbackControl({ port: () => daemon.port, credential, fetch: globalThis.fetch });
 
-  /** The file the space holds under `name`, by its sha256 and size, then dropped from the fake volume. */
-  function held(name: string): readonly [number, string] {
-    const volume = present(
-      [...runtime.volumes.entries()].find(([volumeName]) => volumeName.endsWith(`-${CHANNEL_OF_APP}`)),
-      "the application channel's volume",
-    )[1];
-    const [path, entry] = present(
-      [...volume.entries.entries()].find(([each]) => each.endsWith(`/${name}`)),
-      `the uploaded ${name}`,
-    );
-    volume.entries.delete(path);
-    const content = entry.type === 'file' ? entry.content : Buffer.alloc(0);
-    return [content.length, createHash('sha256').update(content).digest('hex')];
+  /** The file the daemon keeps under `name` (R81a), by its sha256 and size, then removed. */
+  async function held(name: string): Promise<readonly [number, string]> {
+    const dir = join(home, 'uploads', CHANNEL_OF_APP);
+    for (const id of await readdir(dir)) {
+      const { files } = JSON.parse(await readFile(join(dir, id, 'upload.json'), 'utf8')) as {
+        files: { name: string }[];
+      };
+      if (files[0]?.name !== name) continue;
+      const content = await readFile(join(dir, id, '0'));
+      await rm(join(dir, id), { recursive: true });
+      return [content.length, createHash('sha256').update(content).digest('hex')];
+    }
+    throw new Error(`no upload of ${name} is kept`);
   }
 
-  it("is taken by the daemon's upload route, streamed, its copy bounded by its size", async () => {
-    const own = control();
-    expect(await own.space(CHANNEL_OF_APP, 30_000)).toEqual({ ok: true });
-    const posted = await own.upload(
+  it("is taken by the daemon's upload route with nobody on the channel, streamed, and kept; no container is asked", async () => {
+    const before = runtime.calls.length;
+    const posted = await control().upload(
       CHANNEL_OF_APP,
       'local-user',
       { name: 'phone.png', size: SIZE, sha256: PICTURE_SHA256, bytes: picture },
       uploadAnswerMs(SIZE),
     );
     expect(posted).toMatchObject({ ok: true });
-    expect(held('phone.png')).toEqual([SIZE, PICTURE_SHA256]);
-    expect(runtime.copyInBounds.at(-1)).toBe(460_000);
+    expect(await held('phone.png')).toEqual([SIZE, PICTURE_SHA256]);
+    expect(runtime.calls.slice(before)).toEqual([]);
   }, 300_000);
 
   it('is fetched whole from the bucket into the spool and posted to the daemon, the spool empty after', async () => {
@@ -526,7 +451,7 @@ describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
     await vi.waitFor(() => {
       expect([readdirSync(spoolDir), uploads.fetching()]).toEqual([[], 0]);
     });
-    expect(held('web.png')).toEqual([SIZE, PICTURE_SHA256]);
+    expect(await held('web.png')).toEqual([SIZE, PICTURE_SHA256]);
     expect(
       logger.entries.filter((each) => each.event === 'cloud.app_upload_s3').map((each) => each.fields['outcome']),
     ).toEqual(['ok']);
@@ -586,7 +511,7 @@ describe('a picture of 200,000,000 bytes (2026-12-07: no largest size)', () => {
 
 const HELD_BIG = 'b'.repeat(32);
 
-// A launch from the website in a home that has not agreed (docs/plans/licence-agreement.md R3; the completion review's
+// A launch from the website in a home that has not agreed (docs/plans/archive/licence-agreement.md R3; the completion review's
 // M2, 2026-12-07): the relay's own `app_req` handler, over its own loopback client, against this daemon's real
 // `POST /v1/apps/run` and supervisor — no link faked — is refused for licences, and nothing starts. The home's
 // agreement is put back byte for byte after.
@@ -605,6 +530,7 @@ describe('a website launch in a home that has not agreed (licence-agreement R3)'
         control: new LoopbackControl({ port: () => daemon.port, credential, fetch: globalThis.fetch }),
         launchOn: () => Promise.resolve(true),
         granted: () => Promise.resolve([]),
+        apiOn: () => false,
       });
       const answers: AppAnswer[] = [];
       await requests.handle(
@@ -619,7 +545,8 @@ describe('a website launch in a home that has not agreed (licence-agreement R3)'
           rid: 'r-1',
           ok: false,
           reason: 'licences',
-          detail: 'Open the application on the server once (asha --app <slug>) and agree to its licences there.',
+          detail:
+            'Its licences are not agreed yet. On the server, run asha --app image-generation once, press Agree there, then start it here again.',
         },
       ]);
       expect(logger.entries).toEqual([

@@ -1,4 +1,4 @@
-// A module call's progress (src/daemon/modules/tool-progress.ts; docs/plans/image-generation.md R25, A20): a host
+// A module call's progress (src/daemon/modules/tool-progress.ts; docs/plans/archive/image-generation.md R25, A20): a host
 // server's step line read — its end only, a progress bar before it allowed, 1 ≤ step ≤ total, the call it names by its
 // tag (or none) — and a call's steps
 // published at most one a second on a fake clock, a step inside the second dropped, none once the call has ended.

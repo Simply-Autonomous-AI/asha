@@ -1,4 +1,4 @@
-// The public export's manifest (docs/plans/oss-release.md R2, A2): every tracked path is in exactly one of its lists
+// The public export's manifest (docs/plans/archive/oss-release.md R2, A2): every tracked path is in exactly one of its lists
 // by its longest matching entry; the records the owner keeps private are excluded; every path R2 names is shipped;
 // and a manifest that breaks either rule is named by the check, path by path.
 

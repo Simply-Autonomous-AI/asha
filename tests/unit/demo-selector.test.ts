@@ -1396,7 +1396,7 @@ describe('the manifest (A8 case 13, first half)', () => {
   });
 });
 
-/** D1, a product-team demo with two suites, its team a pack under modules/ (docs/plans/nonneural-3d-modeler.md R21). */
+/** D1, a product-team demo with two suites, its team a pack under modules/ (docs/plans/archive/nonneural-3d-modeler.md R21). */
 const PRODUCT = {
   pattern: 'D1',
   team: 'maker_pack',
@@ -1406,7 +1406,7 @@ const PRODUCT = {
 };
 
 /**
- * Paths R21 gave the real D1 beside its pack, page and suites until its demo left (docs/plans/nonneural-3d-modeler-removal.md
+ * Paths R21 gave the real D1 beside its pack, page and suites until its demo left (docs/plans/archive/nonneural-3d-modeler-removal.md
  * R8): with no own-path row, each is shared, as is every path outside a demo's pack, page and suites.
  */
 const FORMERLY_OWN = ['harness-images/python-base-3.14/Dockerfile', 'src/daemon/python/server.ts'];
@@ -1481,7 +1481,7 @@ const checked = (root: string, base: string, changed: readonly string[]): Omit<S
   changed,
 });
 
-describe('a product-team demo (docs/plans/nonneural-3d-modeler.md R21)', () => {
+describe('a product-team demo (docs/plans/archive/nonneural-3d-modeler.md R21)', () => {
   /** D1's repository with the green gate's record, built once for this block and copied. */
   let productTemplate: Fixture | undefined;
   beforeAll(() => {

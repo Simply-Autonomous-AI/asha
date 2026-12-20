@@ -446,6 +446,388 @@ describe("a persisted channel's files (R15, A12)", { timeout: 30_000 }, () => {
     ]);
   });
 
+  // Found 2026-12-11 (applications R81a): a launch that failed once its first member's start had filled the space left it
+  // behind, and every later launch was refused files_space_in_use until the daemon restarted.
+  describe('a team launch that failed leaves the next one able to', () => {
+    const PAIR = {
+      ...TEAMS,
+      'teams/kept/team.json': JSON.stringify({
+        id: 'kept',
+        description: 'Keeps its board and files.',
+        persist: ['board', 'files'],
+        entry: 'kim',
+        members: ['kim', 'lee'].map((name) => ({ name, recipe: `${name}.json` })),
+      }),
+      'teams/kept/lee.json': JSON.stringify({ ...KEEPER, id: 'lee', persist: ['workspace'] }),
+      'teams/beside/team.json': JSON.stringify({
+        id: 'beside',
+        description: 'Keeps the same.',
+        persist: ['board', 'files'],
+        entry: 'max',
+        members: [{ name: 'max', recipe: 'max.json' }],
+      }),
+      'teams/beside/max.json': JSON.stringify({ ...KEEPER, id: 'max', persist: ['workspace'] }),
+      'recipes/greeter.json': JSON.stringify(FIXTURE_RECIPE),
+    };
+    const SPACE = 'asha-abcd1234-4567cdef-main';
+
+    /** A home whose channel saved one file, a new run on it with nobody online, and `lee`, the second member, failing. */
+    async function afterRestart(kim: readonly string[] = ['workspace']) {
+      // The earlier run's team of one, so one acknowledgement settles its message.
+      const first = await harness({ root: await persistenceRoot(TEAMS), clock });
+      await first.supervisor.launchTeam('kept', first.main, first.teamSink);
+      const kept = placed(await attached(first, 'saved.txt', 'from the last run\n'));
+      await ackOne(first, 'one');
+      await until(async () => {
+        expect((await first.state.readChannelPointer('main'))?.assets.files).toBeDefined();
+      });
+      await first.supervisor.stopAll('test');
+      const h = await harness({
+        root: await persistenceRoot({
+          ...PAIR,
+          'teams/kept/kim.json': JSON.stringify({ ...KEEPER, id: 'kim', persist: kim }),
+        }),
+        home: first.home,
+        runId: '4567cdef',
+        clock,
+      });
+      const connect = h.runtime.onStart;
+      const launch = (team = 'kept') =>
+        h.supervisor.launchTeam(team, h.main, h.teamSink).then(
+          (agents) => agents.map((agent) => agent.handle),
+          (error: unknown) => error,
+        );
+      const fails = async (): Promise<unknown> => {
+        let started = 0;
+        h.runtime.onStart = (spec) => {
+          started += 1;
+          if (started === 2) h.runtime.exit(spec.name, 1);
+          else connect(spec);
+        };
+        const error = await launch();
+        h.runtime.onStart = connect;
+        return error instanceof TeamLaunchFailed ? error.member : error;
+      };
+      const space = () => h.runtime.volumes.get(SPACE)?.entries;
+      return { h, launch, fails, space, saved: [kept.folder, kept.path.slice('/channel/'.length)] };
+    }
+
+    it('its space goes with it, and the next fills the saved files anew', async () => {
+      const t = await afterRestart();
+      expect(await t.fails()).toBe('lee');
+      expect([t.space(), t.h.files.exists('main'), t.h.supervisor.hasAgentsOn('main')]).toEqual([
+        undefined,
+        false,
+        false,
+      ]);
+      expect(await t.launch()).toEqual(['kim-2', 'lee-1']);
+      expect([...(t.space()?.keys() ?? [])]).toEqual(t.saved);
+    });
+
+    it('so does an empty one an agent of this run left, which it had filled', async () => {
+      const t = await afterRestart();
+      const greeter = await t.h.supervisor.launchNew('greeter', t.h.main, t.h.sink);
+      await t.h.supervisor.stopHandle('main', greeter.handle, 'test');
+      expect(await t.fails()).toBe('lee');
+      expect(t.space()).toBeUndefined();
+      expect(await t.launch()).toEqual(['kim-2', 'lee-1']);
+    });
+
+    it("but never one that held an agent's files: the team is refused, as before, and they are kept", async () => {
+      const t = await afterRestart();
+      const greeter = await t.h.supervisor.launchNew('greeter', t.h.main, t.h.sink);
+      const mine: FakeEntry = { type: 'file', content: Buffer.from('mine'), owner: '1000:1000', mode: 0o644 };
+      present(t.space(), 'the space').set('mine.txt', mine);
+      await t.h.supervisor.stopHandle('main', greeter.handle, 'test');
+      expect(classify(await t.launch())).toBe('files_space_in_use');
+      expect([...(t.space() ?? [])]).toEqual([['mine.txt', mine]]);
+    });
+
+    it('nor while another agent came onto the channel meanwhile, whose space it then is', async () => {
+      const t = await afterRestart();
+      const connect = t.h.runtime.onStart;
+      let started = 0;
+      let greeter: Promise<unknown> | undefined;
+      t.h.runtime.onStart = (spec) => {
+        started += 1;
+        if (started !== 2) {
+          connect(spec);
+          return;
+        }
+        // The greeter comes online as lee's start fails.
+        greeter = t.h.supervisor.launchNew('greeter', t.h.main, t.h.sink).then(() => {
+          t.h.runtime.exit(spec.name, 1);
+        });
+      };
+      expect(await t.launch()).toBeInstanceOf(TeamLaunchFailed);
+      await greeter;
+      expect([...(t.space()?.keys() ?? [])]).toEqual(t.saved);
+    });
+
+    /** The launch, its second member's start given to `meanwhile`, which ends it when done. */
+    async function failsAfter(t: Awaited<ReturnType<typeof afterRestart>>, meanwhile: () => Promise<unknown>) {
+      const connect = t.h.runtime.onStart;
+      let started = 0;
+      const done = Promise.withResolvers<undefined>();
+      t.h.runtime.onStart = (spec) => {
+        started += 1;
+        if (started !== 2) {
+          connect(spec);
+          return;
+        }
+        meanwhile().then(
+          () => {
+            done.resolve(undefined);
+            t.h.runtime.exit(spec.name, 1);
+          },
+          (error: unknown) => {
+            done.reject(error);
+            t.h.runtime.exit(spec.name, 1);
+          },
+        );
+      };
+      const error = await t.launch();
+      t.h.runtime.onStart = connect;
+      await done.promise;
+      expect(error).toBeInstanceOf(TeamLaunchFailed);
+    }
+
+    it("nor one a solo agent wrote to meanwhile, though it has left, or a person's file went into: they are kept", async () => {
+      const solo = await afterRestart();
+      const mine: FakeEntry = { type: 'file', content: Buffer.from('mine'), owner: '1000:1000', mode: 0o644 };
+      await failsAfter(solo, async () => {
+        const greeter = await solo.h.supervisor.launchNew('greeter', solo.h.main, solo.h.sink);
+        present(solo.space(), 'the space').set('mine.txt', mine);
+        await solo.h.supervisor.stopHandle('main', greeter.handle, 'test');
+      });
+      expect([...(solo.space()?.keys() ?? [])]).toEqual([...solo.saved, 'mine.txt']);
+      const sent = await afterRestart();
+      let folder = '';
+      await failsAfter(sent, async () => {
+        ({ folder } = placed(await attached(sent.h, 'new.txt', 'sent to kim\n')));
+      });
+      expect([...(sent.space()?.keys() ?? [])]).toEqual([...sent.saved, folder, `${folder}/new.txt`]);
+      expect(classify(await sent.launch())).toBe('files_space_in_use');
+    });
+
+    it('nor one an agent returned a file from, or a whole team had before its members left', async () => {
+      const t = await afterRestart([]);
+      await failsAfter(t, async () => {
+        const paths = [`/channel/${present(t.saved[1], 'the saved file')}`];
+        const returned = await t.h.files.returnFiles({
+          channel: 'main',
+          user: 'ivy',
+          handle: 'kim-1',
+          conversation: 'c1',
+          paths,
+        });
+        expect(returned.ok).toBe(true);
+      });
+      expect([...(t.space()?.keys() ?? [])]).toEqual(t.saved);
+      const whole = await afterRestart();
+      expect(await whole.launch()).toEqual(['kim-1', 'lee-1']);
+      for (const handle of ['kim-1', 'lee-1']) await whole.h.supervisor.stopHandle('main', handle, 'test');
+      expect(await whole.fails()).toBe('lee');
+      expect([...(whole.space()?.keys() ?? [])]).toEqual(whole.saved);
+    });
+
+    it('a solo agent launched as it goes waits for that, and is given one of its own', async () => {
+      const t = await afterRestart();
+      const gate = Promise.withResolvers<undefined>();
+      const { files, runtime } = t.h;
+      await files.ensure('main', 'an-image');
+      runtime.onListSpace = async () => {
+        await gate.promise;
+        return undefined;
+      };
+      const first = files.usage('main');
+      const removed = files.remove('main');
+      const ensured = files.ensure('main', 'another-image');
+      gate.resolve(undefined);
+      await Promise.all([first, removed]);
+      expect([await ensured, files.exists('main')]).toEqual([SPACE, true]);
+      expect(runtime.calls.filter((call) => /^(create|remove)Volume/.test(call))).toEqual([
+        `createVolume ${SPACE}`,
+        `removeVolume ${SPACE}`,
+        `createVolume ${SPACE}`,
+      ]);
+    });
+
+    it('of two that overlap, the last to fail takes it', async () => {
+      const t = await afterRestart();
+      const connect = t.h.runtime.onStart;
+      const held: string[] = [];
+      t.h.runtime.onStart = (spec) => {
+        if (/-(lee|max)-/.test(spec.name)) held.push(spec.name);
+        else connect(spec);
+      };
+      const first = t.launch();
+      await until(() => {
+        expect(held).toHaveLength(1);
+      });
+      // The second is on its way, with nothing started yet, when the first fails.
+      const gate = Promise.withResolvers<undefined>();
+      const ready = t.h.runtime.readyPorts.length;
+      t.h.runtime.onEnsureReady = () => gate.promise.then(() => undefined);
+      const both = [first, t.launch('beside')];
+      await until(() => {
+        expect(t.h.runtime.readyPorts).toHaveLength(ready + 1);
+      });
+      t.h.runtime.exit(
+        present(
+          held.find((name) => name.includes('-lee-')),
+          'lee',
+        ),
+        1,
+      );
+      await both[0];
+      expect([...(t.space()?.keys() ?? [])]).toEqual(t.saved);
+      gate.resolve(undefined);
+      await until(() => {
+        expect(held).toHaveLength(2);
+      });
+      t.h.runtime.exit(
+        present(
+          held.find((name) => name.includes('-max-')),
+          'max',
+        ),
+        1,
+      );
+      for (const each of await Promise.all(both)) expect(each).toBeInstanceOf(TeamLaunchFailed);
+      expect(t.space()).toBeUndefined();
+    });
+
+    // Docker makes a volume a container names and does not find: a save that read the space after its removal found it
+    // empty, and replaced the saved files with nothing.
+    it('a checkpoint under way as it fails ends before the space goes, what it saves the files as they were', async () => {
+      // kim keeps nothing of its own, so it answers before its team is whole.
+      const t = await afterRestart([]);
+      const gate = Promise.withResolvers<undefined>();
+      const order: string[] = [];
+      const begin = t.h.state.begin.bind(t.h.state);
+      const copyOut = t.h.runtime.copyOut.bind(t.h.runtime);
+      let gated = false;
+      await failsAfter(t, async () => {
+        // Held before it asks for the space's lock, which the removal would otherwise take first.
+        t.h.state.begin = async (dir) => {
+          gated = true;
+          await gate.promise;
+          return begin(dir);
+        };
+        t.h.runtime.copyOut = async (...args) => {
+          const copied = await copyOut(...args);
+          order.push('copied');
+          return copied;
+        };
+        const removeVolume = t.h.runtime.removeVolume.bind(t.h.runtime);
+        t.h.runtime.removeVolume = (volume) => {
+          order.push('removed');
+          return removeVolume(volume);
+        };
+        await ackOne(t.h, 'while lee starts');
+        await until(() => {
+          expect(gated).toBe(true);
+        });
+        setTimeout(() => {
+          gate.resolve(undefined);
+        }, 50);
+      });
+      expect(order).toEqual(['copied', 'removed']);
+      const names = (await saved(t.h)).entries.map((entry) => entry.name);
+      expect(names).toEqual(['channel', ...t.saved.map((name) => `channel/${name}`)]);
+      expect(await t.launch()).toEqual(['kim-2', 'lee-1']);
+      expect([...(t.space()?.keys() ?? [])]).toEqual(t.saved);
+    });
+
+    it('a stop meanwhile saves what is there, before the space goes with it', async () => {
+      const t = await afterRestart();
+      const connect = t.h.runtime.onStart;
+      const starting = Promise.withResolvers<undefined>();
+      t.h.runtime.onStart = (spec) => {
+        if (spec.name.includes('-lee-')) starting.resolve(undefined);
+        else connect(spec);
+      };
+      const launch = t.launch();
+      await starting.promise;
+      const mine: FakeEntry = { type: 'file', content: Buffer.from('mine'), owner: '1000:1000', mode: 0o644 };
+      present(t.space(), 'the space').set('mine.txt', mine);
+      await t.h.supervisor.stopChannel('main', 'cli', () => undefined);
+      expect(await launch).toBeInstanceOf(TeamLaunchFailed);
+      const names = (await saved(t.h)).entries.map((entry) => entry.name);
+      expect(names).toEqual(['channel', ...['mine.txt', ...t.saved].map((name) => `channel/${name}`)]);
+      expect(t.space()).toBeUndefined();
+    });
+
+    it('a read, a save or a fill that waited for the space through its removal is refused, and makes nothing anew', async () => {
+      const t = await afterRestart();
+      const { files, runtime } = t.h;
+      await files.ensure('main', 'an-image');
+      const gate = Promise.withResolvers<undefined>();
+      runtime.onListSpace = async () => {
+        await gate.promise;
+        return undefined;
+      };
+      const first = files.usage('main');
+      const removed = files.remove('main');
+      const { signal } = new AbortController();
+      const waiting = [
+        files.usage('main'),
+        files.saveListing('main', signal),
+        files.snapshot('main', () => () => Promise.resolve('more'), signal),
+        files.readForPlugin('main', '', () => Promise.resolve('more'), signal),
+        files.fillIfEmpty('main', { archive: () => body([]), table: [] }),
+      ];
+      gate.resolve(undefined);
+      await first;
+      await removed;
+      const why = 'the space of channel main was removed';
+      const ends = await Promise.allSettled(waiting as Promise<unknown>[]);
+      expect(ends.map((end) => (end.status === 'fulfilled' ? end.value : (end.reason as Error).message))).toEqual([
+        why,
+        { ok: false, detail: why },
+        { ok: false, detail: why },
+        { ok: false, detail: why },
+        expect.stringContaining(why),
+      ]);
+      expect(runtime.volumes.has(SPACE)).toBe(false);
+    });
+
+    it.each([
+      ['a space the launch makes', false],
+      ['an empty one that was there', true],
+    ])(
+      'when the copy of the saved files into %s fails part way: nothing of it stays, and they are still saved',
+      async (_name, there) => {
+        const t = await afterRestart();
+        if (there) {
+          const greeter = await t.h.supervisor.launchNew('greeter', t.h.main, t.h.sink);
+          await t.h.supervisor.stopHandle('main', greeter.handle, 'test');
+        }
+        const pointer = await t.h.state.readChannelPointer('main');
+        // The first copy of the saved files extracts them, then fails, as one cut short would.
+        let cut = false;
+        t.h.runtime.onCopyIn = async (name, input) => {
+          if (cut || !input.bytes.includes('from the last run')) return undefined;
+          cut = true;
+          await applyTar(t.h.runtime.spaceOf(name), input.bytes);
+          return { kind: 'exited', code: 1, stderr: 'Error: no space left on device' };
+        };
+        expect(classify(await t.launch())).toBe('container_runtime');
+        expect([cut, [...(t.space()?.keys() ?? [])]]).toEqual([true, []]);
+        expect(await t.h.state.readChannelPointer('main')).toEqual(pointer);
+        expect(await t.launch()).toEqual(['kim-1', 'lee-1']);
+        expect([...(t.space()?.keys() ?? [])]).toEqual(t.saved);
+      },
+    );
+
+    it('a space that cannot be removed is logged, and the launch answers its own failure', async () => {
+      const t = await afterRestart();
+      t.h.runtime.removeVolume = () => Promise.reject(new Error('volume is in use'));
+      expect(await t.fails()).toBe('lee');
+      expect(t.h.logger.entries.map((entry) => entry.event)).toContain('files.space_remove_failed');
+    });
+  });
+
   it('a team persisting only the board, launched onto an online channel persisting board and files: persist_mismatch', async () => {
     const h = await harness({ root: await persistenceRoot(TEAMS), clock });
     await h.supervisor.launchTeam('kept', h.main, h.teamSink);
@@ -633,10 +1015,10 @@ describe("a persisted channel's files (R15, A12)", { timeout: 30_000 }, () => {
   });
 });
 
-// docs/plans/film-crew.md R34 (A7, A18): a channel whose team declares an allowance saves its files in increments —
+// docs/plans/archive/film-crew.md R34 (A7, A18): a channel whose team declares an allowance saves its files in increments —
 // only what changed, each file by its own copy without the space's lock, promoted in part at its bound — and is
 // restored in bounded archives with its bounds and returned files. R32a's records persist with it.
-// docs/plans/image-generation.md R39 (the owner, 2026-12-06: the website's past images all said "The server no longer has
+// docs/plans/archive/image-generation.md R39 (the owner, 2026-12-06: the website's past images all said "The server no longer has
 // this picture"): a channel saved whole keeps each returned file's id with its files, so a reply's file downloads again
 // by the same id after a restart — from the saved generation while the channel has no space (files/saved.ts), and
 // from the restored space once its team is launched again. Before, a whole save kept the bytes and not the ids.
@@ -740,6 +1122,13 @@ describe(
         await saved.knows(nobody),
       ]).toEqual([true, true, false]);
       expect(second.files.knows(present(b1, 'b1.png'))).toBe(false);
+      // docs/plans/chat.md step 3: whose channel each is, which holds an application key to its own channel's files.
+      expect([
+        await saved.channelOf(present(b1, 'b1.png')),
+        await saved.channelOf(nobody),
+        await saved.channelOf('not an id'),
+        second.files.channelOf(present(b1, 'b1.png')),
+      ]).toEqual(['main', undefined, undefined, undefined]);
       // The space's own download knows none of them before the team is launched: the saved files are what answers.
       expect(await fetched((id, sink) => second.files.download(id, sink), present(b1, 'b1.png'))).toEqual([
         { ok: false, reason: 'unknown', rule: `no returned file ${String(b1)}` },
@@ -772,6 +1161,12 @@ describe(
         true,
         false,
         false,
+      ]);
+      // docs/plans/chat.md step 3: the live space names the id's channel, and the saved files name none for it.
+      expect([second.files.channelOf(id), await saved.channelOf(id), second.files.channelOf('f'.repeat(32))]).toEqual([
+        'main',
+        undefined,
+        undefined,
       ]);
       expect(failures(second)).toEqual([]);
       await second.supervisor.stopAll('test');
@@ -814,7 +1209,7 @@ describe(
   },
 );
 
-// docs/plans/image-generation.md R40: a team whose team.json says `"evict": "oldest"` puts its channel's space under
+// docs/plans/archive/image-generation.md R40: a team whose team.json says `"evict": "oldest"` puts its channel's space under
 // eviction once it is launched whole; a team that does not, never.
 describe('a team that evicts its oldest files (image-generation R40)', { timeout: 30_000 }, () => {
   it('a whole launch of a team declaring evict asks the file spaces to evict on its channel, once; a team without it never asks', async () => {
@@ -1131,6 +1526,10 @@ describe("the saved files' download refuses what it cannot vouch for (image-gene
     await savedIncrements(gone.state, (offset) => [indexed(offset)]);
     const delta = gone.state.deltaPath(gone.state.channelDir('main'), 1);
     await rm(delta);
+    const goneToo = await store();
+    await savedIncrements(goneToo.state, (offset) => [indexed(offset)]);
+    const lost = goneToo.state.deltaPath(goneToo.state.channelDir('main'), 1);
+    await rm(lost);
     const ended = await store();
     await savedIncrements(ended.state, (offset) => [indexed(offset)]);
     const missing = `ENOENT: no such file or directory, open '${delta}'`;
@@ -1138,12 +1537,53 @@ describe("the saved files' download refuses what it cannot vouch for (image-gene
       [absent, undefined, 'b1.png is not in its saved files', []],
       [sized, undefined, 'the file changed since the reply: 7 bytes, not 5000', []],
       [gone, undefined, `its saved files could not be read: ${missing}`, [5_000]],
+      // The read's own failure is said, though its reader has gone too.
+      [
+        goneToo,
+        AbortSignal.abort(new Error('the reader hung up')),
+        `its saved files could not be read: ENOENT: no such file or directory, open '${lost}'`,
+        [5_000],
+      ],
       [ended, AbortSignal.abort(new Error('the reader hung up')), 'the reader ended the download', [5_000]],
     ] as const)
       expect([await fetchedFrom(downloads(s), ID, signal), s.logger.entries.filter((e) => e.level !== 'info')]).toEqual(
         [[refused(rule), begun, Buffer.alloc(0)], [refusedLog(rule)]],
       );
   });
+
+  it.each(['whole', 'increments'])(
+    'saved %s: a reader that hangs up once it was given bytes is logged files.download_ended at info, what it was sent and the size, and no refusal',
+    async (saved) => {
+      const s = await store();
+      if (saved === 'whole')
+        await savedWhole(s.state, 'main', Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]));
+      else await savedIncrements(s.state, (offset) => [indexed(offset)]);
+      const before = s.logger.entries.length;
+      const reader = new AbortController();
+      const sent: number[] = [];
+      const answer = await downloads(s).download(
+        ID,
+        {
+          begin: () => undefined,
+          write: (chunk) => {
+            sent.push(chunk.length);
+            reader.abort(new Error('the reader hung up'));
+            return new Promise<void>(() => undefined);
+          },
+        },
+        reader.signal,
+      );
+      expect(answer).toEqual(refused('the reader ended the download'));
+      expect(sent).toHaveLength(1);
+      expect(s.logger.entries.slice(before)).toEqual([
+        {
+          level: 'info',
+          event: 'files.download_ended',
+          fields: { channel: 'main', name: 'b1.png', sent: sent[0], size: 5_000 },
+        },
+      ]);
+    },
+  );
 
   it("a reader that stalls without closing is ended at the download's bound, the bound its size gives: refused and logged, the bound asked of the record's size (low 6)", async () => {
     const s = await store();
@@ -1175,7 +1615,7 @@ describe("the saved files' download refuses what it cannot vouch for (image-gene
     ]);
   });
 
-  describe('a returned file deleted from the saved state (docs/plans/files-delete-rename.md R17; A10)', () => {
+  describe('a returned file deleted from the saved state (docs/plans/archive/files-delete-rename.md R17; A10)', () => {
     const TAR = Buffer.concat([tarFile('channel/b1.png', BYTES, 1), END]);
     const deletedFile = (s: { state: StateStore }) => join(s.state.channelDir('main'), 'files-deleted.json');
     const ENTRY = { ids: [ID], path: 'b1.png', size: 5_000, sha256: sha(BYTES), at: NOW };
@@ -1355,7 +1795,7 @@ describe("the saved files' download refuses what it cannot vouch for (image-gene
 });
 
 describe(
-  'a channel under an allowance saves its files in increments (docs/plans/film-crew.md R34)',
+  'a channel under an allowance saves its files in increments (docs/plans/archive/film-crew.md R34)',
   { timeout: 30_000 },
   () => {
     const HOLDER = `${VOLUME}-files`;
@@ -2518,396 +2958,398 @@ describe(
   },
 );
 
-// docs/plans/film-crew.md R29a (A7): a team may resume its entry member on launch, by a record only the daemon
+// docs/plans/archive/film-crew.md R29a (A7): a team may resume its entry member on launch, by a record only the daemon
 // writes — in the channel's state directory, on that member's call — and never by anything in the file space.
-describe('a team resumes its entry member on launch (docs/plans/film-crew.md R29a)', { timeout: 30_000 }, () => {
-  const RESUMING = {
-    'teams/crew/team.json': JSON.stringify({
-      id: 'crew',
-      description: 'Makes films.',
-      persist: ['files'],
-      entry: 'lead',
-      resume: { member: 'lead', text: 'continue' },
-      members: [
-        { name: 'lead', recipe: 'lead.json' },
-        { name: 'editor', recipe: 'editor.json' },
-      ],
-    }),
-    'teams/crew/lead.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'lead', messageTimeoutMs: 120_000 }),
-    'teams/crew/editor.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'editor', messageTimeoutMs: 120_000 }),
-  };
-  const recordFile = (h: Harness) => join(h.state.channelDir('main'), 'resume.json');
-  const token = (h: Harness, i: number) => present(h.tokens.get(h.container(i)), `the token of member ${String(i)}`);
-
-  /** The crew online on `main`, and a message from `user` the lead holds: its conversation. */
-  async function working(h: Harness, user: string): Promise<string> {
-    await h.supervisor.launchTeam('crew', h.main, h.teamSink);
-    const before = h.inbox.get(h.container(0))?.length ?? 0;
-    const message = h.input('Make a 1-minute film.', user, 'lead-1');
-    await until(() => {
-      expect(h.inbox.get(h.container(0))).toHaveLength(before + 1);
-    });
-    return message.conversation;
-  }
-
-  const resumedRecords = (h: Harness) => h.logger.entries.filter((e) => e.event === 'team.resumed');
-
-  it("a relaunch after resume(true) in a conversation asked by alice posts exactly one input from alice to the entry member, carrying the record's three redelivered fields, before any other delivery; after resume(false), none", async () => {
-    const root = await persistenceRoot(RESUMING);
-    const first = await harness({ root, clock });
-    const conversation = await working(first, 'alice');
-    await first.supervisor.resume(token(first, 0), { conversation, resume: true });
-    // The daemon's own record, in the channel's state directory: who asked, in which conversation, and when.
-    expect(JSON.parse(await readFile(recordFile(first), 'utf8'))).toEqual({
-      resume: true,
-      user: 'alice',
-      conversation,
-      message: conversation,
-      at: NOW,
-    });
-    await first.supervisor.stopAll('test');
-
-    const second = await harness({ root, home: first.home, runId: '4567cdef', clock, idPrefix: 'second' });
-    await second.supervisor.launchTeam('crew', second.main, second.teamSink);
-    const [lead, editor] = [second.container(0), second.container(1)];
-    await until(() => {
-      expect(second.inbox.get(lead)).toHaveLength(1);
-    });
-    const resumed = present(second.inbox.get(lead)?.[0], "the lead's first delivery").message;
-    expect(resumed).toEqual({
-      id: resumed.id,
-      channel: 'main',
-      conversation: resumed.id,
-      user: 'alice',
-      from: 'alice',
-      to: 'lead-1',
-      kind: 'input',
-      text: 'continue',
-      at: NOW,
-      redelivered: { savedAt: NOW, originalConversation: conversation, originalMessage: conversation },
-    });
-    // A new conversation with the default budget, and the entry member alone.
-    expect([resumed.id === conversation, second.inbox.get(editor)]).toEqual([false, []]);
-    expect(second.main.budgetOfConversation(resumed.conversation)).toEqual({ posts: 32, tokens: null });
-    expect(resumedRecords(second)).toEqual([
-      {
-        level: 'info',
-        event: 'team.resumed',
-        fields: { channel: 'main', team: 'crew', member: 'lead', user: 'alice' },
-      },
-    ]);
-    // It finishes: resume(false), in the conversation it now works in. The next relaunch posts nothing.
-    await second.supervisor.resume(token(second, 0), { conversation: resumed.conversation, resume: false });
-    expect(JSON.parse(await readFile(recordFile(second), 'utf8'))).toEqual({
-      resume: false,
-      user: 'alice',
-      conversation: resumed.conversation,
-      message: resumed.conversation,
-      at: NOW,
-    });
-    await second.supervisor.stopAll('test');
-
-    const third = await harness({ root, home: first.home, runId: '89ab0123', clock, idPrefix: 'third' });
-    await third.supervisor.launchTeam('crew', third.main, third.teamSink);
-    expect([third.inbox.get(third.container(0)), third.inbox.get(third.container(1)), resumedRecords(third)]).toEqual([
-      [],
-      [],
-      [],
-    ]);
-    await third.supervisor.stopAll('test');
-  });
-
-  it('a file named resume.json written into /channel by an agent posts none: it is saved and restored as any file, and no record of the daemon’s says to resume', async () => {
-    const root = await persistenceRoot(RESUMING);
-    const first = await harness({ root, clock });
-    const conversation = await working(first, 'alice');
-    const forged = JSON.stringify({ resume: true, user: 'mallory', conversation, message: conversation, at: NOW });
-    present(first.runtime.volumes.get(VOLUME), 'the main volume').entries.set('resume.json', {
-      type: 'file',
-      content: Buffer.from(forged),
-      owner: '1000:1000',
-      mode: 0o644,
-    });
-    await first.supervisor.stopAll('test');
-    expect((await first.state.readChannelPointer('main'))?.assets.files).toBeDefined();
-    expect(await first.state.readResume('main')).toBeUndefined();
-
-    const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
-    await second.supervisor.launchTeam('crew', second.main, second.teamSink);
-    // The file is back in the space, byte for byte, and nothing was posted for it.
-    const restored = present(second.runtime.volumes.get('asha-abcd1234-4567cdef-main'), 'the restored volume');
-    const file = present(restored.entries.get('resume.json'), 'the restored resume.json');
-    expect(file.type === 'file' ? file.content.toString() : file.type).toBe(forged);
-    expect([second.inbox.get(second.container(0)), resumedRecords(second)]).toEqual([[], []]);
-    await second.supervisor.stopAll('test');
-  });
-
-  it('with a record that says to resume and no saved files to restore, nothing is posted: only a launch that fills the space from a saved generation resumes', async () => {
-    const root = await persistenceRoot(RESUMING);
-    const first = await harness({ root, clock });
-    const conversation = await working(first, 'alice');
-    await first.supervisor.resume(token(first, 0), { conversation, resume: true });
-    // No stop, so no checkpoint: the daemon was killed. Its record survives; no generation was ever promoted.
-    expect(await first.state.readChannelPointer('main')).toBeUndefined();
-    const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
-    await second.supervisor.launchTeam('crew', second.main, second.teamSink);
-    expect([second.inbox.get(second.container(0)), resumedRecords(second)]).toEqual([[], []]);
-    await second.supervisor.stopAll('test');
-    await first.supervisor.stopAll('test');
-  });
-
-  it("is refused from another member's token, in a conversation the caller holds no delivery in, and from a team that declares no resume: each names the rule and writes nothing", async () => {
-    const h = await harness({ root: await persistenceRoot({ ...TEAMS, ...RESUMING }), clock });
-    const conversation = await working(h, 'alice');
-    await expect(h.supervisor.resume(token(h, 1), { conversation, resume: true })).rejects.toStrictEqual(
-      new AgentRequestInvalid(
-        "editor-1 keeps no resume record for channel main: only the member a team's team.json names in resume does",
-      ),
-    );
-    await expect(h.supervisor.resume(token(h, 0), { conversation: 'nope', resume: true })).rejects.toStrictEqual(
-      new AgentRequestInvalid('lead-1 holds no delivery in conversation nope'),
-    );
-    // A conversation the channel holds, in which the lead holds nothing: its delivery acknowledged.
-    h.ack(h.container(0), present(h.inbox.get(h.container(0))?.[0], "the lead's delivery"));
-    await expect(h.supervisor.resume(token(h, 0), { conversation, resume: true })).rejects.toStrictEqual(
-      new AgentRequestInvalid(`lead-1 holds no delivery in conversation ${conversation}`),
-    );
-    expect(await h.state.readResume('main')).toBeUndefined();
-    await h.supervisor.stopAll('test');
-
-    const other = await harness({ root: await persistenceRoot({ ...TEAMS, ...RESUMING }), clock });
-    await other.supervisor.launchTeam('kept', other.main, other.teamSink);
-    const asked = other.input('hello', 'alice', 'kim-1');
-    await until(() => {
-      expect(other.inbox.get(other.container(0))).toHaveLength(1);
-    });
-    await expect(
-      other.supervisor.resume(token(other, 0), { conversation: asked.conversation, resume: true }),
-    ).rejects.toStrictEqual(
-      new AgentRequestInvalid(
-        "kim-1 keeps no resume record for channel main: only the member a team's team.json names in resume does",
-      ),
-    );
-    // Its delivery acknowledged, so the stop has nothing to wait for.
-    other.ack(other.container(0), present(other.inbox.get(other.container(0))?.[0], "kim's delivery"));
-    await other.supervisor.stopAll('test');
-  });
-
-  // The short reviews of 80e54c15: the code review's R1-DESIGN-002, the unit-test review's R1-SEM-008. A persisted
-  // entry member has re-sends; the resume input was queued behind them.
-  it('a persisted entry member is given the resume input first, and its re-sent input after it: before any other message', async () => {
-    const kept = {
-      ...RESUMING,
-      'teams/crew/lead.json': JSON.stringify({ ...KEEPER, id: 'lead', persist: ['workspace'] }),
-    };
-    const root = await persistenceRoot(kept);
-    const first = await harness({ root, clock });
-    await first.supervisor.launchTeam('crew', first.main, first.teamSink);
-    const lead = first.container(0);
-    // One input acknowledged, so the channel's files are saved; a second, from alice, in hand when the daemon dies.
-    first.input('Make a 1-minute film.', 'alice', 'lead-1');
-    await until(() => {
-      expect(first.inbox.get(lead)).toHaveLength(1);
-    });
-    first.ack(lead, present(first.inbox.get(lead)?.[0], 'the first delivery'));
-    await until(async () => {
-      expect((await first.state.readChannelPointer('main'))?.assets.files).toBeDefined();
-    });
-    const working = first.input('Make it two minutes.', 'alice', 'lead-1');
-    await until(() => {
-      expect(first.inbox.get(lead)).toHaveLength(2);
-    });
-    await first.supervisor.resume(token(first, 0), { conversation: working.conversation, resume: true });
-
-    // Killed: no stop. The next daemon restores the files, resumes the lead, and re-sends what it never acknowledged.
-    const second = await harness({ root, home: first.home, runId: '4567cdef', clock, idPrefix: 'second' });
-    await second.supervisor.launchTeam('crew', second.main, second.teamSink);
-    const again = second.container(0);
-    await until(() => {
-      expect(second.inbox.get(again)).toHaveLength(1);
-    });
-    const resumed = present(second.inbox.get(again)?.[0], "the lead's first delivery");
-    expect([resumed.message.text, resumed.message.user, resumed.message.redelivered]).toEqual([
-      'continue',
-      'alice',
-      { savedAt: NOW, originalConversation: working.conversation, originalMessage: working.conversation },
-    ]);
-    // One delivery at a time: the re-sent input comes once the resume input is acknowledged, and nothing before it.
-    second.ack(again, resumed);
-    await until(() => {
-      expect(second.inbox.get(again)).toHaveLength(2);
-    });
-    const resent = present(second.inbox.get(again)?.[1], "the lead's second delivery").message;
-    expect([resent.text, resent.user, resent.redelivered?.originalMessage]).toEqual([
-      'Make it two minutes.',
-      'alice',
-      working.id,
-    ]);
-    second.ack(again, present(second.inbox.get(again)?.[1], "the lead's second delivery"));
-    await second.supervisor.stopAll('test');
-    first.ack(lead, present(first.inbox.get(lead)?.[1], 'the second delivery'));
-    await first.supervisor.stopAll('test');
-  });
-
-  // The short reviews of 80e54c15: the code review's R1-RELIABILITY-001. The record was read after the team was told
-  // launched, so one the store could not read left every member online on a channel that saved nothing.
-  it('a relaunch whose resume record the store cannot read fails before any member starts: nothing online, the saved state as it was', async () => {
-    const root = await persistenceRoot(RESUMING);
-    const first = await harness({ root, clock });
-    const conversation = await working(first, 'alice');
-    await first.supervisor.resume(token(first, 0), { conversation, resume: true });
-    await first.supervisor.stopAll('test');
-    const pointer = await first.state.readChannelPointer('main');
-    await writeFile(recordFile(first), '{"resume":true');
-
-    const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
-    const failed = await second.supervisor.launchTeam('crew', second.main, second.teamSink).catch((e: unknown) => e);
-    expect(failed).toEqual(new StateStoreCorrupt(recordFile(first), 'not JSON (SyntaxError)'));
-    expect([
-      second.runtime.starts,
-      second.supervisor.hasAgentsOn('main'),
-      second.reports.filter((r) => r.startsWith('team')),
-      resumedRecords(second),
-      await second.state.readChannelPointer('main'),
-    ]).toEqual([[], false, [], [], pointer]);
-    // The reset the error names clears it, and the team then launches with nothing to resume.
-    await second.state.reset({ channel: 'main' });
-    await second.supervisor.launchTeam('crew', second.main, second.teamSink);
-    expect([second.inbox.get(second.container(0)), resumedRecords(second)]).toEqual([[], []]);
-    await second.supervisor.stopAll('test');
-  });
-
-  // The unit-test review of c4cbbe21, R1-SEM-002: the record is read before the space is filled. Above, the space does
-  // not exist yet, so nothing is filled under either order; here an agent of this run made it and left it empty, where
-  // "fill, then read" would restore the saved file and then fail, leaving the next launch files_space_in_use.
-  it('a relaunch whose resume record the store cannot read, onto a space this run made and left empty, fills nothing: the space stays empty and its table too', async () => {
-    const root = await persistenceRoot({ ...RESUMING, 'recipes/greeter.json': JSON.stringify(FIXTURE_RECIPE) });
-    const first = await harness({ root, clock });
-    const conversation = await working(first, 'alice');
-    const upload = await first.files.upload({
-      channel: 'main',
-      user: 'alice',
-      body: body([{ name: 'saved.txt', content: Buffer.from('from the last run\n') }]),
-    });
-    if (!upload.ok) throw new Error(upload.detail);
-    expect(first.files.claim('main', upload.answer.upload).ok).toBe(true);
-    first.files.used('main', upload.answer.upload, { user: 'alice', agents: ['lead-1'] });
-    await first.supervisor.resume(token(first, 0), { conversation, resume: true });
-    await first.supervisor.stopAll('test');
-    const pointer = await first.state.readChannelPointer('main');
-    // The saved state holds the space's files: a fill would put saved.txt in the space.
-    expect((await saved(first)).entries.map((e) => e.name.split('/').at(-1))).toContain('saved.txt');
-    await writeFile(recordFile(first), '{"resume":true');
-
-    const second = await harness({ root, home: first.home, runId: '4567cdef', base: 'greet', clock });
-    const greeter = await second.supervisor.launchNew('greeter', second.main, second.sink);
-    await second.supervisor.stopHandle('main', greeter.handle, 'test');
-    const volume = present(
-      second.runtime.volumes.get('asha-abcd1234-4567cdef-main'),
-      'volume asha-abcd1234-4567cdef-main',
-    );
-    expect(snapshotOf(volume)).toEqual([]);
-    const failed = await second.supervisor.launchTeam('crew', second.main, second.teamSink).catch((e: unknown) => e);
-    expect(failed).toEqual(new StateStoreCorrupt(recordFile(first), 'not JSON (SyntaxError)'));
-    expect([
-      snapshotOf(volume),
-      second.files.table('main'),
-      second.supervisor.hasAgentsOn('main'),
-      resumedRecords(second),
-      await second.state.readChannelPointer('main'),
-    ]).toEqual([[], [], false, [], pointer]);
-  });
-
-  // The unit-test review's R1-SEM-009 and the code review's R1-SECURITY-001: the record is the entry member's alone.
-  it("is refused from a member of another team that bears the entry member's name, and from an agent launched alone beside the crew: nothing is written", async () => {
-    const others = {
-      ...RESUMING,
-      'teams/second/team.json': JSON.stringify({
-        id: 'second',
-        description: 'Another team, its entry also named lead.',
+describe(
+  'a team resumes its entry member on launch (docs/plans/archive/film-crew.md R29a)',
+  { timeout: 30_000 },
+  () => {
+    const RESUMING = {
+      'teams/crew/team.json': JSON.stringify({
+        id: 'crew',
+        description: 'Makes films.',
         persist: ['files'],
         entry: 'lead',
-        members: [{ name: 'lead', recipe: 'lead.json' }],
+        resume: { member: 'lead', text: 'continue' },
+        members: [
+          { name: 'lead', recipe: 'lead.json' },
+          { name: 'editor', recipe: 'editor.json' },
+        ],
       }),
-      'teams/second/lead.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'lead', messageTimeoutMs: 120_000 }),
+      'teams/crew/lead.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'lead', messageTimeoutMs: 120_000 }),
+      'teams/crew/editor.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'editor', messageTimeoutMs: 120_000 }),
     };
-    const h = await harness({ root: await persistenceRoot(others), clock });
-    await h.supervisor.launchTeam('crew', h.main, h.teamSink);
-    const [other] = await h.supervisor.launchTeam('second', h.main, h.teamSink);
-    const alone = await h.supervisor.launchNew('greeter', h.main, h.sink);
-    const handles = [present(other, "the second team's lead").handle, alone.handle];
-    expect(handles[0]).toBe('lead-2');
-    for (const [i, handle] of handles.entries()) {
-      const container = h.container(2 + i);
-      const asked = h.input('hello', 'alice', handle);
+    const recordFile = (h: Harness) => join(h.state.channelDir('main'), 'resume.json');
+    const token = (h: Harness, i: number) => present(h.tokens.get(h.container(i)), `the token of member ${String(i)}`);
+
+    /** The crew online on `main`, and a message from `user` the lead holds: its conversation. */
+    async function working(h: Harness, user: string): Promise<string> {
+      await h.supervisor.launchTeam('crew', h.main, h.teamSink);
+      const before = h.inbox.get(h.container(0))?.length ?? 0;
+      const message = h.input('Make a 1-minute film.', user, 'lead-1');
+      await until(() => {
+        expect(h.inbox.get(h.container(0))).toHaveLength(before + 1);
+      });
+      return message.conversation;
+    }
+
+    const resumedRecords = (h: Harness) => h.logger.entries.filter((e) => e.event === 'team.resumed');
+
+    it("a relaunch after resume(true) in a conversation asked by alice posts exactly one input from alice to the entry member, carrying the record's three redelivered fields, before any other delivery; after resume(false), none", async () => {
+      const root = await persistenceRoot(RESUMING);
+      const first = await harness({ root, clock });
+      const conversation = await working(first, 'alice');
+      await first.supervisor.resume(token(first, 0), { conversation, resume: true });
+      // The daemon's own record, in the channel's state directory: who asked, in which conversation, and when.
+      expect(JSON.parse(await readFile(recordFile(first), 'utf8'))).toEqual({
+        resume: true,
+        user: 'alice',
+        conversation,
+        message: conversation,
+        at: NOW,
+      });
+      await first.supervisor.stopAll('test');
+
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock, idPrefix: 'second' });
+      await second.supervisor.launchTeam('crew', second.main, second.teamSink);
+      const [lead, editor] = [second.container(0), second.container(1)];
+      await until(() => {
+        expect(second.inbox.get(lead)).toHaveLength(1);
+      });
+      const resumed = present(second.inbox.get(lead)?.[0], "the lead's first delivery").message;
+      expect(resumed).toEqual({
+        id: resumed.id,
+        channel: 'main',
+        conversation: resumed.id,
+        user: 'alice',
+        from: 'alice',
+        to: 'lead-1',
+        kind: 'input',
+        text: 'continue',
+        at: NOW,
+        redelivered: { savedAt: NOW, originalConversation: conversation, originalMessage: conversation },
+      });
+      // A new conversation with the default budget, and the entry member alone.
+      expect([resumed.id === conversation, second.inbox.get(editor)]).toEqual([false, []]);
+      expect(second.main.budgetOfConversation(resumed.conversation)).toEqual({ posts: 32, tokens: null });
+      expect(resumedRecords(second)).toEqual([
+        {
+          level: 'info',
+          event: 'team.resumed',
+          fields: { channel: 'main', team: 'crew', member: 'lead', user: 'alice' },
+        },
+      ]);
+      // It finishes: resume(false), in the conversation it now works in. The next relaunch posts nothing.
+      await second.supervisor.resume(token(second, 0), { conversation: resumed.conversation, resume: false });
+      expect(JSON.parse(await readFile(recordFile(second), 'utf8'))).toEqual({
+        resume: false,
+        user: 'alice',
+        conversation: resumed.conversation,
+        message: resumed.conversation,
+        at: NOW,
+      });
+      await second.supervisor.stopAll('test');
+
+      const third = await harness({ root, home: first.home, runId: '89ab0123', clock, idPrefix: 'third' });
+      await third.supervisor.launchTeam('crew', third.main, third.teamSink);
+      expect([third.inbox.get(third.container(0)), third.inbox.get(third.container(1)), resumedRecords(third)]).toEqual(
+        [[], [], []],
+      );
+      await third.supervisor.stopAll('test');
+    });
+
+    it('a file named resume.json written into /channel by an agent posts none: it is saved and restored as any file, and no record of the daemon’s says to resume', async () => {
+      const root = await persistenceRoot(RESUMING);
+      const first = await harness({ root, clock });
+      const conversation = await working(first, 'alice');
+      const forged = JSON.stringify({ resume: true, user: 'mallory', conversation, message: conversation, at: NOW });
+      present(first.runtime.volumes.get(VOLUME), 'the main volume').entries.set('resume.json', {
+        type: 'file',
+        content: Buffer.from(forged),
+        owner: '1000:1000',
+        mode: 0o644,
+      });
+      await first.supervisor.stopAll('test');
+      expect((await first.state.readChannelPointer('main'))?.assets.files).toBeDefined();
+      expect(await first.state.readResume('main')).toBeUndefined();
+
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      await second.supervisor.launchTeam('crew', second.main, second.teamSink);
+      // The file is back in the space, byte for byte, and nothing was posted for it.
+      const restored = present(second.runtime.volumes.get('asha-abcd1234-4567cdef-main'), 'the restored volume');
+      const file = present(restored.entries.get('resume.json'), 'the restored resume.json');
+      expect(file.type === 'file' ? file.content.toString() : file.type).toBe(forged);
+      expect([second.inbox.get(second.container(0)), resumedRecords(second)]).toEqual([[], []]);
+      await second.supervisor.stopAll('test');
+    });
+
+    it('with a record that says to resume and no saved files to restore, nothing is posted: only a launch that fills the space from a saved generation resumes', async () => {
+      const root = await persistenceRoot(RESUMING);
+      const first = await harness({ root, clock });
+      const conversation = await working(first, 'alice');
+      await first.supervisor.resume(token(first, 0), { conversation, resume: true });
+      // No stop, so no checkpoint: the daemon was killed. Its record survives; no generation was ever promoted.
+      expect(await first.state.readChannelPointer('main')).toBeUndefined();
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      await second.supervisor.launchTeam('crew', second.main, second.teamSink);
+      expect([second.inbox.get(second.container(0)), resumedRecords(second)]).toEqual([[], []]);
+      await second.supervisor.stopAll('test');
+      await first.supervisor.stopAll('test');
+    });
+
+    it("is refused from another member's token, in a conversation the caller holds no delivery in, and from a team that declares no resume: each names the rule and writes nothing", async () => {
+      const h = await harness({ root: await persistenceRoot({ ...TEAMS, ...RESUMING }), clock });
+      const conversation = await working(h, 'alice');
+      await expect(h.supervisor.resume(token(h, 1), { conversation, resume: true })).rejects.toStrictEqual(
+        new AgentRequestInvalid(
+          "editor-1 keeps no resume record for channel main: only the member a team's team.json names in resume does",
+        ),
+      );
+      await expect(h.supervisor.resume(token(h, 0), { conversation: 'nope', resume: true })).rejects.toStrictEqual(
+        new AgentRequestInvalid('lead-1 holds no delivery in conversation nope'),
+      );
+      // A conversation the channel holds, in which the lead holds nothing: its delivery acknowledged.
+      h.ack(h.container(0), present(h.inbox.get(h.container(0))?.[0], "the lead's delivery"));
+      await expect(h.supervisor.resume(token(h, 0), { conversation, resume: true })).rejects.toStrictEqual(
+        new AgentRequestInvalid(`lead-1 holds no delivery in conversation ${conversation}`),
+      );
+      expect(await h.state.readResume('main')).toBeUndefined();
+      await h.supervisor.stopAll('test');
+
+      const other = await harness({ root: await persistenceRoot({ ...TEAMS, ...RESUMING }), clock });
+      await other.supervisor.launchTeam('kept', other.main, other.teamSink);
+      const asked = other.input('hello', 'alice', 'kim-1');
+      await until(() => {
+        expect(other.inbox.get(other.container(0))).toHaveLength(1);
+      });
+      await expect(
+        other.supervisor.resume(token(other, 0), { conversation: asked.conversation, resume: true }),
+      ).rejects.toStrictEqual(
+        new AgentRequestInvalid(
+          "kim-1 keeps no resume record for channel main: only the member a team's team.json names in resume does",
+        ),
+      );
+      // Its delivery acknowledged, so the stop has nothing to wait for.
+      other.ack(other.container(0), present(other.inbox.get(other.container(0))?.[0], "kim's delivery"));
+      await other.supervisor.stopAll('test');
+    });
+
+    // The short reviews of 80e54c15: the code review's R1-DESIGN-002, the unit-test review's R1-SEM-008. A persisted
+    // entry member has re-sends; the resume input was queued behind them.
+    it('a persisted entry member is given the resume input first, and its re-sent input after it: before any other message', async () => {
+      const kept = {
+        ...RESUMING,
+        'teams/crew/lead.json': JSON.stringify({ ...KEEPER, id: 'lead', persist: ['workspace'] }),
+      };
+      const root = await persistenceRoot(kept);
+      const first = await harness({ root, clock });
+      await first.supervisor.launchTeam('crew', first.main, first.teamSink);
+      const lead = first.container(0);
+      // One input acknowledged, so the channel's files are saved; a second, from alice, in hand when the daemon dies.
+      first.input('Make a 1-minute film.', 'alice', 'lead-1');
+      await until(() => {
+        expect(first.inbox.get(lead)).toHaveLength(1);
+      });
+      first.ack(lead, present(first.inbox.get(lead)?.[0], 'the first delivery'));
+      await until(async () => {
+        expect((await first.state.readChannelPointer('main'))?.assets.files).toBeDefined();
+      });
+      const working = first.input('Make it two minutes.', 'alice', 'lead-1');
+      await until(() => {
+        expect(first.inbox.get(lead)).toHaveLength(2);
+      });
+      await first.supervisor.resume(token(first, 0), { conversation: working.conversation, resume: true });
+
+      // Killed: no stop. The next daemon restores the files, resumes the lead, and re-sends what it never acknowledged.
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock, idPrefix: 'second' });
+      await second.supervisor.launchTeam('crew', second.main, second.teamSink);
+      const again = second.container(0);
+      await until(() => {
+        expect(second.inbox.get(again)).toHaveLength(1);
+      });
+      const resumed = present(second.inbox.get(again)?.[0], "the lead's first delivery");
+      expect([resumed.message.text, resumed.message.user, resumed.message.redelivered]).toEqual([
+        'continue',
+        'alice',
+        { savedAt: NOW, originalConversation: working.conversation, originalMessage: working.conversation },
+      ]);
+      // One delivery at a time: the re-sent input comes once the resume input is acknowledged, and nothing before it.
+      second.ack(again, resumed);
+      await until(() => {
+        expect(second.inbox.get(again)).toHaveLength(2);
+      });
+      const resent = present(second.inbox.get(again)?.[1], "the lead's second delivery").message;
+      expect([resent.text, resent.user, resent.redelivered?.originalMessage]).toEqual([
+        'Make it two minutes.',
+        'alice',
+        working.id,
+      ]);
+      second.ack(again, present(second.inbox.get(again)?.[1], "the lead's second delivery"));
+      await second.supervisor.stopAll('test');
+      first.ack(lead, present(first.inbox.get(lead)?.[1], 'the second delivery'));
+      await first.supervisor.stopAll('test');
+    });
+
+    // The short reviews of 80e54c15: the code review's R1-RELIABILITY-001. The record was read after the team was told
+    // launched, so one the store could not read left every member online on a channel that saved nothing.
+    it('a relaunch whose resume record the store cannot read fails before any member starts: nothing online, the saved state as it was', async () => {
+      const root = await persistenceRoot(RESUMING);
+      const first = await harness({ root, clock });
+      const conversation = await working(first, 'alice');
+      await first.supervisor.resume(token(first, 0), { conversation, resume: true });
+      await first.supervisor.stopAll('test');
+      const pointer = await first.state.readChannelPointer('main');
+      await writeFile(recordFile(first), '{"resume":true');
+
+      const second = await harness({ root, home: first.home, runId: '4567cdef', clock });
+      const failed = await second.supervisor.launchTeam('crew', second.main, second.teamSink).catch((e: unknown) => e);
+      expect(failed).toEqual(new StateStoreCorrupt(recordFile(first), 'not JSON (SyntaxError)'));
+      expect([
+        second.runtime.starts,
+        second.supervisor.hasAgentsOn('main'),
+        second.reports.filter((r) => r.startsWith('team')),
+        resumedRecords(second),
+        await second.state.readChannelPointer('main'),
+      ]).toEqual([[], false, [], [], pointer]);
+      // The reset the error names clears it, and the team then launches with nothing to resume.
+      await second.state.reset({ channel: 'main' });
+      await second.supervisor.launchTeam('crew', second.main, second.teamSink);
+      expect([second.inbox.get(second.container(0)), resumedRecords(second)]).toEqual([[], []]);
+      await second.supervisor.stopAll('test');
+    });
+
+    // The unit-test review of c4cbbe21, R1-SEM-002: the record is read before the space is filled. Above, the space does
+    // not exist yet, so nothing is filled under either order; here an agent of this run made it and left it empty, where
+    // "fill, then read" would restore the saved file and then fail, leaving the next launch files_space_in_use.
+    it('a relaunch whose resume record the store cannot read, onto a space this run made and left empty, fills nothing: the space stays empty and its table too', async () => {
+      const root = await persistenceRoot({ ...RESUMING, 'recipes/greeter.json': JSON.stringify(FIXTURE_RECIPE) });
+      const first = await harness({ root, clock });
+      const conversation = await working(first, 'alice');
+      const upload = await first.files.upload({
+        channel: 'main',
+        user: 'alice',
+        body: body([{ name: 'saved.txt', content: Buffer.from('from the last run\n') }]),
+      });
+      if (!upload.ok) throw new Error(upload.detail);
+      expect(first.files.claim('main', upload.answer.upload).ok).toBe(true);
+      first.files.used('main', upload.answer.upload, { user: 'alice', agents: ['lead-1'] });
+      await first.supervisor.resume(token(first, 0), { conversation, resume: true });
+      await first.supervisor.stopAll('test');
+      const pointer = await first.state.readChannelPointer('main');
+      // The saved state holds the space's files: a fill would put saved.txt in the space.
+      expect((await saved(first)).entries.map((e) => e.name.split('/').at(-1))).toContain('saved.txt');
+      await writeFile(recordFile(first), '{"resume":true');
+
+      const second = await harness({ root, home: first.home, runId: '4567cdef', base: 'greet', clock });
+      const greeter = await second.supervisor.launchNew('greeter', second.main, second.sink);
+      await second.supervisor.stopHandle('main', greeter.handle, 'test');
+      const volume = present(
+        second.runtime.volumes.get('asha-abcd1234-4567cdef-main'),
+        'volume asha-abcd1234-4567cdef-main',
+      );
+      expect(snapshotOf(volume)).toEqual([]);
+      const failed = await second.supervisor.launchTeam('crew', second.main, second.teamSink).catch((e: unknown) => e);
+      expect(failed).toEqual(new StateStoreCorrupt(recordFile(first), 'not JSON (SyntaxError)'));
+      expect([
+        snapshotOf(volume),
+        second.files.table('main'),
+        second.supervisor.hasAgentsOn('main'),
+        resumedRecords(second),
+        await second.state.readChannelPointer('main'),
+      ]).toEqual([[], [], false, [], pointer]);
+    });
+
+    // The unit-test review's R1-SEM-009 and the code review's R1-SECURITY-001: the record is the entry member's alone.
+    it("is refused from a member of another team that bears the entry member's name, and from an agent launched alone beside the crew: nothing is written", async () => {
+      const others = {
+        ...RESUMING,
+        'teams/second/team.json': JSON.stringify({
+          id: 'second',
+          description: 'Another team, its entry also named lead.',
+          persist: ['files'],
+          entry: 'lead',
+          members: [{ name: 'lead', recipe: 'lead.json' }],
+        }),
+        'teams/second/lead.json': JSON.stringify({ ...FIXTURE_RECIPE, id: 'lead', messageTimeoutMs: 120_000 }),
+      };
+      const h = await harness({ root: await persistenceRoot(others), clock });
+      await h.supervisor.launchTeam('crew', h.main, h.teamSink);
+      const [other] = await h.supervisor.launchTeam('second', h.main, h.teamSink);
+      const alone = await h.supervisor.launchNew('greeter', h.main, h.sink);
+      const handles = [present(other, "the second team's lead").handle, alone.handle];
+      expect(handles[0]).toBe('lead-2');
+      for (const [i, handle] of handles.entries()) {
+        const container = h.container(2 + i);
+        const asked = h.input('hello', 'alice', handle);
+        await until(() => {
+          expect(h.inbox.get(container)).toHaveLength(1);
+        });
+        await expect(
+          h.supervisor.resume(present(h.tokens.get(container), `the token of ${handle}`), {
+            conversation: asked.conversation,
+            resume: true,
+          }),
+        ).rejects.toStrictEqual(
+          new AgentRequestInvalid(
+            `${handle} keeps no resume record for channel main: only the member a team's team.json names in resume does`,
+          ),
+        );
+      }
+      expect(await h.state.readResume('main')).toBeUndefined();
+      await h.supervisor.stopAll('test');
+    });
+
+    // The code review's R1-SECURITY-001: an agent a member launches joins under its recipe's id, in its launcher's
+    // team — and that id may be the entry member's name. It is never the entry.
+    it("is refused from an agent a member launched under the entry member's own name: the record is the entry member's, by its launch and not by its name", async () => {
+      const launching = {
+        ...RESUMING,
+        // The editor may launch the recipe the entry member runs: the launched agent joins as `lead`, of team crew.
+        'teams/crew/editor.json': JSON.stringify({
+          ...FIXTURE_RECIPE,
+          id: 'editor',
+          messageTimeoutMs: 120_000,
+          launch: { recipes: ['lead'], maxPerConversation: 1 },
+        }),
+      };
+      const h = await harness({ root: await persistenceRoot(launching), clock });
+      const conversation = await working(h, 'alice');
+      h.input('cut it', 'alice', 'editor-1');
+      await until(() => {
+        expect(h.inbox.get(h.container(1))).toHaveLength(1);
+      });
+      const held = present(h.inbox.get(h.container(1))?.[0], "the editor's delivery").deliveryId;
+      const launched = await h.supervisor.launchFor(
+        token(h, 1),
+        { delivery: held, recipe: 'lead' },
+        new AbortController().signal,
+      );
+      expect(launched).toEqual({ ok: true, handle: 'lead-2' });
+      const container = h.container(2);
+      const asked = h.input('hello', 'alice', 'lead-2');
       await until(() => {
         expect(h.inbox.get(container)).toHaveLength(1);
       });
       await expect(
-        h.supervisor.resume(present(h.tokens.get(container), `the token of ${handle}`), {
+        h.supervisor.resume(present(h.tokens.get(container), "the launched agent's token"), {
           conversation: asked.conversation,
           resume: true,
         }),
       ).rejects.toStrictEqual(
         new AgentRequestInvalid(
-          `${handle} keeps no resume record for channel main: only the member a team's team.json names in resume does`,
+          "lead-2 keeps no resume record for channel main: only the member a team's team.json names in resume does",
         ),
       );
-    }
-    expect(await h.state.readResume('main')).toBeUndefined();
-    await h.supervisor.stopAll('test');
-  });
-
-  // The code review's R1-SECURITY-001: an agent a member launches joins under its recipe's id, in its launcher's
-  // team — and that id may be the entry member's name. It is never the entry.
-  it("is refused from an agent a member launched under the entry member's own name: the record is the entry member's, by its launch and not by its name", async () => {
-    const launching = {
-      ...RESUMING,
-      // The editor may launch the recipe the entry member runs: the launched agent joins as `lead`, of team crew.
-      'teams/crew/editor.json': JSON.stringify({
-        ...FIXTURE_RECIPE,
-        id: 'editor',
-        messageTimeoutMs: 120_000,
-        launch: { recipes: ['lead'], maxPerConversation: 1 },
-      }),
-    };
-    const h = await harness({ root: await persistenceRoot(launching), clock });
-    const conversation = await working(h, 'alice');
-    h.input('cut it', 'alice', 'editor-1');
-    await until(() => {
-      expect(h.inbox.get(h.container(1))).toHaveLength(1);
+      expect(await h.state.readResume('main')).toBeUndefined();
+      // The entry member itself still keeps it.
+      await h.supervisor.resume(token(h, 0), { conversation, resume: true });
+      expect((await h.state.readResume('main'))?.resume).toBe(true);
+      await h.supervisor.stopAll('test');
     });
-    const held = present(h.inbox.get(h.container(1))?.[0], "the editor's delivery").deliveryId;
-    const launched = await h.supervisor.launchFor(
-      token(h, 1),
-      { delivery: held, recipe: 'lead' },
-      new AbortController().signal,
-    );
-    expect(launched).toEqual({ ok: true, handle: 'lead-2' });
-    const container = h.container(2);
-    const asked = h.input('hello', 'alice', 'lead-2');
-    await until(() => {
-      expect(h.inbox.get(container)).toHaveLength(1);
-    });
-    await expect(
-      h.supervisor.resume(present(h.tokens.get(container), "the launched agent's token"), {
-        conversation: asked.conversation,
-        resume: true,
-      }),
-    ).rejects.toStrictEqual(
-      new AgentRequestInvalid(
-        "lead-2 keeps no resume record for channel main: only the member a team's team.json names in resume does",
-      ),
-    );
-    expect(await h.state.readResume('main')).toBeUndefined();
-    // The entry member itself still keeps it.
-    await h.supervisor.resume(token(h, 0), { conversation, resume: true });
-    expect((await h.state.readResume('main'))?.resume).toBe(true);
-    await h.supervisor.stopAll('test');
-  });
-});
+  },
+);
 
-// A team's spaces private to some members (docs/plans/model-training-team.md R29): saved and restored with the
+// A team's spaces private to some members (docs/plans/archive/model-training-team.md R29): saved and restored with the
 // channel's files, each beside them in the generation and as they are saved — whole for a team with no allowance, in
 // increments for one with — made from its saved files by its first member, and refused onto a team that would drop one.
 describe("a persisted team's spaces (model-training-team R29)", { timeout: 30_000 }, () => {

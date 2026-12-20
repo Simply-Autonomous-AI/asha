@@ -1,6 +1,6 @@
 # Third-party licences
 
-What asha uses that others made, each under its own licence (docs/plans/oss-release.md R29). asha's own licence is in [LICENSE](./LICENSE). Read on 2026-10-16 unless a row says otherwise: the packages from `package-lock.json` and their own licence files as installed, the host tools from their Homebrew formulae, the base images from the Dockerfiles that pin them, and each model's licence file at its pinned revision.
+What asha uses that others made, each under its own licence (docs/plans/archive/oss-release.md R29). asha's own licence is in [LICENSE](./LICENSE). Read on 2026-10-16 unless a row says otherwise: the packages from `package-lock.json` and their own licence files as installed, the host tools from their Homebrew formulae, the base images from the Dockerfiles that pin them, and each model's licence file at its pinned revision.
 
 ## Packages asha runs with
 
@@ -63,8 +63,8 @@ An engine that lists tools (R26) also keeps the tree's `gguf-py/` (MIT, `gguf-py
 
 Pulled by digest and built on in the colima VM, never shipped: Docker's official `node` images, whose build files are MIT and which hold Node.js (MIT) and their distribution's packages, each under its own licence.
 
-- `node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5` (every Alpine image under `images/` and `harness-images/`, 17 Dockerfiles; read 2026-11-30 from Docker Hub, `docker.io/library/node:24-alpine`, by `docker pull` in asha's VM, image created 2026-11-11, Node v24.22.3, Alpine 3.24.4; docs/plans/node-24-upgrade.md R5)
-- `node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f` (`harness-images/plugin-base/`; read 2026-11-30 from Docker Hub, `docker.io/library/node:24-bookworm-slim`, by `docker pull` in asha's VM on the studio, image created 2026-12-01 00:20Z, Node v24.23.0, Debian 12.15; docs/plans/node-24-upgrade.md R5)
+- `node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5` (every Alpine image under `images/` and `harness-images/`, 17 Dockerfiles; read 2026-11-30 from Docker Hub, `docker.io/library/node:24-alpine`, by `docker pull` in asha's VM, image created 2026-11-11, Node v24.22.3, Alpine 3.24.4; docs/plans/archive/node-24-upgrade.md R5)
+- `node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f` (`harness-images/plugin-base/`; read 2026-11-30 from Docker Hub, `docker.io/library/node:24-bookworm-slim`, by `docker pull` in asha's VM on the studio, image created 2026-12-01 00:20Z, Node v24.23.0, Debian 12.15; docs/plans/archive/node-24-upgrade.md R5)
 
 ## Files the coding images vendor
 
@@ -93,7 +93,7 @@ Downloaded by the user's machine when it stages `images/coding/` or `images/suit
 
 ## Files the coding team's images vendor
 
-Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11), or the twin's test-only `images/suite-coding-team-member/` (R29), which vendors the member's Alpine files and not opencode's archive, checked by the sha256 each image's `image.json` pins, installed into the image with no network, never in the repository and never shipped. Both images vendor every Alpine file of the table above, and the member image opencode's archive too; these 16 more bring Python 3 and pip, and zsh with its libcap2 (added 2026-11-28). Read on 2026-11-26 (zsh and libcap2 on 2026-11-28; libffi again on 2026-12-06, and libffi, pyc, the four python3 files, sqlite-libs and xz-libs on 2026-12-10, when the mirror had dropped the earlier revisions) from the `APKINDEX` of Alpine v3.24's aarch64 `main` repository, each file's sha256 checked against its download the same day. The GPL-licensed files run as separate programs in the container: asha links none into its own code and redistributes none.
+Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/archive/coding-team.md R11), or the twin's test-only `images/suite-coding-team-member/` (R29), which vendors the member's Alpine files and not opencode's archive, checked by the sha256 each image's `image.json` pins, installed into the image with no network, never in the repository and never shipped. Both images vendor every Alpine file of the table above, and the member image opencode's archive too; these 16 more bring Python 3 and pip, and zsh with its libcap2 (added 2026-11-28). Read on 2026-11-26 (zsh and libcap2 on 2026-11-28; libffi again on 2026-12-06, and libffi, pyc, the four python3 files, sqlite-libs and xz-libs on 2026-12-10, when the mirror had dropped the earlier revisions) from the `APKINDEX` of Alpine v3.24's aarch64 `main` repository, each file's sha256 checked against its download the same day. The GPL-licensed files run as separate programs in the container: asha links none into its own code and redistributes none.
 
 | File | Package | Version | Licence | Source |
 |---|---|---|---|---|
@@ -116,7 +116,7 @@ Downloaded by the user's machine when it stages `images/coding-team-member/` or 
 
 ## Files the coding team's member image vendors for the unit suite
 
-Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/coding-team.md R11, the build notes' "The unit suite's files"), so that the harness's own unit suite can run in a member's container and as the director's commands of record (debt D277); both images vendor the same files, and the twin's none of them, and none is in the repository or shipped. Read on 2026-11-29 from the `APKINDEX` of Alpine v3.24's aarch64 `main` and `community` repositories, each Alpine file's sha256 checked against its download the same day, and gitleaks from its own release at github.com, its sha256 the line of the release's `gitleaks_8.30.1_checksums.txt`. The GPL-licensed files, libimagequant (GPL-3.0-or-later, which Alpine's Pillow requires) among them, run as separate programs or are loaded by them in the container: asha links none into its own code and redistributes none.
+Downloaded by the user's machine when it stages `images/coding-team-member/` or `images/coding-team-director/` (docs/plans/archive/coding-team.md R11, the build notes' "The unit suite's files"), so that the harness's own unit suite can run in a member's container and as the director's commands of record (debt D277); both images vendor the same files, and the twin's none of them, and none is in the repository or shipped. Read on 2026-11-29 from the `APKINDEX` of Alpine v3.24's aarch64 `main` and `community` repositories, each Alpine file's sha256 checked against its download the same day, and gitleaks from its own release at github.com, its sha256 the line of the release's `gitleaks_8.30.1_checksums.txt`. The GPL-licensed files, libimagequant (GPL-3.0-or-later, which Alpine's Pillow requires) among them, run as separate programs or are loaded by them in the container: asha links none into its own code and redistributes none.
 
 | File | Package | Version | Licence | Source |
 |---|---|---|---|---|
@@ -190,11 +190,31 @@ Three of these licences were admitted by the owner for this sealed thumbnail con
 
 ## Files the model training pack ports
 
-Source code of another project carried, changed, in `modules/model_training/` (docs/plans/model-training-team.md, Answered 88), each with its licence's notice in the pack's `NOTICE` and the licence's text in its `LICENSE-APACHE-2.0`. Read on 2026-11-29 at the commit named, the file's sha256 checked against the copy the Pico V3 tools' pinned install holds:
+Source code of another project carried, changed, in `modules/model_training/` (docs/plans/archive/model-training-team.md, Answered 88), each with its licence's notice in the pack's `NOTICE` and the licence's text in its `LICENSE-APACHE-2.0`. Read on 2026-11-29 at the commit named, the file's sha256 checked against the copy the Pico V3 tools' pinned install holds:
 
 | File | Ported from | Commit | sha256 of the original | Licence | Licence file |
 |---|---|---|---|---|---|
 | `python/train/scorer/ast_checker.py` | ShishirPatil/gorilla, `berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py` | `f7cf7359b7ac615a0b294831c5ba2bc95ee4a000` | `2aae7a68461a8f76c0be3894c8901b66b56967a1989d3ab066051e3fb97f1538` | Apache-2.0 | <https://github.com/ShishirPatil/gorilla/blob/f7cf7359b7ac615a0b294831c5ba2bc95ee4a000/LICENSE> (no copyright line; the text is the one under [Licence texts](#apache-20)) |
+
+## Files the application shell vendors
+
+`src/app-shell/vendor/a2ui.js` is one bundle of other people's code, the A2UI renderer that draws the widgets of a chat in the applications' pages, and `src/shared/a2ui/catalog.json` is the catalog of its components, a byte copy of the file that the renderer's own package ships (`@a2ui/web_core`, `src/v1_0/schemas/catalogs/basic/catalog.json`). Neither is built here: the website's repository builds the bundle once from the packages below at these exact versions (its `npm run vendor:a2ui`, with its own pinned bundler), and this repository keeps a byte copy, with no npm dependency of its own on any of them and no bundler. `src/app-shell/vendor/a2ui.build.json` names each package with its integrity, the build's options and the sha256 of each copied file, and a test holds the copies to it. `src/app-shell/vendor/a2ui.LICENSES.txt` holds each package's licence file as the package ships it, with the names and addresses of its copyright holders, since the licences ask that their notices be passed on with the code; the texts of the three licences that were missing are under "Licence texts" below. `src/app-shell/vendor/a2ui.d.ts` is written by hand and is ours. Read on 2026-12-16 from that record, which lists the 13 packages the bundle holds (the packages' other dependencies are not in it):
+
+| Package | Version | Licence | Source |
+|---|---|---|---|
+| `@a2ui/lit` | 0.17.1 | Apache-2.0 | <https://registry.npmjs.org/@a2ui/lit/0.17.1> |
+| `@a2ui/web_core` | 0.18.0 | Apache-2.0 | <https://registry.npmjs.org/@a2ui/web_core/0.18.0> |
+| `@lit/context` | 1.1.6 | BSD-3-Clause | <https://registry.npmjs.org/@lit/context/1.1.6> |
+| `@lit/reactive-element` | 2.1.2 | BSD-3-Clause | <https://registry.npmjs.org/@lit/reactive-element/2.1.2> |
+| `@preact/signals-core` | 1.15.0 | MIT | <https://registry.npmjs.org/@preact/signals-core/1.15.0> |
+| `lit` | 3.3.3 | BSD-3-Clause | <https://registry.npmjs.org/lit/3.3.3> |
+| `lit-element` | 4.2.2 | BSD-3-Clause | <https://registry.npmjs.org/lit-element/4.2.2> |
+| `lit-html` | 3.3.3 | BSD-3-Clause | <https://registry.npmjs.org/lit-html/3.3.3> |
+| `signal-polyfill` | 0.2.3 | Apache-2.0 | <https://registry.npmjs.org/signal-polyfill/0.2.3> |
+| `signal-utils` | 0.21.1 | MIT | <https://registry.npmjs.org/signal-utils/0.21.1> |
+| `validate-color` | 2.2.4 | MIT | <https://registry.npmjs.org/validate-color/2.2.4> |
+| `zod` | 3.25.76 | MIT | <https://registry.npmjs.org/zod/3.25.76> |
+| `zod-to-json-schema` | 3.25.2 | ISC | <https://registry.npmjs.org/zod-to-json-schema/3.25.2> |
 
 ## Models
 
@@ -215,6 +235,8 @@ Downloaded from Hugging Face by the user's machine, pinned by revision and check
 | `qwen3-embedding-0.6b-q8_0` | `Qwen/Qwen3-Embedding-0.6B-GGUF` | `370f27d7550e0def9b39c1f16d3fbaa13aa67728` | apache-2.0 | <https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/blob/370f27d7550e0def9b39c1f16d3fbaa13aa67728/README.md> | none | 2026-10-16 (catalogue 2026-09-26) |
 | `qwen3-vl-8b-instruct-q4_k_m` | `Qwen/Qwen3-VL-8B-Instruct-GGUF` | `f982a07559d4a2f6c8744d840bf6fccab30eea96` | apache-2.0 | <https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/blob/f982a07559d4a2f6c8744d840bf6fccab30eea96/README.md> | none | 2026-10-25 (catalogue 2026-10-25) |
 | `qwen3.5-2b-base` | `Qwen/Qwen3.5-2B-Base` | `b1485b2fa6dfa1287294f269f5fb618e03d52d7c` | apache-2.0 | <https://huggingface.co/Qwen/Qwen3.5-2B-Base/blob/b1485b2fa6dfa1287294f269f5fb618e03d52d7c/LICENSE> | Copyright 2026 Alibaba Cloud | 2026-10-16 (catalogue 2026-10-03) |
+| `qwen3.6-35b-a3b-q4_k_m` | `unsloth/Qwen3.6-35B-A3B-GGUF` | `a483e9e6cbd595906af30beda3187c2663a1118c` | apache-2.0 | <https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/blob/a483e9e6cbd595906af30beda3187c2663a1118c/README.md> | none | 2026-12-17 (catalogue 2026-12-17) |
+| `qwen3.8-27b-q4_k_m` | `unsloth/Qwen3.8-27B-GGUF` | `4af51b3542f775b0a8e4b310bfb3f17e01c306c9` | apache-2.0 | <https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/blob/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/README.md> | none | 2026-12-17 (catalogue 2026-12-17) |
 | `qwen3.8-27b-q8_0` | `ggml-org/Qwen3.8-27B-GGUF` | `c1869413dece09109e55b7dcc2c77ef382b0d0bd` | apache-2.0 | <https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF/blob/c1869413dece09109e55b7dcc2c77ef382b0d0bd/README.md> | none | 2026-11-15 (catalogue 2026-11-15) |
 | `strands-decider-2b-hobson-v19` | `StrandsAgents/strands-decider-2B-hobson-v19` | `bb282d786bc251fd4e3068de3ada9ddbb38127cd` | apache-2.0 | <https://huggingface.co/StrandsAgents/strands-decider-2B-hobson-v19/blob/bb282d786bc251fd4e3068de3ada9ddbb38127cd/LICENSE.md> | none | 2026-10-16 (catalogue 2026-10-03) |
 
@@ -426,4 +448,89 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+### BSD-3-Clause
+
+As the `@lit/context` package holds it, with its holder's line as a placeholder (each package's own line is in `src/app-shell/vendor/a2ui.LICENSES.txt`); `lit`, `lit-element`, `lit-html`, `@lit/context` and `@lit/reactive-element`, vendored above, declare it, and their five files have this text:
+
+```text
+BSD 3-Clause License
+
+Copyright (c) <year> <copyright holder>. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### ISC
+
+As the `zod-to-json-schema` package holds it, with its holder's line as a placeholder; the one vendored package that declares it:
+
+```text
+ISC License
+
+Copyright (c) <year> <copyright holder>
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+### MIT
+
+As the `@preact/signals-core` package holds it, with its holder's line as a placeholder; `signal-utils` and `zod` title the same text "MIT License" and `validate-color` the same as here, and the four are vendored above:
+
+```text
+The MIT License (MIT)
+
+Copyright (c) <year> <copyright holder>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

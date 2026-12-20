@@ -10,7 +10,7 @@ A message posted to a topic reaches only the agents subscribed to it.
 <div class="facts"><span>written 2026-10-02</span><span>status: <span class="badge built">built</span> 2026-10-02, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/topics/team.json"><code>teams/topics/</code></a></span><span>test: <a href="../../tests/agents/p21-topics.test.ts"><code>tests/agents/p21-topics.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-3.md</code>, its runs</span></div>
 
 > [!SUMMARY]
-> - Scenarios: `p21-a` (topic `weather`) and `p21-b` (topic `sports`), as `docs/plans/orchestration-patterns.md` specifies them.
+> - Scenarios: `p21-a` (topic `weather`) and `p21-b` (topic `sports`), as `docs/plans/archive/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs on the pinned model passed, then one under the bound they set, at `0ed2808` (runs (`docs/plans/archive/patterns-phase-3.md`)); its checker's every claim is also unit-tested on fixtures.
 > - Models: `weather-desk`, `sports-desk`, `front-page` on `qwen3-8b-q4_k_m`.
 > - Each member's subscriptions are its `topics` in [`team.json`](../../teams/topics/team.json): `weather-desk` takes `weather`, `sports-desk` takes `sports`, `front-page` takes both. A message names its topic with `topic=` ([topics](../architecture/channel.md#addressing)).
@@ -34,7 +34,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `qwen3-8b-q4_k_m` ([sidecar](vi
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 15,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-3.md` R4) — the largest request, p21-a's 9,501 ms at `b63f543`, times 1.5 (14,251.5), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/archive/orchestration-patterns.md` R8): 15,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-3.md` R4) — the largest request, p21-a's 9,501 ms at `b63f543`, times 1.5 (14,251.5), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=topics

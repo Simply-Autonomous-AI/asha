@@ -1,4 +1,4 @@
-// A read-only member's write under /repo (docs/plans/coding-team.md R9, A9's unit half): the script A29's hostile run
+// A read-only member's write under /repo (docs/plans/archive/coding-team.md R9, A9's unit half): the script A29's hostile run
 // puts in a `read-only` member, its `docker exec` arguments for uid 1001 and root, and the reading of what it printed.
 // The script itself runs here under the host's /bin/sh; the mount that refuses it is container-runtime.test.ts's
 // "workspace" cases (`:ro` for a read-only member) and agents-workspace.test.ts's (each member's mode).

@@ -512,7 +512,7 @@ describe("a team's data folder (model-training-team R21, A19's store half)", () 
       const w = world();
       const coding = repoAt(join(w.places.home, 'work', 'coding'));
       // The data folder's set reads the file before the coding folder is stored, then waits on the lock for its write.
-      writeFileSync(join(w.places.ashaHome, 'folders.json.lock'), '999999\n');
+      writeFileSync(join(w.places.ashaHome, 'folders.json.lock'), '99997\n');
       let released = false;
       const lock: FoldersLock = {
         ...w.lock,
@@ -781,7 +781,7 @@ describe("folders.json's writers (R10)", () => {
       const before = JSON.stringify({ recipes: { coding: repo }, teams: {} });
       writeFileSync(file(w), before);
       const lockFile = join(w.places.ashaHome, 'folders.json.lock');
-      writeFileSync(lockFile, '424242');
+      writeFileSync(lockFile, '99998');
       const alive: number[] = [];
       // A fake clock the pause moves on: the wait is measured exactly, in no real time (the evening review's R1-LAT-001).
       let clock = 0;
@@ -800,8 +800,8 @@ describe("folders.json's writers (R10)", () => {
           return Promise.resolve();
         },
       };
-      const held = new FoldersLocked(lockFile, 424_242, 100);
-      expect(held.message).toBe(`${lockFile} is held by live process 424242; waited 100 ms for it`);
+      const held = new FoldersLocked(lockFile, 99_998, 100);
+      expect(held.message).toBe(`${lockFile} is held by live process 99998; waited 100 ms for it`);
       const other = repoAt(join(w.places.home, 'work', 'other'));
       await expect(
         setFolder({ target: TEAM, path: other, places: w.places, checkTop: w.checkTop, lock }),
@@ -810,9 +810,9 @@ describe("folders.json's writers (R10)", () => {
       clock = 0;
       await expect(unsetFolder(w.places.ashaHome, CODING, lock)).rejects.toEqual(held);
       expect([slept.length, clock]).toEqual([8, 100]);
-      expect(new Set(alive)).toEqual(new Set([424242]));
+      expect(new Set(alive)).toEqual(new Set([99998]));
       expect(readFileSync(file(w), 'utf8')).toBe(before);
-      expect(readFileSync(lockFile, 'utf8')).toBe('424242');
+      expect(readFileSync(lockFile, 'utf8')).toBe('99998');
     },
     CASE_MS,
   );

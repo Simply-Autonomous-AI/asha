@@ -1,10 +1,11 @@
-// The licence agreement on the wire (docs/plans/licence-agreement.md R3, R4; A3, A4), against the real server
+// The licence agreement on the wire (docs/plans/archive/licence-agreement.md R3, R4; A3, A4), against the real server
 // (tests/helpers/server-harness.ts): every launch route's refusal as one `error` event carrying the lists and their
 // digest — `POST /v1/agents` for a recipe and a team, `POST /v1/conversations` naming a recipe, `POST
 // /v1/channel/space` — and `POST /agent/v1/agents` as its CONFLICT, none logged as a failure; and `POST /v1/licences`, the
 // yes, over a real LicenceAgreements on a fixture tree: written once, refused when stale, answered with R1's line for a
-// file that does not parse, reached only with the control credential. The refusals are LicenceAgreements.check's own,
-// on the same tree, so the event carries exactly what the supervisor's would.
+// file that does not parse, refused to an agent's token; and with an application key, only an agreement it was shown,
+// naming only items it was shown (docs/plans/chat.md, ruling R16). The refusals are LicenceAgreements.check's own, on
+// the same tree, so the event carries exactly what the supervisor's would.
 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,14 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import type { AgentSupervisor } from '../../src/daemon/agents/index.js';
 import { fixedRecipe, parseRecipe } from '../../src/daemon/definitions/index.js';
-import { LicenceAgreements, LicencesNotAgreed, readLicenceAgreement } from '../../src/daemon/licences/index.js';
+import { LicenceOffers } from '../../src/daemon/apps/key-routes.js';
+import { AppKeys } from '../../src/daemon/apps/keys.js';
+import {
+  LicenceAgreements,
+  LicencesNotAgreed,
+  readLicenceAgreement,
+  writeLicenceAgreement,
+} from '../../src/daemon/licences/index.js';
 import { THUMBNAILER_NOTICE } from '../../src/daemon/licences/thumbnailer.js';
 import { present } from '../../src/shared/assert-present.js';
 import { LICENCE_AGREEMENT_FILE } from '../../src/shared/paths.js';
@@ -131,7 +139,9 @@ describe('a launch refused for licences not agreed, on every control route (R3; 
       expect(call.mock.calls).toEqual(
         {
           launchNew: [['greeter', lab, sinkOf('phase', 'announced', 'resent'), {}]],
-          launchTeam: [['crew', lab, sinkOf('member', 'phase', 'announced', 'launched', 'teamLaunched', 'resent'), {}]],
+          launchTeam: [
+            ['crew', lab, sinkOf('member', 'phase', 'announced', 'joined', 'launched', 'teamLaunched', 'resent'), {}],
+          ],
           prepareSpace: [[lab, 'greeter', sinkOf('phase'), {}]],
         }[method],
       );
@@ -350,8 +360,18 @@ describe('POST /v1/licences, the yes (R4; A4)', () => {
       BAD_REQUEST,
       {
         error:
-          'a licences request is {how, agreement: {licences, notices, digest}}: the body.how must be one of portal, terminal, flag',
+          'a licences request is {how, agreement: {licences, notices, digest}}: the body.how must be one of portal, terminal, flag, website',
       },
+    ]);
+    await expect(readFile(t.file)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it("how: website from the main key: 400, nothing written; only a website session's yes is recorded so (R283; the first-run review's Minor 6)", async () => {
+    const t = await serving();
+    const response = await post(Routes.licences, { how: 'website', agreement: offer(KNOWN, KNOWN_DIGEST) });
+    expect([response.status, await response.json()]).toEqual([
+      BAD_REQUEST,
+      { error: 'how: website is recorded by the daemon for a website session alone' },
     ]);
     await expect(readFile(t.file)).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -385,5 +405,203 @@ describe('POST /v1/licences, the yes (R4; A4)', () => {
     const [a, b] = await Promise.all([post(Routes.licences, body), post(Routes.licences, body)]);
     expect([a.status, b.status].sort((x, y) => x - y)).toEqual([OK, CONFLICT]);
     expect((await readLicenceAgreement(t.file))?.agreements.length).toBe(1);
+  });
+});
+
+/**
+ * The step 3 security review's Critical finding (docs/plans/chat.md, ruling R16): an application key agrees only to
+ * the items it was shown. The home has agreed to tiny-embed; what is outstanding is tiny-model and the thumbnails'
+ * notice. Every digest is the server's own, from a 409 the control credential is given, never computed here.
+ */
+describe('POST /v1/licences with an application key: the items it was shown, and no others (R16)', () => {
+  const TINY_EMBED = {
+    id: 'apache-2.0',
+    models: [card('tiny-embed', 'Org/Tiny-Embed-GGUF', 'e'.repeat(REVISION_DIGITS))],
+  };
+  const TINY_MODEL = { id: 'apache-2.0', models: [card('tiny-model', 'Org/Tiny-GGUF', 'a'.repeat(REVISION_DIGITS))] };
+  const FORBIDDEN = { error: 'forbidden: this credential does not reach that' };
+
+  /**
+   * The server over a real LicenceAgreements whose home agreed to tiny-embed (or, `agreed` false, has agreed to nothing,
+   * so no agreement file), and an application key of `chat`, shown `shown` by its run's start.
+   */
+  async function keyed(shown: AgreementLists, agreed = true) {
+    const t = await tree();
+    if (agreed)
+      await writeLicenceAgreement(t.file, {
+        agreedAt: AT,
+        how: 'portal',
+        harnessVersion: 't',
+        licences: [TINY_EMBED],
+        notices: [],
+      });
+    const errors: unknown[] = [];
+    const keys = new AppKeys({
+      now: () => Date.now(),
+      random: (bytes) => Buffer.alloc(bytes, keyDraws++),
+      setTimer: () => () => undefined,
+      onError: (error) => errors.push(error),
+    });
+    const chat = present(keys.trade(keys.openingCode('chat', 'olga')), 'the key');
+    const app = {
+      application: {
+        slug: 'chat',
+        title: 'Chat',
+        summary: 'Chat.',
+        entry: 'app.js',
+        teams: ['chat_team'],
+        contract: { major: 1, minMinor: 0 },
+      },
+      version: '0.1.0',
+      bundle: 'b'.repeat(SHA256_DIGITS),
+      intact: true,
+    };
+    h = await serverHarness(
+      { licences: t.licences },
+      {
+        appKeys: keys,
+        licenceOffers: new LicenceOffers(keys),
+        apps: { file: () => undefined, get: (slug) => (slug === 'chat' ? app : undefined) },
+        appRuns: {
+          list: () => Promise.reject(new Error('not read')),
+          cancel: () => false,
+          run: () => Promise.reject(new Error('not read')),
+          check: () => Promise.resolve(app),
+          start: async (_app, write) => {
+            write({
+              type: 'error',
+              reason: 'licences_not_agreed',
+              detail: 'agree first',
+              agreement: await digestOf(shown),
+            });
+          },
+        },
+      },
+    );
+    const asKey = (path: string, body: unknown) =>
+      present(h, 'h').request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${chat.secret}` },
+        body: JSON.stringify(body),
+      });
+    // The run's start shows the key `shown`.
+    expect(await events(await asKey(Routes.appsRun, { app: 'chat' }))).toEqual([
+      { type: 'error', reason: 'licences_not_agreed', detail: 'agree first', agreement: await digestOf(shown) },
+    ]);
+    return { t, asKey, errors };
+  }
+  let keyDraws = 1;
+
+  /** `lists` with the digest the server gives them: the 409 a stale digest gets with the control credential. */
+  async function digestOf(lists: AgreementLists): Promise<AgreementOffer> {
+    const response = await post(Routes.licences, {
+      how: 'portal',
+      agreement: { ...lists, digest: '0'.repeat(SHA256_DIGITS) },
+    });
+    const conflict = (await response.json()) as { agreement: AgreementOffer };
+    expect([response.status, { licences: conflict.agreement.licences, notices: conflict.agreement.notices }]).toEqual([
+      CONFLICT,
+      lists,
+    ]);
+    return conflict.agreement;
+  }
+
+  it('shown tiny-model alone, it cannot agree to the notice: 403 for any items it was not shown, nothing written', async () => {
+    const shownLists: AgreementLists = { licences: [TINY_MODEL], notices: [] };
+    const { t, asKey, errors } = await keyed(shownLists);
+    const shown = await digestOf(shownLists);
+    const before = await readFile(t.file, 'utf8');
+    const notice: AgreementLists = { licences: [], notices: [THUMBNAILER_NOTICE] };
+    // The attack: the digest it holds, naming another item; then that item's own digest, which a 409 would have given.
+    const first = await asKey(Routes.licences, { how: 'portal', agreement: { ...notice, digest: shown.digest } });
+    expect([first.status, await first.json()]).toEqual([403, FORBIDDEN]);
+    const second = await asKey(Routes.licences, { how: 'portal', agreement: await digestOf(notice) });
+    expect([second.status, await second.json()]).toEqual([403, FORBIDDEN]);
+    const both: AgreementLists = { licences: [TINY_MODEL], notices: [THUMBNAILER_NOTICE] };
+    const third = await asKey(Routes.licences, { how: 'portal', agreement: { ...both, digest: shown.digest } });
+    expect([third.status, await third.json()]).toEqual([403, FORBIDDEN]);
+    expect(await readFile(t.file, 'utf8')).toBe(before);
+    // What it was shown, it agrees to.
+    const own = await asKey(Routes.licences, { how: 'portal', agreement: shown });
+    expect(own.status).toBe(OK);
+    expect((await readLicenceAgreement(t.file))?.agreements.map((a) => [a.licences, a.notices])).toEqual([
+      [[TINY_EMBED], []],
+      [[TINY_MODEL], []],
+    ]);
+    expect(errors).toEqual([]);
+  });
+
+  it('shown both, the notice agreed elsewhere meanwhile: the 409 offers the shorter list, which it then agrees to', async () => {
+    const bothLists: AgreementLists = { licences: [TINY_MODEL], notices: [THUMBNAILER_NOTICE] };
+    const { t, asKey, errors } = await keyed(bothLists);
+    const both = await digestOf(bothLists);
+    // The notice agreed with the control credential.
+    expect(
+      (
+        await post(Routes.licences, {
+          how: 'terminal',
+          agreement: await digestOf({ licences: [], notices: [THUMBNAILER_NOTICE] }),
+        })
+      ).status,
+    ).toBe(OK);
+    const stale = await asKey(Routes.licences, { how: 'portal', agreement: both });
+    const conflict = (await stale.json()) as { reason: string; agreement: AgreementOffer };
+    expect([stale.status, conflict.reason, conflict.agreement.licences, conflict.agreement.notices]).toEqual([
+      CONFLICT,
+      'agreement_changed',
+      [TINY_MODEL],
+      [],
+    ]);
+    const agreed = await asKey(Routes.licences, { how: 'portal', agreement: conflict.agreement });
+    expect(agreed.status).toBe(OK);
+    expect((await readLicenceAgreement(t.file))?.agreements.map((a) => [a.how, a.licences, a.notices])).toEqual([
+      ['portal', [TINY_EMBED], []],
+      ['terminal', [], [THUMBNAILER_NOTICE]],
+      ['portal', [TINY_MODEL], []],
+    ]);
+    expect(errors).toEqual([]);
+  });
+
+  // The step 3 security review's round 2: a 409's lists are offered again by their digest alone. Offering them as an
+  // `offer` does records their items, and the key could then agree to an item no one showed it.
+  it("a 409's own list, naming an item it was never shown (a pin changed meanwhile): 403, and nothing written", async () => {
+    // A home with no agreement: the key is shown every item.
+    const { t, asKey, errors } = await keyed(KNOWN, false);
+    const old = await digestOf(KNOWN);
+    await expect(readFile(t.file)).rejects.toMatchObject({ code: 'ENOENT' });
+    // One catalogue pin changes: tiny-model is now at another revision, an item no key was shown.
+    const tinyFile = join(t.root, 'catalogue', 'tiny-model.json');
+    const tiny = JSON.parse(await readFile(tinyFile, 'utf8')) as Record<string, unknown>;
+    const revision = 'd'.repeat(REVISION_DIGITS);
+    await writeFile(
+      tinyFile,
+      JSON.stringify({
+        ...tiny,
+        revision,
+        license: {
+          id: 'apache-2.0',
+          source: `https://huggingface.co/Org/Tiny-GGUF/blob/${revision}/README.md`,
+          verified: '2026-11-04',
+        },
+      }),
+    );
+    // It asks with the old list: the 409, with the list as it now is.
+    const stale = await asKey(Routes.licences, { how: 'portal', agreement: old });
+    const conflict = (await stale.json()) as { reason: string; agreement: AgreementOffer };
+    expect([stale.status, conflict.reason]).toEqual([CONFLICT, 'agreement_changed']);
+    const moved = {
+      id: 'tiny-model',
+      source: `https://huggingface.co/Org/Tiny-GGUF/blob/${revision}/README.md`,
+      fingerprint: revision,
+    };
+    expect([conflict.agreement.licences, conflict.agreement.notices]).toEqual([
+      [{ id: 'apache-2.0', models: [card('tiny-embed', 'Org/Tiny-Embed-GGUF', 'e'.repeat(REVISION_DIGITS)), moved] }],
+      [THUMBNAILER_NOTICE],
+    ]);
+    // It asks again with the 409's own list: that names an item it was never shown, so it is refused and writes nothing.
+    const again = await asKey(Routes.licences, { how: 'portal', agreement: conflict.agreement });
+    expect([again.status, await again.json()]).toEqual([403, FORBIDDEN]);
+    await expect(readFile(t.file)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(errors).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-// The agent suite's disk reading (docs/plans/film-crew.md R32, decision 63): what a channel's `space` answer says of
+// The agent suite's disk reading (docs/plans/archive/film-crew.md R32, decision 63): what a channel's `space` answer says of
 // colima's data disk, read from a file in the suite's home, so fx-k can fill the disk under R32's 10 % without filling
 // it. Only tests/agents/disk-reading-daemon.ts composes it into a daemon (DaemonDependencies.diskReading); production
 // composes none (src/daemon/compose.ts, productionDependencies), and nothing here is compiled into dist.

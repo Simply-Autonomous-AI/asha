@@ -1,4 +1,4 @@
-// The agent test report's pattern sections (docs/plans/orchestration-patterns.md
+// The agent test report's pattern sections (docs/plans/archive/orchestration-patterns.md
 // R10, A6): each renders the pattern's anchor, name, links to its page and its
 // team folder, each scenario's proof as a checklist of claim and evidence, every
 // repeat that ran with its ms, commit and tree, and its gate line; a scenario

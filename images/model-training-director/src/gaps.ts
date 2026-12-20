@@ -1,4 +1,4 @@
-// A set written during the run for a gap (docs/plans/model-training-team.md R32, the owner's Answered 21; its build
+// A set written during the run for a gap (docs/plans/archive/model-training-team.md R32, the owner's Answered 21; its build
 // notes "The director", unit 5's "a new set"), read from the ledger: whether the last verdict's gap writes a set, and
 // where that set stands — the gap's line screened against the training set, the set written, reviewed and frozen as
 // `writing.ts` does it, the base's three readings, the band, the best iteration's one reading, and the join; or why

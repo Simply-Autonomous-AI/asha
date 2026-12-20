@@ -1,4 +1,4 @@
-# A fused Mistral3 model made an honest text-only one (docs/plans/model-training-team.md R16; its build notes "What is
+# A fused Mistral3 model made an honest text-only one (docs/plans/archive/model-training-team.md R16; its build notes "What is
 # copied from the Pico V3 tools", `fuse`). Made from `textonly_fused.py` of the Pico V3 pipeline at its snapshot commit
 # 41155a00, as the Pico V3 tools at their commit 5b885f55 carry it (vendor/pico-v2/v2pipeline/convert/, Apache-2.0):
 # `CARRY`, `VISION_ONLY`, `PREFIX`, `tensor_sha`, `strip_prefix` and `text_only_config` copied unchanged; its `main`

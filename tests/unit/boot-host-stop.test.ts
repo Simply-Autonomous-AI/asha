@@ -1,4 +1,4 @@
-// A daemon's stop during the boot ensure's host stage (docs/plans/host-pack-auto-install.md R8, R1; A9): the real
+// A daemon's stop during the boot ensure's host stage (docs/plans/archive/host-pack-auto-install.md R8, R1; A9): the real
 // ensure and the real install of a host pack — its venv built through pip, its model downloaded through the store, its
 // bundle signed through codesign — run under the composed daemon (src/daemon/compose.ts), only the command runner, the
 // fetch and the interpreter check faked. With pip, the download or codesign held until its signal aborts, the

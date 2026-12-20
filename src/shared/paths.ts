@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import { writePrivateFile } from '../daemon/private-file/index.js';
 
-/** The licence agreement's name in ASHA_HOME (docs/plans/licence-agreement.md R1). */
+/** The licence agreement's name in ASHA_HOME (docs/plans/archive/licence-agreement.md R1). */
 export const LICENCE_AGREEMENT_FILE = 'licence-agreement.json';
 
 export interface HarnessPaths {
@@ -34,7 +34,9 @@ export interface HarnessPaths {
   readonly modelsDir: string;
   /** Saved agent and channel state (docs/plans/archive/agent-persistence.md R2): created only by the first persisted save. */
   readonly stateDir: string;
-  /** Installed extension modules, one directory each (docs/plans/extension-modules.md R1): written only by the CLI. */
+  /** The files people sent that wait for a message (docs/plans/archive/applications.md R81a), 0700: src/daemon/files/held.ts. */
+  readonly uploadsDir: string;
+  /** Installed extension modules, one directory each (docs/plans/archive/extension-modules.md R1): written only by the CLI. */
   readonly modulesDir: string;
   /** Module secrets, one 0600 file per module in a 0700 directory (R7). */
   readonly secretsDir: string;
@@ -47,9 +49,13 @@ export interface HarnessPaths {
   readonly meteringFile: string;
   /**
    * This host's wall times of each ladder rung's ok calls, the last 5 per module, command and rung
-   * (docs/plans/image-generation.md R26): written by the daemon only.
+   * (docs/plans/archive/image-generation.md R26): written by the daemon only.
    */
   readonly timingsFile: string;
+  /** One line per start under launchd, epoch seconds (docs/plans/archive/persistent-macos.md R12): written by the launcher, read and pruned by the server. */
+  readonly serviceStarts: string;
+  /** Left by the start that gave up on a crash loop (R12), until a start succeeds. */
+  readonly serviceGaveUp: string;
 }
 
 /**
@@ -75,6 +81,7 @@ export function harnessPaths(env: NodeJS.ProcessEnv): HarnessPaths {
     stagingDir: join(home, 'staging'),
     modelsDir: env['ASHA_MODELS_DIR'] || join(home, 'models'),
     stateDir: join(home, 'state'),
+    uploadsDir: join(home, 'uploads'),
     modulesDir: join(home, 'modules'),
     secretsDir: join(home, 'secrets'),
     cloudDir: join(home, 'cloud'),
@@ -82,6 +89,8 @@ export function harnessPaths(env: NodeJS.ProcessEnv): HarnessPaths {
     auditDir: join(home, 'audit'),
     meteringFile: join(home, 'metering.json'),
     timingsFile: join(home, 'rung-timings.json'),
+    serviceStarts: join(home, 'service-starts'),
+    serviceGaveUp: join(home, 'service-gave-up'),
   };
 }
 

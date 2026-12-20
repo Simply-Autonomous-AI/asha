@@ -55,6 +55,18 @@ describe('statusLines', () => {
     ]);
   });
 
+  it('says that launchd keeps the daemon running, and by which job, when it does (docs/plans/archive/persistent-macos.md R11)', () => {
+    const health: HealthResponse = {
+      ...HEALTH,
+      agents: [],
+      spend: [],
+      supervisor: 'launchd:ai.simplyautonomous.asha.0a1b2c3d',
+    };
+    expect(statusLines(health, 8123)).toEqual([
+      'running: pid 4321, port 8123, version 0.2.7, build b123, started 2026-10-20T08:00:00.000Z, kept running by launchd (ai.simplyautonomous.asha.0a1b2c3d)',
+    ]);
+  });
+
   it('prints an agent without a cloud field and no spend like any other quiet line', () => {
     const quiet: HealthResponse = {
       ...HEALTH,
@@ -235,6 +247,26 @@ describe('narrowed', () => {
     expect(narrowed(listed, { channel: 'main' }, true).totalBytes).toBe(1020);
   });
 
+  it('memoryOnly keeps a workspace the daemon marks erasable, and no other workspace (R197)', () => {
+    const erasable = {
+      kind: 'agent',
+      identity: 'main/-/roomy',
+      asset: 'workspace',
+      bytes: 40,
+      savedAt: 't',
+      full: false,
+      tainted: false,
+      erasable: true,
+    } as const;
+    const listed: StateListResponse = { ...LISTED, assets: [...LISTED.assets, erasable] };
+    expect(narrowed(listed, { channel: 'main' }, true).assets.map((a) => [a.identity, a.asset])).toEqual([
+      ['main/-/memo-1', 'memory'],
+      ['main/-/roomy', 'workspace'],
+    ]);
+    expect(narrowed(listed, { channel: 'main', name: 'roomy' }, true).totalBytes).toBe(40);
+    expect(narrowed(listed, { channel: 'main', name: 'hewo-2' }, true).assets).toEqual([]);
+  });
+
   it('memoryOnly keeps agent memory assets alone, and no pending', () => {
     const got = narrowed(LISTED, { all: true }, true);
     expect(got.assets.map((a) => a.identity)).toEqual(['main/-/memo-1']);
@@ -286,6 +318,38 @@ describe('ErasePrinter', () => {
       'erased user alice from agent memo-1 pending (3 messages)\n',
       'erased user alice from agent hewo-3 memory (1 files, 5 bytes)\n',
       'no memory of user alice in agent hewo-2\n',
+    ]);
+    expect(out.err).toEqual([]);
+  });
+
+  it('an erase of a workspace says workspace where a memory erase says memory (docs/plans/chat.md 5.13; ruling R170)', () => {
+    const out = collect();
+    const p = new ErasePrinter(out, 'alice');
+    expect(
+      p.handle({
+        type: 'erased',
+        identity: 'main/-/roomy',
+        asset: 'workspace',
+        files: 2,
+        bytes: 43,
+        pendingMessages: 1,
+      }),
+    ).toBeUndefined();
+    expect(
+      p.handle({ type: 'no_memory', identity: 'main/-/tidy', asset: 'workspace', pendingMessages: 0 }),
+    ).toBeUndefined();
+    expect(
+      p.handle({ type: 'erased', identity: 'main/-/keeper', asset: 'memory', files: 1, bytes: 5, pendingMessages: 0 }),
+    ).toBeUndefined();
+    expect(
+      p.handle({ type: 'no_memory', identity: 'main/-/memo', asset: 'memory', pendingMessages: 0 }),
+    ).toBeUndefined();
+    expect(out.out).toEqual([
+      'erased user alice from agent main/-/roomy workspace (2 files, 43 bytes)\n',
+      'erased user alice from agent main/-/roomy pending (1 messages)\n',
+      'no workspace of user alice in agent main/-/tidy\n',
+      'erased user alice from agent main/-/keeper memory (1 files, 5 bytes)\n',
+      'no memory of user alice in agent main/-/memo\n',
     ]);
     expect(out.err).toEqual([]);
   });

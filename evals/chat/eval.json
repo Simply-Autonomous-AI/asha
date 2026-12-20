@@ -1,0 +1,6 @@
+{
+  "recipes": ["modules/chat/chat.json"],
+  "cases": 6,
+  "repeats": 1,
+  "inputs": ["images/chat", "modules/tavily"]
+}

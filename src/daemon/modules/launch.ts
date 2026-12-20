@@ -1,4 +1,4 @@
-// A launch's modules, checked before any container starts (docs/plans/extension-modules.md R9, R18b, R18c, R19, R20,
+// A launch's modules, checked before any container starts (docs/plans/archive/extension-modules.md R9, R18b, R18c, R19, R20,
 // R25, R29, R30, R34, M13): each grant names an installed module's tool; a provider model names an installed
 // provider's model; a granted tool's bound fits the recipe's message bound; an external-unmetered plugin carries the
 // owner's approval and a metered module has been enabled; each named root is a folder R30 allows; and the memory rule —
@@ -59,6 +59,12 @@ export interface GrantedTool {
   /** A ToolModule's tool, or a command plugin's command. */
   readonly kind: 'tool' | 'command';
   readonly declaration: ModuleToolDeclaration | CommandDeclaration;
+  /**
+   * Its module's capability is off (docs/plans/chat.md, "Capabilities"): the module is not set up, so the launch neither
+   * acquires nor meters it, and the daemon answers every call `capability_off`, never reaching the module. The words the
+   * model is told of it: the manifest's `offWords`, or the harness's own for a module that declares none.
+   */
+  readonly off?: string;
 }
 
 /** A recipe's provider model (R19, R20). */
@@ -85,6 +91,11 @@ export interface LaunchModules {
   readonly roots: readonly AllowedRoot[];
   /** Whether any granted tool is classed untrusted-input (R15). */
   readonly untrustedInput: boolean;
+  /**
+   * The recipe's optional modules that are off in this launch because they are not set up (docs/plans/chat.md,
+   * "Capabilities"), sorted: their tools are offered off and answered `capability_off`, nothing of them acquired. [] for none.
+   */
+  readonly off: readonly string[];
 }
 
 export interface ModuleChecksProps {
@@ -93,7 +104,7 @@ export interface ModuleChecksProps {
   readonly meter: (module: string) => 'enabled' | 'disabled' | 'unavailable';
   readonly ashaHome: string;
   readonly home: string;
-  /** Whether the image `<repository>:<digest hex>` exists (docs/plans/nonneural-3d-modeler.md R4): a pack environment's. */
+  /** Whether the image `<repository>:<digest hex>` exists (docs/plans/archive/nonneural-3d-modeler.md R4): a pack environment's. */
   readonly imagePresent: (repository: string, digest: string) => Promise<boolean>;
   /** The colima VM's memory and CPUs, read once per daemon start (3d-modeler R6): what a pack environment's limits must fit. */
   readonly vmResources: () => Promise<VmResources>;
@@ -108,6 +119,8 @@ export interface ModuleChecksProps {
    * loadCheckedPackRoots), undefined for any other module: such a pack is no grantable module.
    */
   readonly loadRefusal: (id: string) => Error | undefined;
+  /** The secrets a module declares that the store does not hold, by name ([] for none): an optional module's check. */
+  readonly missingSecrets: (module: string) => Promise<readonly string[]>;
 }
 
 /** The boot's failure of a module, as a refusal carries it (host-pack-auto-install R5): '' when there was none. */
@@ -214,7 +227,13 @@ interface ResolvedGrant {
  * One grant's module, tool and refusal checks (R18c, R29, R34), resolved to what the launch records (helper of
  * {@link checkLaunchModules}, split out to keep its cognitive complexity down).
  */
-function resolveGrant(props: ModuleChecksProps, recipe: Recipe, recipeFile: string, grant: string): ResolvedGrant {
+function resolveGrant(
+  props: ModuleChecksProps,
+  recipe: Recipe,
+  recipeFile: string,
+  grant: string,
+  off?: string,
+): ResolvedGrant {
   // `grant` matched MODULE_GRANT when the recipe was parsed (definitions/index.ts's moduleGrants): a module name
   // and a tool name, both capture groups always present when the whole pattern matches.
   const matched = present(
@@ -231,13 +250,13 @@ function resolveGrant(props: ModuleChecksProps, recipe: Recipe, recipeFile: stri
   const installed = props.installed.get(module);
   if (installed === undefined)
     throw new ModuleRefused(
-      `${recipeFile}: it grants ${grant}, and module ${module} is not installed${failureText(props, module)}: ${props.installCommand(module)} installs it (docs/plans/host-pack-auto-install.md R5)`,
+      `${recipeFile}: it grants ${grant}, and module ${module} is not installed${failureText(props, module)}: ${props.installCommand(module)} installs it (docs/plans/archive/host-pack-auto-install.md R5)`,
     );
   // A host pack whose latest install failed is not used as it stands, an earlier copy or not: its venv, bundle or
   // models may be what failed (R5, R7 there).
   if (isHostPack(installed.manifest) && props.installFailure(module) !== undefined)
     throw new ModuleRefused(
-      `${recipeFile}: it grants ${grant}, and module ${module} is not ready${failureText(props, module)}: ${props.installCommand(module)} installs it again (docs/plans/host-pack-auto-install.md R5)`,
+      `${recipeFile}: it grants ${grant}, and module ${module} is not ready${failureText(props, module)}: ${props.installCommand(module)} installs it again (docs/plans/archive/host-pack-auto-install.md R5)`,
     );
   if (installed.manifest.kind === 'ModelProvider')
     throw new ModuleRefused(
@@ -264,7 +283,7 @@ function resolveGrant(props: ModuleChecksProps, recipe: Recipe, recipeFile: stri
     throw new ModuleRefused(
       `${recipeFile}: it grants ${grant}, and command plugin ${module} has no owner's approval of its cost (cost.approved) in its manifest (R18c)`,
     );
-  if (installed.manifest.cost.model === 'metered')
+  if (installed.manifest.cost.model === 'metered' && off === undefined)
     meteredRefusal(props, module, `${recipeFile}: it grants ${grant}, and module ${module}`);
   const wire = moduleToolWireName(module, toolName);
   const declaration =
@@ -347,7 +366,7 @@ async function checkPackEnvImage(
     }
     if (!(await props.hostBundlePresent(lockSha256, manifest.id, env.id)))
       throw new ModuleRefused(
-        `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} has no venv or no bundle for this home${failureText(props, manifest.id)}: ${props.installCommand(manifest.id)} builds them (docs/plans/host-pack-auto-install.md R5, R10)`,
+        `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} has no venv or no bundle for this home${failureText(props, manifest.id)}: ${props.installCommand(manifest.id)} builds them (docs/plans/archive/host-pack-auto-install.md R5, R10)`,
       );
     return;
   }
@@ -361,7 +380,7 @@ async function checkPackEnvImage(
   );
   if (limits.memoryGiB > vm.memoryGiB || limits.cpus > vm.cpus)
     throw new ModuleRefused(
-      `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} asks for ${String(limits.memoryGiB)} GiB and ${String(limits.cpus)} CPUs, over the colima VM's ${String(vm.memoryGiB)} GiB and ${String(vm.cpus)} CPUs (docs/plans/nonneural-3d-modeler.md R6)`,
+      `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} asks for ${String(limits.memoryGiB)} GiB and ${String(limits.cpus)} CPUs, over the colima VM's ${String(vm.memoryGiB)} GiB and ${String(vm.cpus)} CPUs (docs/plans/archive/nonneural-3d-modeler.md R6)`,
     );
   let digest: string;
   try {
@@ -373,8 +392,75 @@ async function checkPackEnvImage(
   }
   if (!(await props.imagePresent(envRepository(manifest.id, env.id), digest)))
     throw new ModuleRefused(
-      `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} has no built image${failureText(props, manifest.id)}: ${props.installCommand(manifest.id)} builds it (docs/plans/nonneural-3d-modeler.md R4)`,
+      `${recipeFile}: it grants ${grant}, and environment ${env.id} of pack ${manifest.id} has no built image${failureText(props, manifest.id)}: ${props.installCommand(manifest.id)} builds it (docs/plans/archive/nonneural-3d-modeler.md R4)`,
     );
+}
+
+/**
+ * Why an optional module of the recipe is not set up, or undefined when it is (docs/plans/chat.md, "Capabilities"):
+ * metered and not enabled, or a declared secret not stored. A module that is not installed, or a meter whose file does
+ * not parse, is no setting a person leaves undone: the grant's own checks refuse the launch for those.
+ */
+async function notSetUp(props: ModuleChecksProps, module: string): Promise<string | undefined> {
+  const installed = props.installed.get(module);
+  if (installed === undefined) return undefined;
+  if (installed.manifest.cost.model === 'metered' && props.meter(module) === 'disabled') return 'not enabled';
+  const missing = await props.missingSecrets(module);
+  return missing.length > 0 ? `its secret ${missing.join(', ')} is not set` : undefined;
+}
+
+/** A tool of a module that is off: offered with the words that it is off before the model asks, so it can say so. */
+const offTool = (tool: GrantedTool, off: string): GrantedTool => ({
+  ...tool,
+  description: `OFF ON THIS SERVER: ${off} ${tool.description}`,
+  off,
+});
+
+/** What the model is told of a module that is off and declares no words of its own. */
+const OFF_WORDS =
+  "This tool is disabled on this server: its provider is not set up. Tell the person it is disabled, and that the server's owner can turn it on from the application's page.";
+
+/** The recipe's optional modules that are not set up, each with the words the model is told of it. */
+async function optionalOff(props: ModuleChecksProps, recipe: Recipe): Promise<ReadonlyMap<string, string>> {
+  const off = new Map<string, string>();
+  for (const module of recipe.optionalModules ?? []) {
+    if ((await notSetUp(props, module)) === undefined) continue;
+    const manifest = props.installed.get(module)?.manifest;
+    off.set(module, manifest?.kind === 'ToolModule' ? (manifest.capability?.offWords ?? OFF_WORDS) : OFF_WORDS);
+  }
+  return off;
+}
+
+/** A launch's grants (helper of {@link checkLaunchModules}): each resolved, an optional module that is off offered off. */
+async function checkGrants(
+  props: ModuleChecksProps,
+  recipe: Recipe,
+  recipeFile: string,
+): Promise<{
+  readonly tools: Map<string, GrantedTool>;
+  readonly grants: ModuleGrant[];
+  readonly acquire: Set<string>;
+  readonly cloud: Set<string>;
+}> {
+  const tools = new Map<string, GrantedTool>();
+  const grants: ModuleGrant[] = [];
+  const acquire = new Set<string>();
+  const cloud = new Set<string>();
+  const off = await optionalOff(props, recipe);
+  for (const grant of recipe.modules) {
+    const offWords = off.get(present(grant.split('/')[0], `${grant}'s module`));
+    const resolved = resolveGrant(props, recipe, recipeFile, grant, offWords);
+    tools.set(resolved.wire, offWords === undefined ? resolved.tool : offTool(resolved.tool, offWords));
+    grants.push(resolved.grant);
+    // An off module's tool is offered and answered by the daemon alone: nothing of it is acquired, reached or metered.
+    if (offWords !== undefined) continue;
+    await checkPackEnvImage(props, recipeFile, grant, resolved.tool);
+    // A team pack has no module container, network or proxy to acquire: each of its calls runs in its environment's
+    // image on --network none, or on its host server (docs/plans/archive/nonneural-3d-modeler.md R4–R7; plugins.ts).
+    if (resolved.tool.installed.manifest.kind !== 'TeamPack') acquire.add(resolved.tool.module);
+    if (resolved.cloud) cloud.add(resolved.tool.module);
+  }
+  return { tools, grants, acquire, cloud };
 }
 
 /** Every check of a launch's modules (R9, R18b, R18c, R19, R25, R29, R30, R34). */
@@ -386,20 +472,7 @@ export async function checkLaunchModules(
   keepsMemory: boolean,
   imageName: string,
 ): Promise<LaunchModules> {
-  const tools = new Map<string, GrantedTool>();
-  const grants: ModuleGrant[] = [];
-  const acquire = new Set<string>();
-  const cloud = new Set<string>();
-  for (const grant of recipe.modules) {
-    const resolved = resolveGrant(props, recipe, recipeFile, grant);
-    await checkPackEnvImage(props, recipeFile, grant, resolved.tool);
-    tools.set(resolved.wire, resolved.tool);
-    grants.push(resolved.grant);
-    // A team pack has no module container, network or proxy to acquire: each of its calls runs in its environment's
-    // image on --network none, or on its host server (docs/plans/nonneural-3d-modeler.md R4–R7; plugins.ts).
-    if (resolved.tool.installed.manifest.kind !== 'TeamPack') acquire.add(resolved.tool.module);
-    if (resolved.cloud) cloud.add(resolved.tool.module);
-  }
+  const { tools, grants, acquire, cloud } = await checkGrants(props, recipe, recipeFile);
   const chat =
     recipe.model !== null && recipe.model.includes('/')
       ? providerModel(props, recipe.model, 'chat', recipe, recipeFile)
@@ -431,6 +504,7 @@ export async function checkLaunchModules(
     embedding,
     roots,
     untrustedInput,
+    off: [...new Set([...tools.values()].flatMap((t) => (t.off === undefined ? [] : [t.module])))].sort(byCodeUnit),
   };
 }
 

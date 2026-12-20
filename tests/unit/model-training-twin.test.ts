@@ -1,4 +1,4 @@
-// The model training twin (docs/plans/model-training-team.md, its build notes "Tests and the twin"; Answered 32, 33,
+// The model training twin (docs/plans/archive/model-training-team.md, its build notes "Tests and the twin"; Answered 32, 33,
 // 53, 61 and 62), without a daemon: the pack modules/suite_model_training as the repo's own parsers read it, and its
 // blocks, python/twin/blocks.py, run by the host's Python 3.14 as resource-scheduler R17 runs a job, from a copy beside
 // a test table, in a job folder <work>/jobs/<id>, its sleep counted rather than waited. Every output compared whole.

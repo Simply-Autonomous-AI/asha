@@ -33,7 +33,7 @@ Five ways to extend the harness, smallest first: a recipe, an agent image, a mod
 3. Write its `prompt`: the agent's role, which goes into its instructions as `Your role: <prompt>` on every turn. The image carries none: the same image with another prompt is another agent.
 4. Optionally, name Markdown `documents` in the recipe's folder — a numbered workflow, guidance — each `{"path", "fullText"}` ([documents](recipes.md#documents)). A full-text document is in the system prompt on every turn (all of them together at most 8 KiB); the rest the agent reads with its file tools. A recipe with documents selects the four file tools.
 5. If a test asserts its output exactly, set `"chat": { "temperature": 0 }` (AGENTS.md §3).
-6. Select its tools in `tools`: any of the six common tools that attach nothing, `look_at` to show its model `/channel` images (a model with a projector), `listen_to` to let it hear up to four `/channel` WAV files of at most 60 s each (a model whose entry names `serve.audio`, `docs/plans/film-crew.md` R35), its image's own, `reply_with_files` for an agent that returns files to the user and `ask_user` for one that asks the user and waits for the answer ([agent tools](channel.md#tools), [returning files](channel.md#files), [asking the user](channel.md#asking)); `[]` for none. At most 11 with any granted module tools; a name no source declares, or an image tool of class `command` or `network`, fails the launch before anything starts.
+6. Select its tools in `tools`: any of the six common tools that attach nothing, `look_at` to show its model `/channel` images (a model with a projector), `listen_to` to let it hear up to four `/channel` WAV files of at most 60 s each (a model whose entry names `serve.audio`, `docs/plans/archive/film-crew.md` R35), its image's own, `reply_with_files` for an agent that returns files to the user and `ask_user` for one that asks the user and waits for the answer ([agent tools](channel.md#tools), [returning files](channel.md#files), [asking the user](channel.md#asking)); `[]` for none. At most 11 with any granted module tools; a name no source declares, or an image tool of class `command` or `network`, fails the launch before anything starts.
 7. Try it: `./asha recipe=<name> message="…"`.
 
 > [!TIP] No restart needed
@@ -57,7 +57,7 @@ A team is several agents launched together on one channel, each under its own na
 
 ## Add an agent image {#image}
 
-An image is a Dockerfile, a tool manifest `image.json` and TypeScript under `images/<name>/`, importing only the agent SDK ([`src/agent-sdk`](../../src/agent-sdk/index.ts), [described here](channel.md#sdk)) and the shared contracts ([`src/shared`](../../src/shared/protocol.ts)). `readAgentEnvironment(process.env)` finds the harness; `AgentTelemetry.forHarness` sends the agent's spans to it; `HarnessClient` returns model failures as `{ok: false, reason}`; `serveAgent` checks `/workspace`, the channel's file space `/channel` (each a writable directory, else the agent fails before it joins: `WorkspaceUnavailable`, `ChannelSpaceUnavailable`) and the image's tools, joins as `name` (numbered `name-1`, …), builds the tools its recipe selects (`context.tools`), calls `handler(delivery, context)` per delivery inside its span, and flushes the spans before each ack ([spans](channel.md#spans)). The handler passes `context.tools` to `decide`, which runs the tool rounds ([agent tools](channel.md#tools)).
+An image is a Dockerfile, a tool manifest `image.json` and TypeScript under `images/<name>/`, importing only the agent SDK ([`src/agent-sdk`](../../src/agent-sdk/index.ts), [described here](channel.md#sdk)) and the shared contracts ([`src/shared`](../../src/shared/protocol.ts)), and the compiled code of any image its `image.json` `includes` ([the manifest](recipes.md#image)). `readAgentEnvironment(process.env)` finds the harness; `AgentTelemetry.forHarness` sends the agent's spans to it; `HarnessClient` returns model failures as `{ok: false, reason}`; `serveAgent` checks `/workspace`, the channel's file space `/channel` (each a writable directory, else the agent fails before it joins: `WorkspaceUnavailable`, `ChannelSpaceUnavailable`) and the image's tools, joins as `name` (numbered `name-1`, …), builds the tools its recipe selects (`context.tools`), calls `handler(delivery, context)` per delivery inside its span, and flushes the spans before each ack ([spans](channel.md#spans)). The handler passes `context.tools` to `decide`, which runs the tool rounds ([agent tools](channel.md#tools)).
 
 > [!NOTE] No npm in an image
 > Besides the compiled code and `image.json`, only the runtime files of the harness's own pinned `dependencies` are staged into the build context, copied from the build's clean install of the lockfile, `dist/agent-packages/` (never the checkout's `node_modules/`); no `npm install` runs at a launch and the image build has no network ([image spec](recipes.md#image)). A new npm package for an image is a new dependency: it needs the owner's approval and passes the [dependency guard](index.md#otel-licences).
@@ -85,6 +85,9 @@ import { HOLD, holdHandler } from './hold.js';
 const environment = readAgentEnvironment(process.env);
 // Spans to the harness; an export failure is one JSON line on stdout, in the agent's log.
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
+// One log for the SDK — its fetch's timeouts among it — and the image's own tool, which announces itself in it
+// (hold.started).
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 const client = new HarnessClient({
   environment,
   // The shared bound, 2,220 s: three times the 27B's normal write at the slowest rates observed on the studio (the
@@ -97,12 +100,9 @@ const client = new HarnessClient({
   filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
   streamIdleTimeoutMs: 45_000,
   // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
-  fetch: createHarnessFetch(harnessHttpAgent()),
+  fetch: createHarnessFetch(harnessHttpAgent(), log),
   telemetry,
 });
-
-// One log for the SDK and the image's own tool, which announces itself in it (hold.started).
-const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 
 console.log(`joining the channel as ${NAME}`);
 await exitOnFailure(
@@ -139,7 +139,7 @@ await exitOnFailure(
 );
 ```
 
-*Corrected 2026-11-03 by the code review of text-to-image step 4 (R2-DOCS-008): this copy had drifted from the file, showing Node's own fetch, which cuts a module call at 300 s, and the 60 s bound; an image passes `harnessFetch` (since the code review of `74477a00`, R1-DESIGN-002, the fetch `createHarnessFetch(harnessHttpAgent())` makes), and `tests/unit/docs.test.ts` now holds every block labelled "wiring only" to its file.*
+*Corrected 2026-11-03 by the code review of text-to-image step 4 (R2-DOCS-008): this copy had drifted from the file, showing Node's own fetch, which cuts a module call at 300 s, and the 60 s bound; an image passes `harnessFetch` (since the code review of `74477a00`, R1-DESIGN-002, the fetch `createHarnessFetch(harnessHttpAgent())` makes), and `tests/unit/docs.test.ts` now holds every block labelled "wiring only" to its file. Since 2026-12-18 the fetch is given the agent's log too, `createHarnessFetch(harnessHttpAgent(), log)`, so a request its bound ends is logged `harness.request_timeout` ([logs](index.md#logs)).*
 
 A main runs `serveAgent` through `exitOnFailure` ([`src/agent-sdk/index.ts`](../../src/agent-sdk/index.ts)): a failure is reported, then the process exits 1 at once. Setting only `process.exitCode` left a failed agent running — its channel stream and timers keep Node's loop alive — connected and silent until the harness's delivery bound killed it (agent-persistence's agent suite, 2026-09-29). A unit test ([`tests/unit/agent-exit.test.ts`](../../tests/unit/agent-exit.test.ts)) checks that every image's main does this.
 
@@ -222,7 +222,7 @@ The procedure, with the API calls and the routing-eval run, is [Models — addin
 | **Pinned by Hugging Face commit sha and a sha256 per file** | A name or a branch (`main`) is never a pin. |
 | **Licence verified for the exact repo and revision** | Not the family's (PRINCIPLES §12): its id, URL at that revision, and date read. |
 | **No licence file?** | The card's `README.md` at that revision is pinned in `files` and `license.source` (the owner, 2026-09-26). |
-| **Commercially permissive licences, or one the owner lists** | The owner's requirement; the list is today the DINOv3 License and, since 2026-11-05, the Llama 3.1 Community License. Each user agrees to every model's licence before use (at their first launch that uses it, `docs/plans/licence-agreement.md`). |
+| **Commercially permissive licences, or one the owner lists** | The owner's requirement; the list is today the DINOv3 License and, since 2026-11-05, the Llama 3.1 Community License. Each user agrees to every model's licence before use (at their first launch that uses it, `docs/plans/archive/licence-agreement.md`). |
 | **GGUF or safetensors only** | The schema rejects `.bin`, `.pt`, `.pth`, `.pkl`, `.ckpt`. |
 
 The entry's fields: [catalogue spec](recipes.md#catalogue). The first `npm run check` using it downloads and verifies it.
@@ -236,7 +236,7 @@ The entry's fields: [catalogue spec](recipes.md#catalogue). The first `npm run c
 
 A module adds a tool an agent calls, or a hosted model a recipe names, without touching `src/` and without a build: a directory with a manifest, installed with `asha --install-module`. What the harness does with it — the sandbox, the egress proxy, approvals, the meter — is on [Modules](modules.md). This walkthrough builds from the reference [`tavily`](modules-tavily.md) module; [`bedrock`](modules-bedrock.md) is the model provider's version of the same steps.
 
-1. **Write the code** as one plain ES module, `index.mjs`, with no dependency — `fetch` is enough, and the module base sends it through the egress proxy. A tool module exports `call(tool, args, context)`; a provider exports `chat(args, context)` and optionally `embed` and `lifecycle`. Take the key from `context.secrets.<NAME>`, bound every request (`AbortSignal.timeout`, inside the tool's `timeoutMs`), and answer `{ok: true, result, usage?}` or `{ok: false, reason, detail}` with a reason from the closed set — never throw for a vendor's failure. [`modules/tavily/index.mjs`](../../modules/tavily/index.mjs) is 40 lines.
+1. **Write the code** as one plain ES module, `index.mjs`, with no dependency — `fetch` is enough, and the module base sends it through the egress proxy. A tool module exports `call(tool, args, context)`; a provider exports `chat(args, context)` and optionally `embed` and `lifecycle`. Take the key from `context.secrets.<NAME>`, bound every request (`AbortSignal.timeout`, inside the tool's `timeoutMs`), and answer `{ok: true, result, usage?}` or `{ok: false, reason, detail}` with a reason from the closed set — never throw for a vendor's failure. [`modules/tavily/index.mjs`](../../modules/tavily/index.mjs) shows the shape in its `send` and `search`, about 70 lines; the rest of the file is `extract`'s address check and its sharing of the result's room.
 
 ```js
 export async function call(tool, args, context) {
@@ -255,7 +255,7 @@ export async function call(tool, args, context) {
 
 2. **Write `module.json`**, the closed manifest ([fields](modules.md#manifest)): `id` (lower case, digits, `_`), `kind`, `version`, `entry`, the sha256 of each file (`shasum -a 256 index.mjs package-lock.json`), the licence with its URL and the date you read it, every host, every secret, each tool with a description the model reads, its classes and its `timeoutMs`, and the cost model. A tool that returns text from outside is `untrusted-input`; every tool of a module with a host is `egress`; one that changes something outside the machine is `consequential`, and is never called without the user's approval. A paid service needs a written estimate on the module's page and the owner's approval in `cost.approved` before any live call (PRINCIPLES §7). Add a `package-lock.json` listing no package.
 
-3. **Test it against a fake, never the vendor.** The [contract suite](../../tests/helpers/module-contract.ts) (`runContract`) runs your entry through the real module runtime with `fetch` replaced by a fake built from the vendor's documented answer, and checks the framing (a delta only from a provider's `chat`), the reason set the host accepts from your kind, the hosts and that each secret goes only into the `Authorization` header to a listed host, whatever shape your request takes. Assert the exact request and result of every path, as [`tests/unit/reference-module-calls.test.ts`](../../tests/unit/reference-module-calls.test.ts) does, and prove each guard fails ([`reference-modules.test.ts`](../../tests/unit/reference-modules.test.ts) recomputes the sha256 values).
+3. **Test it against a fake, never the vendor.** The [contract suite](../../tests/helpers/module-contract.ts) (`runContract`) runs your entry through the real module runtime with `fetch` replaced by a fake built from the vendor's documented answer, and checks the framing (a delta only from a provider's `chat`), the reason set the host accepts from your kind, the hosts and that each secret goes only into the `Authorization` header to a listed host, whatever shape your request takes. Assert the exact request and result of every path, as [`tests/unit/tavily-module-calls.test.ts`](../../tests/unit/tavily-module-calls.test.ts) and [`tests/unit/reference-module-calls.test.ts`](../../tests/unit/reference-module-calls.test.ts) do, and prove each guard fails ([`reference-modules.test.ts`](../../tests/unit/reference-modules.test.ts) recomputes the sha256 values).
 
 4. **Install it and grant it.**
 
@@ -324,4 +324,4 @@ Besides the three contracts above, `DaemonDependencies` holds the rest of what t
 | the adapter | Unit tests with `FakeRunner` / `FakeLauncher` / `FakeFetch` asserting exact commands, arguments, env, failures and bounds, like [`tests/unit/model-server.test.ts`](../../tests/unit/model-server.test.ts) and [`tests/unit/container-runtime.test.ts`](../../tests/unit/container-runtime.test.ts). |
 | `src/daemon/compose.ts`, [Architecture](index.md), this page | The agent suite and eval, on the adapter's platform (PRINCIPLES §14). |
 
-A second container runtime and a CUDA build of llama.cpp for a PC are <span class="badge planned">planned: pc-cuda</span>; the pc-cuda plan (`docs/plans/pc-cuda.md`) has the design.
+A second container runtime and a CUDA build of llama.cpp for a PC are <span class="badge planned">planned: pc-cuda</span>; the pc-cuda plan (`docs/plans/archive/pc-cuda.md`) has the design.

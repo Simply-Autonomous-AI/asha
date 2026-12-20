@@ -1,7 +1,13 @@
 // The edges of the host's sessions that `cloud-relay-sessions.test.ts` leaves open (Cloud Connect 2, the web plan's R12,
 // R13, R14, R16, R19, R20, R38; A7's frame clauses, A8's ring clauses, A9's token and size clauses): an `open` whose token
-// fails R19's checks, the expiry of the last token accepted and not the first, frames in and out of order, replayed and
-// too old, a tampered and a cross-channel frame, a ring that is dropped deriving no key, a fresh key for each session,
+// fails R19's checks, the latest expiry of the tokens accepted and not the first, a renewed proof that arrives before an
+// older one (the stage run stg-mxsrrnb1-a03c87), a `bye` that arrives before frames sealed under lower counters (the
+// stage run stg-mxstckac-a6c4c4: the lower frame is acted on, the `bye` closes when none is missing or at
+// `BYE_SETTLE_MS`, a frame above it is dropped `after-bye`, and one that comes after the close is logged
+// `cloud.frame_after_close`), a frame dropped logged with its session tag and counter and a channel kind with no
+// channel relay dropped `no-channels`, a case the daemon's wiring never reaches (the stage run stg-mxsuaig2-0c3319), the
+// log of drops held to a line a second for each session and reason, a ring's first always logged, a second `bye`
+// that moves nothing and the cap on frames after a close (the reviews of relay-drops and relay-bye), frames in and out of order, replayed and too old, a tampered and a cross-channel frame, a ring that is dropped deriving no key, a fresh key for each session,
 // the counters and the cleartext on `out`, an oversize frame, and the eighth slot. The test plays the tab as that file
 // does: it reads the host's `hello`, derives the same two keys and seals its frames on the session's `in`.
 
@@ -23,7 +29,9 @@ import { relayKeys, type Ring } from '../../src/daemon/cloud/relay-notice.js';
 import {
   HostSessions,
   MAX_PER_CALLER,
+  BYE_SETTLE_MS,
   MAX_SESSIONS,
+  sessionTag,
   type SessionsDeps,
 } from '../../src/daemon/cloud/relay-sessions.js';
 import type { Lane } from '../../src/daemon/cloud/relay-socket.js';
@@ -130,6 +138,8 @@ interface World {
   readonly published: Published[];
   readonly subscribed: string[];
   readonly unsubscribed: string[];
+  /** What a channel left hands its events to for a while after (relay-socket.ts `unsubscribe`'s `late`), by channel. */
+  readonly late: Map<string, (event: unknown) => void>;
   /** Each session count the sessions reported, in order. */
   readonly changes: number[];
   readonly handlers: Map<string, (event: unknown) => void>;
@@ -147,6 +157,7 @@ function world(): World {
     published: [] as Published[],
     subscribed: [] as string[],
     unsubscribed: [] as string[],
+    late: new Map<string, (event: unknown) => void>(),
     changes: [] as number[],
     handlers: new Map<string, (event: unknown) => void>(),
     calls: [] as string[],
@@ -180,14 +191,18 @@ function world(): World {
       w.handlers.set(channel, onEvent);
       return Promise.resolve({ ok: true });
     },
-    unsubscribe: (channel) => {
+    unsubscribe: (channel, late) => {
       w.unsubscribed.push(channel);
+      if (late !== undefined) w.late.set(channel, late);
     },
     lane: (lane: Lane) => ({
       enqueue: (kind: FrameKind, event: string) => {
         w.published.push({ channel: lane.channel, kind: kind.kind, event });
+        // AppSync's answer, at once.
+        lane.settled?.([event]);
         return true;
       },
+      waiting: () => 0,
       remove: () => {
         w.calls.push(`remove ${lane.channel}`);
       },
@@ -351,7 +366,7 @@ describe("an open whose token fails R19's checks (R12, R19; A9)", () => {
   );
 });
 
-describe('the last token accepted sets the session’s end (R19; A9)', () => {
+describe('the latest-expiring token accepted sets the session’s end (R19 as read since 2026-12-18; A9)', () => {
   it('closes at the expiry of a later heartbeat’s token, not of the one in open', async () => {
     const w = world();
     const tab = await started(w);
@@ -373,6 +388,346 @@ describe('the last token accepted sets the session’s end (R19; A9)', () => {
     expect(w.changes).toEqual([1, 0]);
     expect(w.calls).toEqual([`remove ${tab.outChannel}`]);
     expect(w.clock.at - Date.parse('2026-11-28T12:00:00.000Z')).toBe(35_000);
+  });
+});
+
+describe('a renewed token that AppSync brings before an older one (R19; the stage run stg-mxsrrnb1-a03c87, S14)', () => {
+  // The page renewed its 30 s test token at 22 s and beat at once with the new proof; a heartbeat with the old proof was
+  // sealed just before and went out in the same publish. AppSync promises no order, and the host took the new proof first
+  // and the old one second, so the session was held to the old one and closed `token-expired` at 30 s, 8 s after it was
+  // renewed, while the page held a proof good until 52 s.
+  const T0 = Date.parse('2026-11-28T12:00:00.000Z');
+
+  it('holds the session to the newer proof whichever comes first, and closes at its expiry', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open({}, tabToken(w.clock, tab.notice.sid, CAL, { life: 30 }));
+    await w.clock.advance(22_000);
+    const old = tabToken(w.clock, tab.notice.sid, CAL, { life: 30, age: 22 });
+    const renewed = tabToken(w.clock, tab.notice.sid, CAL, { life: 30 });
+    tab.deliver(tab.event({ k: 'heartbeat', token: renewed }, 2));
+    tab.deliver(tab.event({ k: 'heartbeat', token: old }, 1));
+    expect(tab.kinds()).toEqual(['caps', 'heartbeat_ack', 'heartbeat_ack']);
+    await w.clock.advance(8_000);
+    expect(w.clock.at - T0).toBe(30_000);
+    expect(reasons(w)).toEqual([]);
+    expect(w.sessions.size).toBe(1);
+    await w.clock.advance(21_999);
+    expect(w.sessions.size).toBe(1);
+    await w.clock.advance(1);
+    expect(w.sessions.size).toBe(0);
+    expect(reasons(w)).toEqual(['token-expired']);
+    expect(w.clock.at - T0).toBe(52_000);
+  });
+
+  it('logs each accepted heartbeat with its counter, its proof’s exp and the exp the session is held to', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open({}, tabToken(w.clock, tab.notice.sid, CAL, { life: 30 }));
+    await w.clock.advance(22_000);
+    tab.deliver(tab.event({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL, { life: 30 }) }, 2));
+    tab.deliver(tab.event({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL, { life: 30, age: 22 }) }, 1));
+    const t0 = T0 / 1000;
+    expect(
+      w.logger.entries
+        .filter((entry) => entry.event === 'cloud.heartbeat_answered')
+        .map(({ fields }) => [fields['n'], fields['exp'], fields['holdsTo']]),
+    ).toEqual([
+      [2, t0 + 52, t0 + 52],
+      [1, t0 + 30, t0 + 52],
+    ]);
+  });
+
+  it('never lets a refused proof move the session’s end, however late the exp it claims', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open({}, tabToken(w.clock, tab.notice.sid, CAL, { life: 30 }));
+    await w.clock.advance(10_000);
+    // Each claims an exp later than the open's (t0 + 30): another caller's (t0 + 40), one signed by a key the mint never
+    // gave (t0 + 310), one whose life is past the longest (t0 + 1_010).
+    tab.deliver(tab.event({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL2, { life: 30 }) }, 1));
+    tab.deliver(
+      tab.event({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL, { key: OTHER_RSA.privateKey }) }, 2),
+    );
+    tab.deliver(tab.event({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL, { life: 1_000 }) }, 3));
+    expect(w.sessions.counts.get('bad-token')).toBe(3);
+    expect(tab.kinds()).toEqual(['caps']);
+    await w.clock.advance(19_999);
+    expect(w.sessions.size).toBe(1);
+    await w.clock.advance(1);
+    expect(w.sessions.size).toBe(0);
+    expect(reasons(w)).toEqual(['token-expired']);
+    expect(w.clock.at - T0).toBe(30_000);
+  });
+
+  it('logs a refused proof with its exp, the exp the session is held to and the time since the last accepted one, never the proof, a line a second at most', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open({}, tabToken(w.clock, tab.notice.sid, CAL, { life: 30 }));
+    await w.clock.advance(10_000);
+    const expired = tabToken(w.clock, tab.notice.sid, CAL, { life: 30, age: 400 });
+    tab.deliver(tab.event({ k: 'heartbeat', token: expired }, 1));
+    // Within the second: counted, not logged, and said in the next line's `skipped`. Four heartbeats are the kind's
+    // burst and the receive tolerance, so none waits its turn.
+    const wrong = tabToken(w.clock, tab.notice.sid, CAL2, { life: 30 });
+    tab.deliver(tab.event({ k: 'heartbeat', token: wrong }, 2));
+    await w.clock.advance(999);
+    tab.deliver(tab.event({ k: 'heartbeat', token: 'not.a.token' }, 3));
+    await w.clock.advance(1);
+    const forged = tabToken(w.clock, tab.notice.sid, CAL, { life: 30, key: OTHER_RSA.privateKey });
+    tab.deliver(tab.event({ k: 'heartbeat', token: forged }, 4));
+    const t0 = T0 / 1000;
+    const line = { level: 'warn', cal: CAL, session: sessionTag(tab.notice.sid), kind: 'heartbeat', holdsTo: t0 + 30 };
+    const refusals = w.logger.entries.filter((entry) => entry.event === 'cloud.token_refused');
+    expect(refusals.map(({ level, fields }) => ({ level, ...fields }))).toEqual([
+      { ...line, n: 1, problem: 'expired', exp: t0 + 10 - 400 + 30, acceptedAgoMs: 10_000, skipped: 0 },
+      { ...line, n: 4, problem: 'bad-signature', exp: t0 + 41, acceptedAgoMs: 11_000, skipped: 2 },
+    ]);
+    expect(w.sessions.counts.get('bad-token')).toBe(4);
+    for (const shown of [expired, wrong, forged]) expect(JSON.stringify(w.logger.entries)).not.toContain(shown);
+  });
+
+  it('reads the exp a refused proof claims as null when it has none', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open({}, tabToken(w.clock, tab.notice.sid, CAL, { life: 30 }));
+    tab.deliver(tab.event({ k: 'heartbeat', token: 'not.a.token' }, 1));
+    expect(
+      w.logger.entries
+        .filter((entry) => entry.event === 'cloud.token_refused')
+        .map(({ fields }) => [fields['problem'], fields['exp'], fields['acceptedAgoMs']]),
+    ).toEqual([['malformed', null, 0]]);
+  });
+
+  it('logs a frame held over its kind’s rate with its kind, counter and how many of its kind wait', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    // The heartbeat's burst of 3 and the receive tolerance's 1 are taken at once; the fifth and sixth wait their turn.
+    [1, 2, 3, 4, 5, 6].forEach((counter) => {
+      tab.heartbeat(counter);
+    });
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.frame_held').map(({ fields }) => ({ ...fields })),
+    ).toEqual([
+      { cal: CAL, session: sessionTag(tab.notice.sid), kind: 'heartbeat', n: 5, waiting: 1 },
+      { cal: CAL, session: sessionTag(tab.notice.sid), kind: 'heartbeat', n: 6, waiting: 2 },
+    ]);
+    expect(tab.kinds()).toHaveLength(5);
+    await w.clock.advance(20_000);
+    expect(tab.kinds()).toHaveLength(6);
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.heartbeat_answered').map(({ fields }) => fields['n']),
+    ).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe('a bye that AppSync brings before frames sealed under lower counters (the stage run stg-mxstckac-a6c4c4, S21)', () => {
+  // The page published its unsubscribe (n=10) and its bye (n=13) in one request; AppSync promises no order, the bye came
+  // first and closed the session, and the unsubscribe was never acted on or logged. A page's counters have gaps of their
+  // own (each frame's pre-sealed bye that was never sent takes one), so a gap may never fill: the bye then waits its bound.
+  it('acts on a lower frame that comes after the bye, then closes at the bound when a gap below it never fills', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.deliver(tab.event({ k: 'bye' }, 3));
+    expect(w.sessions.size).toBe(1);
+    tab.heartbeat(1);
+    expect(tab.kinds()).toEqual(['caps', 'heartbeat_ack']);
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.bye_waiting').map(({ fields }) => ({ ...fields })),
+    ).toEqual([{ cal: CAL, session: sessionTag(tab.notice.sid), n: 3, missing: [1, 2], waitMs: BYE_SETTLE_MS }]);
+    await w.clock.advance(BYE_SETTLE_MS - 1);
+    expect(w.sessions.size).toBe(1);
+    await w.clock.advance(1);
+    expect(w.sessions.size).toBe(0);
+    expect(reasons(w)).toEqual(['bye']);
+  });
+
+  it('closes at once when the last frame below the bye arrives, and at once for a bye with no gap below it', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.deliver(tab.event({ k: 'bye' }, 2));
+    expect(w.sessions.size).toBe(1);
+    tab.heartbeat(1);
+    expect(tab.kinds()).toEqual(['caps', 'heartbeat_ack']);
+    expect(w.sessions.size).toBe(0);
+    const next = await started(w);
+    next.open();
+    next.send({ k: 'bye' });
+    expect(w.sessions.size).toBe(0);
+    expect(reasons(w)).toEqual(['bye', 'bye']);
+  });
+
+  it('drops and counts a frame above the bye’s counter while it waits: the page seals nothing after its bye', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.deliver(tab.event({ k: 'bye' }, 3));
+    tab.heartbeat(5);
+    expect(w.sessions.counts.get('after-bye')).toBe(1);
+    expect(tab.kinds()).toEqual(['caps']);
+    await w.clock.advance(BYE_SETTLE_MS);
+    expect(reasons(w)).toEqual(['bye']);
+  });
+
+  it('logs a frame that comes for a session already closed: its kind, counter and session tag, never its contents', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.send({ k: 'bye' });
+    expect(w.sessions.size).toBe(0);
+    await w.clock.advance(300);
+    const late = w.late.get(tab.inChannel);
+    const token = tabToken(w.clock, tab.notice.sid, CAL);
+    late?.(tab.event({ k: 'heartbeat', token }, 7));
+    late?.(tab.event({ k: 'heartbeat', token }, 8, { key: Buffer.alloc(32, 9) }));
+    late?.({ not: 'an envelope' });
+    expect(
+      w.logger.entries
+        .filter((entry) => entry.event === 'cloud.frame_after_close')
+        .map(({ fields }) => ({ ...fields })),
+    ).toEqual([
+      { cal: CAL, session: sessionTag(tab.notice.sid), kind: 'heartbeat', n: 7, reason: 'bye', closedAgoMs: 300 },
+      { cal: CAL, session: sessionTag(tab.notice.sid), kind: null, n: 8, reason: 'bye', closedAgoMs: 300 },
+      { cal: CAL, session: sessionTag(tab.notice.sid), kind: null, n: null, reason: 'bye', closedAgoMs: 300 },
+    ]);
+    expect(JSON.stringify(w.logger.entries)).not.toContain(token);
+    expect(tab.kinds()).toEqual(['caps']);
+  });
+});
+
+describe('the log of drops is bounded for each session (the reviews of relay-drops, I1, and relay-bye, M1 to M3)', () => {
+  const dropLines = (w: World, reason: string): Record<string, unknown>[] =>
+    w.logger.entries
+      .filter((entry) => entry.event === 'cloud.frame_dropped' && entry.fields['reason'] === reason)
+      .map(({ fields }) => ({ ...fields }));
+
+  it('logs a flood of one replayed frame a line a second for the session, every copy counted and the rest said as skipped', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    const copy = tab.event({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL) }, 1);
+    tab.deliver(copy);
+    for (let i = 0; i < 50; i += 1) tab.deliver(copy);
+    expect(w.sessions.counts.get('replayed')).toBe(50);
+    const first = { reason: 'replayed', kind: null, cal: CAL, session: sessionTag(tab.notice.sid), n: 1 };
+    expect(dropLines(w, 'replayed')).toEqual([first]);
+    await w.clock.advance(999);
+    tab.deliver(copy);
+    expect(dropLines(w, 'replayed')).toHaveLength(1);
+    await w.clock.advance(1);
+    tab.deliver(copy);
+    expect(dropLines(w, 'replayed')).toEqual([first, { ...first, skipped: 50 }]);
+    expect(w.sessions.counts.get('replayed')).toBe(52);
+    expect(w.sessions.size).toBe(1);
+  });
+
+  it('keeps each session’s and each reason’s first line: another session, or another reason, is logged at once', async () => {
+    const w = world();
+    const one = await started(w);
+    const two = await started(w);
+    one.open();
+    two.open();
+    const copy = one.event({ k: 'heartbeat', token: tabToken(w.clock, one.notice.sid, CAL) }, 1);
+    one.deliver(copy);
+    one.deliver(copy);
+    one.deliver(copy);
+    const other = two.event({ k: 'heartbeat', token: tabToken(w.clock, two.notice.sid, CAL) }, 1);
+    two.deliver(other);
+    two.deliver(other);
+    one.deliver(
+      one.event({ k: 'heartbeat', token: tabToken(w.clock, one.notice.sid, CAL) }, 9, { key: Buffer.alloc(32, 9) }),
+    );
+    expect(dropLines(w, 'replayed').map((fields) => fields['session'])).toEqual([
+      sessionTag(one.notice.sid),
+      sessionTag(two.notice.sid),
+    ]);
+    expect(dropLines(w, 'auth-failed')).toHaveLength(1);
+  });
+
+  it('logs a ring dropped for a session as before, and the same session’s and reason’s next within the second as skipped', async () => {
+    const w = world();
+    const notice = ring(CAL, sidOf(500));
+    await w.sessions.ring(notice.ring);
+    await w.sessions.ring({ ...notice.ring, jti: 'again-1' });
+    await w.sessions.ring({ ...notice.ring, jti: 'again-2' });
+    await w.sessions.ring({ ...notice.ring, jti: 'again-3' });
+    // Another session's ring dropped for the same reason is a start of its own: logged at once.
+    const otherNotice = ring(CAL2, sidOf(501));
+    await w.sessions.ring(otherNotice.ring);
+    await w.sessions.ring({ ...otherNotice.ring, jti: 'again-4' });
+    expect(dropLines(w, 'repeated-sid')).toEqual([
+      { reason: 'repeated-sid', kind: 'ring', cal: CAL },
+      { reason: 'repeated-sid', kind: 'ring', cal: CAL2 },
+    ]);
+    await w.clock.advance(1_000);
+    await w.sessions.ring({ ...notice.ring, jti: 'again-5' });
+    expect(dropLines(w, 'repeated-sid').at(-1)).toEqual({ reason: 'repeated-sid', kind: 'ring', cal: CAL, skipped: 2 });
+    expect(w.sessions.counts.get('repeated-sid')).toBe(5);
+  });
+
+  it('keeps the first bye’s wait: a lower bye while it runs is dropped bad-frame and moves neither the bound nor the counter', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.deliver(tab.event({ k: 'bye' }, 40));
+    await w.clock.advance(1_999);
+    tab.deliver(tab.event({ k: 'bye' }, 39));
+    expect(w.sessions.counts.get('bad-frame')).toBe(1);
+    expect(dropLines(w, 'bad-frame')).toEqual([
+      { reason: 'bad-frame', kind: 'bye', cal: CAL, session: sessionTag(tab.notice.sid), n: 39 },
+    ]);
+    // A frame sealed between the two byes is still taken: the wait is the first bye's.
+    tab.heartbeat(20);
+    expect(tab.kinds()).toEqual(['caps', 'heartbeat_ack']);
+    await w.clock.advance(1);
+    expect(w.sessions.size).toBe(0);
+    expect(reasons(w)).toEqual(['bye']);
+    expect(w.logger.entries.filter((entry) => entry.event === 'cloud.bye_waiting')).toHaveLength(1);
+  });
+
+  it('logs the first 8 frames that come for a closed session, and counts the rest after-close, a line a second', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.send({ k: 'bye' });
+    const late = w.late.get(tab.inChannel);
+    const token = tabToken(w.clock, tab.notice.sid, CAL);
+    for (let n = 10; n < 22; n += 1) late?.(tab.event({ k: 'heartbeat', token }, n));
+    expect(w.logger.entries.filter((entry) => entry.event === 'cloud.frame_after_close')).toHaveLength(8);
+    expect(w.sessions.counts.get('after-close')).toBe(4);
+    const first = { reason: 'after-close', kind: null, cal: CAL, session: sessionTag(tab.notice.sid) };
+    expect(dropLines(w, 'after-close')).toEqual([first]);
+    await w.clock.advance(1_000);
+    late?.(tab.event({ k: 'heartbeat', token }, 22));
+    expect(dropLines(w, 'after-close')).toEqual([first, { ...first, skipped: 3 }]);
+    expect(w.sessions.counts.get('after-close')).toBe(5);
+  });
+});
+
+describe('a frame the sessions only count is logged with its session and counter (the stage run stg-mxsuaig2-0c3319, S20)', () => {
+  it('logs a replayed frame with its counter and session tag, which travel in the clear', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.heartbeat(1);
+    tab.heartbeat(1);
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.frame_dropped').map(({ fields }) => ({ ...fields })),
+    ).toEqual([{ reason: 'replayed', kind: null, cal: CAL, session: sessionTag(tab.notice.sid), n: 1 }]);
+  });
+
+  it('counts and logs a channel kind where no channel relay is wired, never dropping it unsaid', async () => {
+    const w = world();
+    const tab = await started(w);
+    tab.open();
+    tab.send({ k: 'ch_ack' }, 3);
+    expect(w.sessions.counts.get('no-channels')).toBe(1);
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.frame_dropped').map(({ fields }) => ({ ...fields })),
+    ).toEqual([{ reason: 'no-channels', kind: 'ch_ack', cal: CAL, session: sessionTag(tab.notice.sid), n: 3 }]);
   });
 });
 
@@ -534,7 +889,9 @@ describe('a ring that is dropped, and the keys of a session (R13, R16, R38; A8)'
     await w.clock.advance(59_999);
     await w.sessions.ring(ring(CAL2).ring);
     expect(w.sessions.counts.get('ring-rate')).toBe(2);
-    expect(state()).toEqual([7, 5, 7]);
+    // Five sessions whose page said nothing: each one's hello twice more (the web plan live-resilience R16), no key made.
+    expect(state()).toEqual([7, 5, 17]);
+    expect(new Set(w.published.map((each) => each.event)).size).toBe(7);
     await w.clock.advance(1);
     await w.sessions.ring(ring(CAL2).ring);
     expect(w.sessions.counts.get('ring-rate')).toBe(2);

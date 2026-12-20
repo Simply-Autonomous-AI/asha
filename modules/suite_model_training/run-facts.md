@@ -1,7 +1,7 @@
 # The twin's run facts
 
 The facts the director's image reads at every delivery, from `/workspace/run-facts.md`, as this document's one fenced
-block labelled `json` (docs/plans/model-training-team.md R9, R18, R25; Answered 55 and 79). They are the twin's own:
+block labelled `json` (docs/plans/archive/model-training-team.md R9, R18, R25; Answered 55 and 79). They are the twin's own:
 
 - `module`: this pack.
 - `profile`, `profiles`: `twin-base`, the one base the twin's `train` takes (its `base` argument's enum in

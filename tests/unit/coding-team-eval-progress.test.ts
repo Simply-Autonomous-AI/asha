@@ -1,4 +1,4 @@
-// The coding team's eval, each run's score as soon as it ends (docs/plans/coding-team.md A30; the lead, 2026-11-28):
+// The coding team's eval, each run's score as soon as it ends (docs/plans/archive/coding-team.md A30; the lead, 2026-11-28):
 // tests/agents/coding-team-eval-progress.ts, the plan of runs, the progress file's two lines, written and flushed one
 // at a time, and CODING_TEAM_EVAL_STOP_ON_FAIL's skip. The studio file that uses it
 // (tests/agents/coding-team-eval.studio.test.ts) runs on the studio alone; this holds its logic with no model.

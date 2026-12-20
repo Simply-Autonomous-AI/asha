@@ -4,8 +4,9 @@
 //
 // The file names the host id it was set for, as relay.json does, so a mode of an earlier binding is not this one's.
 // With none for this binding the mode is `off` with no agreement: a binding made before this project, or on a stage
-// that did not offer channels, showed nobody the text (R1). A stored agreement for an older text than AGREEMENT_NUMBER
-// is read as none (R2), and the daemon then answers `relay_off` with `not_agreed`.
+// that did not offer channels, showed nobody the text (R1). A stored agreement for a text `agreementAccepted` refuses
+// (agreement-number.ts: an earlier one than the oldest that counts, or a later one than the present) is read as none
+// (R2; docs/plans/chat.md, "Consent"), and the daemon then answers `relay_off` with `not_agreed`.
 //
 // Beside it, `ASHA_HOME/cloud/channel-status.json`, written only by the daemon and read by `asha --cloud status`: the
 // website's open sessions by their callers' hashes and when each opened, and the last say, answer or stop from the
@@ -19,7 +20,8 @@ import type { Logger } from '../log.js';
 import { userIdProblem } from '../../shared/protocol.js';
 import { writePrivateFile } from '../private-file/index.js';
 import type { TranscriptFolder } from '../transcripts/index.js';
-import { OTHER_ACCOUNT_USER } from './channel-content.js';
+import { isSharedUser } from '../../shared/shared-user.js';
+import { agreementAccepted, storedAgreement, type StoredAgreement } from './agreement-number.js';
 import { isoTime, objectOf, shown } from './fields.js';
 import { RelayFileCorrupt } from './relay-settings.js';
 
@@ -31,8 +33,8 @@ const CHANNEL_MODES: readonly ChannelMode[] = ['on', 'watch', 'off'];
 type AgreementHow = 'terminal' | 'flag';
 
 interface ChannelAgreement {
-  /** The number of the text that was shown. */
-  readonly number: number;
+  /** The number of the text that was shown, as the file holds it. */
+  readonly number: StoredAgreement;
   readonly at: string;
   readonly how: AgreementHow;
 }
@@ -47,13 +49,21 @@ export interface ChannelSettings {
 }
 
 /**
- * The agreement's number (R36): raised whenever AGREEMENT_LINES changes, which the unit test pins to the text's
- * sha256, so changing the text without it fails. 2 since 2026-12-02 (the owner's answer (a) to
- * `harness-console-apps-agreement`): the `see` row names installed applications and their jobs' progress. 3 since
- * 2026-12-02 (docs/plans/archive/host-facts.md R10, after the owner's answer (a) to `harness-host-facts-gpu-source`): it names
- * CPU use and GPU use, the live sample's core count, CPU share and GPU figure.
+ * The notice's `use` row (number 4, approved 2026-12-16, `chat-api-legal-sentences` (a)): what the website may do with
+ * the applications that have an API of their own. `asha --cloud apps` says it in these words (R213).
  */
-export const AGREEMENT_NUMBER = 3;
+export const NOTICE_USE_ROW: readonly string[] = [
+  "  use    this server's applications that have an API of their own: send them requests, read",
+  '         their answers and live results, and start their team with a message; the people',
+  '         you share this server with can too, each seeing only the conversations they started',
+];
+
+/** The notice's sentence on outside services (the same approval), which `asha --cloud apps` says too (R213). */
+export const NOTICE_OUTSIDE_SERVICES: readonly string[] = [
+  "An application's team may send what you type to outside services you have set up on this",
+  'server; that goes from this server, not through SimplyAutonomous.AI, and what it uses',
+  'counts against your account with them, whoever typed it.',
+];
 
 /** The agreement text of R1, with `<id>` the user its messages are posted as. */
 export function agreementText(user: string): string {
@@ -66,15 +76,18 @@ export function agreementText(user: string): string {
     '         the number of running agents, the ids of the loaded models, the names of',
     '         installed applications and the progress of their jobs',
     "  write  to them: send a message to an agent, answer an agent's question, stop a channel",
+    ...NOTICE_USE_ROW,
     '',
     "It travels encrypted between your browser and your server, through SimplyAutonomous.AI's",
     'servers, which deliver it and do not store it. The contents of files are not sent.',
+    ...NOTICE_OUTSIDE_SERVICES,
     `Messages from the website are posted as the user ${user}.`,
     'Never read the code below to anyone, or type it on a page someone sent you:',
     'whoever enters it gets this access.',
     'Turn it down at any time on this machine:',
-    '  asha --cloud channels watch   read only',
+    '  asha --cloud channels watch   read only (the website sends applications nothing but reads)',
     '  asha --cloud channels off     neither read nor write',
+    '  asha --cloud apps off         no application can start a team or send requests',
     '  asha --cloud telemetry off    no load figures',
     '',
     'Press Enter to agree and bind, or Ctrl-C to stop.',
@@ -85,7 +98,7 @@ export function agreementText(user: string): string {
 export function sayUserProblem(user: string, isDefault = false): string | undefined {
   const problem = userIdProblem(user, { isDefault });
   if (problem !== undefined) return problem;
-  return OTHER_ACCOUNT_USER.test(user)
+  return isSharedUser(user)
     ? `${user} has the form of another account's id on a shared server (c and 31 hexadecimal characters); choose another with user=<id>`
     : undefined;
 }
@@ -106,7 +119,7 @@ function agreementOf(file: string, value: unknown): ChannelAgreement | null {
   const numbered = typeof number === 'number' && Number.isInteger(number) && number >= 1;
   if (!numbered || typeof at !== 'string' || isoTime(at) === undefined || (how !== 'terminal' && how !== 'flag'))
     throw new RelayFileCorrupt(file);
-  return { number, at, how };
+  return { number: storedAgreement(number), at, how };
 }
 
 function settingsOf(file: string, text: string): ChannelSettings {
@@ -131,8 +144,22 @@ function settingsOf(file: string, text: string): ChannelSettings {
 export function effectiveMode(
   settings: ChannelSettings,
 ): { readonly mode: 'on' | 'watch' } | { readonly mode: 'off'; readonly reason: 'off' | 'not_agreed' } {
-  if (settings.agreement?.number !== AGREEMENT_NUMBER) return { mode: 'off', reason: 'not_agreed' };
+  if (!agreementAccepted(settings.agreement?.number)) return { mode: 'off', reason: 'not_agreed' };
   return settings.mode === 'off' ? { mode: 'off', reason: 'off' } : { mode: settings.mode };
+}
+
+/** What a key of a website session may do (chat part 2, T7): everything, `GET` alone, or nothing. */
+export type WebAccess = 'on' | 'watch' | 'off';
+
+/**
+ * The website's access to this server's applications, from what the relay's own mode is made of (its `modeOf`): the
+ * stored settings, none of which is `off`; the stage's permission; and the applications' switch, `asha --cloud apps`.
+ * `off` when any of them says so, else the mode the settings hold in force. The daemon's rules for a session key and the
+ * relay read the same inputs through this one function, so the two cannot disagree.
+ */
+export function webAccessOf(settings: ChannelSettings | undefined, stageAllows: boolean, appsOn: boolean): WebAccess {
+  if (settings === undefined || !stageAllows || !appsOn) return 'off';
+  return effectiveMode(settings).mode;
 }
 
 /** `ASHA_HOME/cloud/channels.json`. */

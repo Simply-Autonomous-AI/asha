@@ -1,4 +1,4 @@
-// The harness's one tar writer, in src/shared (docs/plans/coding-team.md Answered 36): an agent image, which may import
+// The harness's one tar writer, in src/shared (docs/plans/archive/coding-team.md Answered 36): an agent image, which may import
 // only src/shared and src/agent-sdk, writes its tars with the code the daemon's reader and normaliser use.
 
 import { readFile } from 'node:fs/promises';

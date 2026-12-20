@@ -22,3 +22,8 @@
 evals/probes/
 tests/fixtures/probes/
 tests/fixtures/agent-results/
+
+# The A2UI renderer the website built, kept byte for byte (the widget design's section 8, R154): a minified bundle, its
+# licences and record, and the hand-written declarations beside them. tests/unit/a2ui-vendor.test.ts holds each file to
+# the sha256 in its record. Its catalog, src/shared/a2ui/catalog.json, needs no line: the `*.json` above skips it.
+src/app-shell/vendor/

@@ -1,4 +1,4 @@
-// The harness's meter (docs/plans/extension-modules.md R18b, R36): a metered module stays disabled until the user opts
+// The harness's meter (docs/plans/archive/extension-modules.md R18b, R36): a metered module stays disabled until the user opts
 // in with three caps — per conversation, per UTC day, per UTC month — none above its approved capUsd. The opt-in and
 // the spend live in one file, `ASHA_HOME/metering.json`, written only with writePrivateFile, by the daemon (one write
 // at a time) or by `--enable-module` holding daemon.lock when no daemon answers. Its fields are exactly
@@ -289,6 +289,12 @@ export class Meter {
       month: s.month.month === month ? s.month.usd : 0,
       monthCap: s.caps.month,
     };
+  }
+
+  /** A module's three caps as enabled, or undefined when it is not (an application's setup page shows them). */
+  caps(module: string): Caps | undefined {
+    const s = this.spend.get(module);
+    return s === undefined ? undefined : { ...s.caps };
   }
 
   /** Enables, or changes the caps of, a module (R18b), written at once; its spend is kept. A cap the meter does not hold throws. */

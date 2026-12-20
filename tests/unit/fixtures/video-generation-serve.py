@@ -1,5 +1,5 @@
 """The video pack's serve.py request handler and argv parser in process, on a fake engine.run
-(docs/plans/video-generation.md R3, R4; A2), as tests/unit/fixtures/image-generation-serve.py drives the image pack's.
+(docs/plans/archive/video-generation.md R3, R4; A2), as tests/unit/fixtures/image-generation-serve.py drives the image pack's.
 
 ``python3 -I -B video-generation-serve.py <serve.py's folder>`` — imports serve.py (and so engine.py) from that folder
 and replaces ``engine.run`` with a fake that records its command, its args, whether it was handed the server's one

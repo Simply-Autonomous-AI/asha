@@ -1,4 +1,4 @@
-// The OpenAI Chat Completions–compatible route's translation (docs/plans/openai-compatible-endpoint.md): a strict,
+// The OpenAI Chat Completions–compatible route's translation (docs/plans/archive/openai-compatible-endpoint.md): a strict,
 // closed subset of an OpenAI request turned into the asha chat body `POST /agent/v1/model/chat` takes — which the
 // supervisor then validates and dispatches exactly as that route's (R2), so neither route holds a policy the other
 // lacks — and the asha answer shaped back into OpenAI's `chat.completion`, `chat.completion.chunk` and error bodies.

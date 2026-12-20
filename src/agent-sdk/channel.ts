@@ -139,13 +139,13 @@ export interface AgentPersona {
    */
   readonly nestedCalls?: boolean;
   /**
-   * Its recipe names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): its consult tool takes one member per
+   * Its recipe names `singleConsult: true` (docs/plans/archive/nonneural-3d-modeler.md R15a): its consult tool takes one member per
    * call, and its send_message takes exactly one named member — R15c's handoff; "all-agents" is not in its enum.
    * Absent: consult asks one to ten agents in one call, as before.
    */
   readonly singleConsult?: boolean;
   /**
-   * Its recipe's `answerSchema` (docs/plans/image-generation.md R34): its reply takes these fields in place of `text`.
+   * Its recipe's `answerSchema` (docs/plans/archive/image-generation.md R34): its reply takes these fields in place of `text`.
    * Absent: reply takes `text`, byte for byte as before.
    */
   readonly answerSchema?: AnswerSchema;
@@ -325,7 +325,7 @@ export function consultTool(agents: readonly string[], single = false): ToolDefi
 /**
  * The tools offered for a normal turn: reply, send_message and consult when there are other agents, list_agents,
  * pass, then the agent's own. The same for every agent of a recipe on the channel (prompt-prefix R3, R8). A
- * singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a) asks its members only through consults, one member per
+ * singleConsult persona (docs/plans/archive/nonneural-3d-modeler.md R15a) asks its members only through consults, one member per
  * consult: send_message is not offered to it, so a broadcast attempt is the not-offered correction.
  */
 export function channelTools(
@@ -362,7 +362,7 @@ export function channelTools(
 }
 
 /**
- * What the turn's attaches add to each model request (docs/plans/nonneural-3d-modeler.md R10, film-crew R35): the
+ * What the turn's attaches add to each model request (docs/plans/archive/nonneural-3d-modeler.md R10, film-crew R35): the
  * images `look_at` attached and the sounds `listen_to` attached — each the accumulated set, each path once — on this and
  * every later round of the turn; neither key when nothing is attached.
  */
@@ -373,14 +373,14 @@ function attachedOf(budget: TurnBudget): Pick<ChatRequest, 'images' | 'audio'> {
   };
 }
 
-/** A reply tool with its `text` replaced by a recipe's fields (docs/plans/image-generation.md R34), or as it is. */
+/** A reply tool with its `text` replaced by a recipe's fields (docs/plans/archive/image-generation.md R34), or as it is. */
 function shapedReply(tool: ToolDefinition, answerSchema: AnswerSchema | undefined): ToolDefinition {
   if (answerSchema === undefined) return tool;
   return { type: 'function', function: { ...tool.function, parameters: { ...answerSchema } } };
 }
 
 /**
- * A reply's fields written as its text (docs/plans/image-generation.md R34): one `KEY: value` line per field, in the
+ * A reply's fields written as its text (docs/plans/archive/image-generation.md R34): one `KEY: value` line per field, in the
  * order the model filled them, each value on one line — what a caller reads, whatever the JSON held. Arguments that are
  * not all strings stay as they are, with no `text`: the ordinary correction, "the reply has no text".
  */
@@ -643,7 +643,7 @@ export function answerFrame(answers: NonNullable<ConversationMessage['answers']>
 }
 
 /**
- * The outcome sentence of asha's result message (docs/plans/extension-modules.md R12 (d)): it succeeded — or, for a
+ * The outcome sentence of asha's result message (docs/plans/archive/extension-modules.md R12 (d)): it succeeded — or, for a
  * command plugin's result whose exit_code is not 0, that the command ran and did not succeed; it was sent and its effect
  * is unknown; or it failed.
  */
@@ -740,7 +740,7 @@ function gatherFrame(call: Gather, user: string): string {
           `- each of ${call.requests.map((r) => r.to).join(', ')}: ${present(call.requests[0], "the gather's first request").text}`,
         ]
       : call.requests.map((r) => `- ${r.to}: ${r.text}`);
-  // A singleConsult caller's earlier calls in this conversation (docs/plans/nonneural-3d-modeler.md R15a), each turn being
+  // A singleConsult caller's earlier calls in this conversation (docs/plans/archive/nonneural-3d-modeler.md R15a), each turn being
   // context-free: one line per member consulted, its latest answer — the earlier calls' and then this gather's own,
   // so the current round's answer wins — so the state is "whom have I asked and what did each say last", not a raw
   // list where a re-consulted member looks unanswered (the s9 runs: the designer re-consulted off a raw list).
@@ -937,11 +937,11 @@ export interface DecideProps {
   readonly rebuild?: (roster: readonly AgentInfo[]) => ChatRequest;
   readonly onRoster?: (roster: readonly AgentInfo[]) => void;
   /**
-   * The persona's `singleConsult` (docs/plans/nonneural-3d-modeler.md R15a): a consult naming more than one member goes back
+   * The persona's `singleConsult` (docs/plans/archive/nonneural-3d-modeler.md R15a): a consult naming more than one member goes back
    * to the model as that call's correction. Undefined — the default — consult asks one to ten agents in one call.
    */
   readonly singleConsult?: boolean;
-  /** The persona's `answerSchema` (docs/plans/image-generation.md R34): a reply's fields are written as its text. */
+  /** The persona's `answerSchema` (docs/plans/archive/image-generation.md R34): a reply's fields are written as its text. */
   readonly answerSchema?: AnswerSchema;
 }
 
@@ -954,7 +954,7 @@ interface FilesReply {
 /**
  * What posting one came to: posted, or refused by the daemon (nothing posted) — for a file of the reply
  * (`file_refused`), or because the channel's allowance has no room for more returned files and drops none
- * (`returned_full`, docs/plans/film-crew.md R32a: a script stops its production; a model is told `file_refused`, as it
+ * (`returned_full`, docs/plans/archive/film-crew.md R32a: a script stops its production; a model is told `file_refused`, as it
  * can do no more about one than the other).
  */
 export type FilesReplyResult =
@@ -1037,7 +1037,7 @@ interface RoundCounters {
   lookups: number;
   toolRounds: number;
   /**
-   * For a singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a), the immediately previous tool round's calls that
+   * For a singleConsult persona (docs/plans/archive/nonneural-3d-modeler.md R15a), the immediately previous tool round's calls that
    * succeeded, by repeat key: an identical call again — same tool, same arguments — is answered as that call's
    * correction, its result being the directly preceding message. A call that failed (an `error` result, or a command's
    * non-zero `exit_code`) may be retried as it was: its key is not kept. Only the previous round: a call two rounds
@@ -1381,7 +1381,7 @@ function combinationProblem(call: ToolCall, calls: readonly ToolCall[], callTurn
  * model, with the valid choices; null when it can be posted, or when the call
  * does not post at all. In a call turn a reply is an answer, at most 1,000
  * characters (R5); when the turn offers write_file, the correction names that
- * route (docs/plans/nonneural-3d-modeler.md R23(a)).
+ * route (docs/plans/archive/nonneural-3d-modeler.md R23(a)).
  */
 export function sendProblem(
   call: ToolCall,
@@ -1428,7 +1428,7 @@ function sendTextProblem(call: ToolCall, callTurn: boolean, canWrite: boolean): 
 
 /**
  * Why a consult cannot be posted (R1): no requests, more than 10, an addressee that is not another agent or is named
- * twice, an empty text — and, for a singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a), more than one request.
+ * twice, an empty text — and, for a singleConsult persona (docs/plans/archive/nonneural-3d-modeler.md R15a), more than one request.
  */
 function consultProblem(call: ToolCall, others: readonly string[], singleConsult = false): string | null {
   const requests = call.arguments['requests'];
@@ -1760,7 +1760,7 @@ async function answer(calls: readonly ToolCall[], delivery: Delivery, context: A
 
 /**
  * Ends a call turn whose model never made a valid tool call — decide()'s ToolCallInvalid past maxCorrections — as a
- * pass through the answer route (docs/plans/nonneural-3d-modeler.md R23(d)): the callee could not answer, so the
+ * pass through the answer route (docs/plans/archive/nonneural-3d-modeler.md R23(d)): the callee could not answer, so the
  * daemon records `passed`, the caller's gather proceeds, and the agent stays on the channel with its handle. A throw
  * out of the handler would exit the container (the live run of 2026-11-01, exit 1). Returns false, posting nothing,
  * when the turn answers no call: there the failure stays the handler's to throw.

@@ -3,7 +3,7 @@
 // embedding kept to its bound across a garbage collection (the composite signal holds its timeout, `withTimeout`,
 // 2026-10-11); the queue bound counted from the call's start when it waited for its model's server
 // (`docs/plans/archive/idle-shutdown.md` R2); a request's images refused or embedded in the turn's last user message,
-// after a `look_at` call and its result too (`docs/plans/nonneural-3d-modeler.md` R10); `onFinishReason`, told once on
+// after a `look_at` call and its result too (`docs/plans/archive/nonneural-3d-modeler.md` R10); `onFinishReason`, told once on
 // an ok answer alone (`openai-compatible-endpoint.md` R12).; `onStreamFinishReason` told a failed answer's finish
 // reason too (inspectable-logs R2)
 
@@ -1115,7 +1115,7 @@ describe('the prompt token counts beside the response (prompt-prefix R10, A6)', 
 const CAPTURES = join(import.meta.dirname, '..', 'fixtures', 'probes', 'model-streaming-2026-09-29', 'captures');
 /**
  * The 27B's two studio runs of 2026-11-18, each call's first output (`ttfcMs`): the largest, 33,920 ms, of 64. Their
- * daemon logs name the machine's home, so no copy of them ships (docs/plans/oss-release.md R11, R12): the internal
+ * daemon logs name the machine's home, so no copy of them ships (docs/plans/archive/oss-release.md R11, R12): the internal
  * tests/unit/model-gateway-records.test.ts reads these two figures from the records themselves.
  */
 const STUDIO_FIRST_OUTPUT = { calls: 64, largestMs: 33_920 } as const;
@@ -2338,7 +2338,7 @@ const bodyWith = (parts: readonly unknown[]) => ({
 /** The ChatCompletion of an answer of `text`: the opening, content, finish and usage chunks, on a still clock. */
 const answered = (text: string) => ({ response: { ok: true, text, toolCalls: [] }, stats: stats(0, 4, USAGE) });
 
-describe('chatCompletion: images (docs/plans/nonneural-3d-modeler.md R10; A9)', () => {
+describe('chatCompletion: images (docs/plans/archive/nonneural-3d-modeler.md R10; A9)', () => {
   /** A 512×512-style PNG preview: the magic, then 64 bytes of filler (68 bytes), the filler telling one file from another. */
   const png = (fill: number): Buffer => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(64, fill)]);
   /** A JPEG: its magic (FF D8 FF) and an APP0 marker byte, then filler. */
@@ -2368,7 +2368,7 @@ describe('chatCompletion: images (docs/plans/nonneural-3d-modeler.md R10; A9)', 
         ok: false,
         reason: 'images_unsupported',
         detail:
-          "the request carries 1 image(s), and qwen3-0.6b-q8_0's catalogue entry pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)",
+          "the request carries 1 image(s), and qwen3-0.6b-q8_0's catalogue entry pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)",
       },
       stats: NO_STATS,
     });
@@ -2581,7 +2581,7 @@ describe('chatCompletion: images (docs/plans/nonneural-3d-modeler.md R10; A9)', 
   });
 });
 
-describe('chatCompletion: sound (docs/plans/film-crew.md R35; A8)', () => {
+describe('chatCompletion: sound (docs/plans/archive/film-crew.md R35; A8)', () => {
   /**
    * A PCM WAV of `seconds` at `rate` Hz, `channels` channels of 16 bits: the 44-byte RIFF header (`fmt ` of 16 bytes,
    * then `data`) and the samples, each byte `fill`, so a part shows which file it came from. A 60 s piece of 16 kHz
@@ -2636,7 +2636,7 @@ describe('chatCompletion: sound (docs/plans/film-crew.md R35; A8)', () => {
         ok: false,
         reason: 'audio_unsupported',
         detail:
-          "the request carries 1 sound(s), and qwen3-0.6b-q8_0's catalogue entry has no serve.audio (docs/plans/film-crew.md R35)",
+          "the request carries 1 sound(s), and qwen3-0.6b-q8_0's catalogue entry has no serve.audio (docs/plans/archive/film-crew.md R35)",
       },
       stats: NO_STATS,
     });

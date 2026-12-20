@@ -1,4 +1,4 @@
-// A command plugin's image at each launch (docs/plans/extension-modules.md R28; A35): src/daemon/modules/images.ts with
+// A command plugin's image at each launch (docs/plans/archive/extension-modules.md R28; A35): src/daemon/modules/images.ts with
 // a fake runtime whose ensureImage records its calls, a fake VM architecture, and a reader that counts what it reads.
 
 import { createHash } from 'node:crypto';
@@ -234,7 +234,7 @@ describe("a command plugin's image (R28, A35)", () => {
     };
     const error = await w.images.module(pack).catch((e: unknown) => e);
     expect((error as Error).message).toBe(
-      "module(pack_test): a team pack has no module image: its commands run in its environments' images (docs/plans/nonneural-3d-modeler.md R4)",
+      "module(pack_test): a team pack has no module image: its commands run in its environments' images (docs/plans/archive/nonneural-3d-modeler.md R4)",
     );
     expect(w.runtime.images).toEqual([]);
   });

@@ -30,7 +30,8 @@ if (process.argv[2] === '--opencode-stand-in') process.exit(await runOpencodeSta
 const NAME = 'suite-coding';
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
-const harnessFetch = createHarnessFetch(harnessHttpAgent());
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
+const harnessFetch = createHarnessFetch(harnessHttpAgent(), log);
 const client = new HarnessClient({
   environment,
   // The shared bound; a recipe's own chatTimeoutMs, carried by its welcome, takes its place (R4).
@@ -41,7 +42,6 @@ const client = new HarnessClient({
   fetch: harnessFetch,
   telemetry,
 });
-const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 
 console.log(`joining the channel as ${NAME}`);
 const shim = new LoopShim({

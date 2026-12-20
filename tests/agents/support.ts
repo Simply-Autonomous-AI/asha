@@ -175,7 +175,7 @@ interface Recorded {
   readonly runs: (Run & { readonly events: TranscriptEvent[] })[];
   state: 'pass' | 'fail';
   errors: string[];
-  /** A pattern scenario's proof: each claim with the evidence that shows it (docs/plans/orchestration-patterns.md R10). */
+  /** A pattern scenario's proof: each claim with the evidence that shows it (docs/plans/archive/orchestration-patterns.md R10). */
   proof?: readonly { readonly claim: string; readonly evidence: string }[];
 }
 
@@ -384,7 +384,7 @@ export interface FinishSuiteProps {
   /**
    * Losses a scenario caused on purpose and declared with AgentSuite.expectLoss, each a whole line of stopTimeErrors:
    * each must be found, and covers only itself (the twin's resume case: its director's delivery, abandoned at
-   * DIRECTOR_DRAIN_MS and delivered again at the relaunch, docs/plans/model-training-team.md mt7t).
+   * DIRECTOR_DRAIN_MS and delivered again at the relaunch, docs/plans/archive/model-training-team.md mt7t).
    */
   readonly expectedLosses: readonly string[];
 }

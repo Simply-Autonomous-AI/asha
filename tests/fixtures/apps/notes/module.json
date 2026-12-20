@@ -1,0 +1,28 @@
+{
+  "id": "app_suite_notes",
+  "kind": "Application",
+  "version": "0.1.0",
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-12-16"
+  },
+  "application": {
+    "slug": "suite-notes",
+    "title": "Notes",
+    "summary": "Test only: keeps notes by key, and counts the words of what it is told.",
+    "entry": "app.js",
+    "teams": [
+      "suite_notes"
+    ],
+    "contract": {
+      "major": 1,
+      "minMinor": 5
+    },
+    "api": {
+      "member": "notes",
+      "major": 1
+    }
+  },
+  "files": {}
+}

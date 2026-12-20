@@ -1,5 +1,5 @@
 // What `node --test` said of one named test, read from either reporter: the TAP that Node 22 prints to a pipe and the
-// spec reporter that Node 24 prints there (docs/plans/node-24-upgrade.md R9). The coding team's agent suite read TAP only,
+// spec reporter that Node 24 prints there (docs/plans/archive/node-24-upgrade.md R9). The coding team's agent suite read TAP only,
 // and went red in the whole gate at 6a7f76998 on its Node 24 member image although the test had passed (PRINCIPLES §21).
 import { describe, expect, it } from 'vitest';
 

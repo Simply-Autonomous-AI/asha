@@ -1,4 +1,4 @@
-// The activity list: the stage as text (docs/plans/applications.md, Version 1, R67; the umbrella's §4, part 3). One row
+// The activity list: the stage as text (docs/plans/archive/applications.md, Version 1, R67; the umbrella's §4, part 3). One row
 // a roster member with its state in words and its model, always in the accessibility tree; the canvas beside it is
 // `aria-hidden`. It is the line at the stage's foot that says what the team is doing (the mock's `.sc-now`).
 

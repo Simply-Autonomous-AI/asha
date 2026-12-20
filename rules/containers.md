@@ -25,7 +25,7 @@ colima) and §2 (§11).
   corrected 2026-09-28: this said "unless `--quiet` is given", and before
   2026-09-27 "every time"; `--quiet` is gone, since asha is quiet by default).
 - **A recipe is the whole agent.** It names exactly one image, and
-  one model or one model ladder (docs/plans/model-ladder.md R13), and its bounds. The command line never names an image.
+  one model or one model ladder (docs/plans/archive/model-ladder.md R13), and its bounds. The command line never names an image.
 - **Every `docker` command an agent runs by hand** — a probe, a cleanup, an
   inspection — names asha's own VM explicitly (`docker --context colima-asha …`,
   or `DOCKER_HOST=$(colima status --profile asha --json | jq -r .docker_socket) docker …`),
@@ -53,7 +53,7 @@ colima) and §2 (§11).
   against `default` or any other profile stays forbidden, `colima stop` and
   `restart` included, and no other profile is ever deleted.
 - **A team pack's install reaches the package registries, and nothing else
-  does** (docs/plans/coding-team.md R35–R37; the owner, 2026-11-15: "They
+  does** (docs/plans/archive/coding-team.md R35–R37; the owner, 2026-11-15: "They
   cannot install anything on the host server"). A TeamPack's manifest may list
   in `hosts` only names from the closed set `PACK_REGISTRY_HOSTS`
   (`src/shared/modules.ts`): `registry.npmjs.org`, `pypi.org`,

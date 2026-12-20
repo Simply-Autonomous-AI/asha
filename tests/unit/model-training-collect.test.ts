@@ -1,4 +1,4 @@
-// The director's collection of a served reading (docs/plans/model-training-team.md R34, R37; A37's collector half),
+// The director's collection of a served reading (docs/plans/archive/model-training-team.md R34, R37; A37's collector half),
 // against a fake gateway that answers as the daemon's measurement call does and a fake clock. No container, no daemon,
 // no model.
 

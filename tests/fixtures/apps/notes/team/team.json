@@ -1,0 +1,11 @@
+{
+  "id": "suite_notes",
+  "description": "TEST-ONLY, never shipped. Notes' team (docs/plans/chat.md, step 12): one scripted member on the test-only image images/suite-app-notes, which makes no model call; the member keeps its /workspace between runs, so its notes survive a restart.",
+  "entry": "notes",
+  "members": [
+    {
+      "name": "notes",
+      "recipe": "notes.json"
+    }
+  ]
+}

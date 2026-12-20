@@ -1,4 +1,4 @@
-// The Video Generation studio files' preflight (tests/studio/video-preflight.ts; docs/plans/video-generation.md R22):
+// The Video Generation studio files' preflight (tests/studio/video-preflight.ts; docs/plans/archive/video-generation.md R22):
 // its decision, a plain function — any llama-server up that is neither the permanent tenant on port 28181 nor a Pico
 // eval server (by its model argument) refuses, however little it holds resident; else the launch's budget less what the permitted servers hold,
 // against the video environment's memoryGiB, exactly at its edge — with the message naming each server by pid, size,
@@ -34,7 +34,7 @@ const TENANT = { pid: 36675, residentGiB: 0.01, port: null, weights: 'deepseek.g
 const PERMANENT = { pid: 77, residentGiB: 9.25, port: 28181, weights: 'p.gguf', permitted: true };
 const PICO = { pid: 88, residentGiB: 25.6, port: null, weights: 'm.gguf', permitted: true };
 const ACTION =
-  'The likely holder is the studio’s DeepSeek tenant: ask the owner to stop it before a video run (docs/plans/video-generation.md R22). This run stops, signals and reconfigures nothing.';
+  'The likely holder is the studio’s DeepSeek tenant: ask the owner to stop it before a video run (docs/plans/archive/video-generation.md R22). This run stops, signals and reconfigures nothing.';
 
 describe('the video studio preflight (video-generation R22)', () => {
   it('passes with exactly the need left beside the permitted servers, and with none; refuses a hundredth short', () => {

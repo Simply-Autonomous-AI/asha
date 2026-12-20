@@ -1497,7 +1497,7 @@ describe('personal space (portal-scene-chat R5c, A21)', { timeout: 20_000 }, () 
   });
 });
 
-describe('a failure in the scene (docs/plans/demo-scene-refresh.md R8, A4)', () => {
+describe('a failure in the scene (docs/plans/archive/demo-scene-refresh.md R8, A4)', () => {
   /** An agent's presence status, the harness's failure status when `failure`. */
   const presence = (from: string, text: string, failure = false): WatchEvent => ({
     type: 'message',

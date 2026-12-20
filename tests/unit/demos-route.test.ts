@@ -1,6 +1,6 @@
 // The pattern demos the watch view can run (docs/plans/archive/portal-scene-chat.md R16, A19): listDemos over the repo's own
 // docs/patterns/ — every page, its team and bound as the agent suite's parser reads them, P20 not runnable (it stops
-// the daemon), the product-team demo D1 runnable on its own channel (docs/plans/nonneural-3d-modeler.md R21, A20) — and the
+// the daemon), the product-team demo D1 runnable on its own channel (docs/plans/archive/nonneural-3d-modeler.md R21, A20) — and the
 // words-to-request mapping compared, for every message command of every page, with the CLI's own parser given the
 // same words; then fixture roots: a malformed block, an unmapped word, no docs/patterns/ at all, the fresh channel
 // past one in use, a dNN page beside a pNN one, and the failures listDemos passes on rather than swallows.
@@ -117,7 +117,7 @@ describe('listDemos over the repo (portal-scene-chat R16, A19)', () => {
       title: 'The Image Generation team',
       page: 'docs/patterns/d02-image-generation.md',
       team: 'image_generation',
-      boundMs: 136_470_000,
+      boundMs: 147_270_000,
       channel: 'd02-1',
       runnable: true,
       scenarios: ['d02-a', 'd02-f', 'd02-b', 'd02-d', 'd02-e'],

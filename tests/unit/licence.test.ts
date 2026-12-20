@@ -1,4 +1,4 @@
-// The licence file (docs/project/index.md#licence; docs/plans/oss-release.md R25, R28). LICENSE embeds the PolyForm
+// The licence file (docs/project/index.md#licence; docs/plans/archive/oss-release.md R25, R28). LICENSE embeds the PolyForm
 // Noncommercial and PolyForm Small Business texts byte for byte, as fetched from the PolyForm project's repository at
 // commit 76a278c402bc43b8d2b561da140b0f3e17263015 on 2026-10-11, and carries exactly one line beginning
 // `Required Notice:` outside them (each text quotes an example in a `>` block): the copyright, naming the holder that

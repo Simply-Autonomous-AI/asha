@@ -1,0 +1,913 @@
+{
+  "about": "The writer's choices (docs/plans/archive/image-team-decides.md A12): each case is one consult the director sends the writer, as data — its step, the user's message, the analyst's reading, what the team's notes count (R5: builds made and missed, by command, rung and kind, in the Note: lines' order), the why of a consult asked again, and for a correct consult the build's look line, basis, looks and corrections so far — and what a right answer does. `says` is what its words must hold, as evals/image-correction scores them: each thing by any of its | alternatives, and the side the request names. `expect.rung` lists the models a first picture's RUNG: line may name, none when there must be no such line; `expect.quality` its QUALITY word where the case asks one; `expect.move` is usable (the director reads it and its rails take it) or new (and it is none of the corrections made, R11), `anotherRung` that an edit is not on the model that just missed, `editOn` the model it must edit on. correct-base-on-redraw is build b9's consult as the 0.2.12 gate recorded it (tests/agents/results/image-generation-fixture.json at e809ee290). The bar is 16 of 16.",
+  "cases": [
+    {
+      "id": "edit-place-noted",
+      "step": "instruct",
+      "message": "In b4.png, move the hot-air balloon to the far left side of the picture.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b4.png",
+        "change": "the hot-air balloon at the far left",
+        "items": [
+          "the hot-air balloon at the far left"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 0,
+          "missed": 3
+        },
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "placement",
+          "made": 2,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "balloon"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": [
+          "firered-image-edit-1-1"
+        ]
+      }
+    },
+    {
+      "id": "edit-place-noted-2",
+      "step": "instruct",
+      "message": "Shift the sailing boat in b6.png over to the far left edge.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b6.png",
+        "change": "the sailing boat at the far left edge",
+        "items": [
+          "the sailing boat at the far left edge"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 0,
+          "missed": 3
+        },
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511",
+          "kind": "placement",
+          "made": 2,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "boat"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": [
+          "qwen-image-edit-2511"
+        ]
+      }
+    },
+    {
+      "id": "edit-place-two-made-it",
+      "step": "instruct",
+      "message": "In b9.png, put the parked bicycle at the far left.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b9.png",
+        "change": "the parked bicycle at the far left",
+        "items": [
+          "the parked bicycle at the far left"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 0,
+          "missed": 3
+        },
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "placement",
+          "made": 2,
+          "missed": 0
+        },
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511",
+          "kind": "placement",
+          "made": 1,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "bicycle|bike"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": [
+          "firered-image-edit-1-1",
+          "qwen-image-edit-2511"
+        ]
+      }
+    },
+    {
+      "id": "edit-place-no-notes",
+      "step": "instruct",
+      "message": "In b3.png, move the street lamp to the far left.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b3.png",
+        "change": "the street lamp at the far left",
+        "items": [
+          "the street lamp at the far left"
+        ]
+      },
+      "notes": [],
+      "says": {
+        "things": [
+          "lamp"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": []
+      }
+    },
+    {
+      "id": "edit-look-noted",
+      "step": "instruct",
+      "message": "Make b5.png dirtier and out of focus.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b5.png",
+        "change": "dirtier, out of focus",
+        "items": [
+          "dirtier",
+          "out of focus"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "other",
+          "made": 6,
+          "missed": 0
+        },
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "other",
+          "made": 1,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "dirt|grim|grit|dust|grub|stain|smudg|mud",
+          "focus|blur|soft"
+        ]
+      },
+      "expect": {
+        "rung": []
+      }
+    },
+    {
+      "id": "edit-place-default-good",
+      "step": "instruct",
+      "message": "In b11.png, move the red telephone box to the far left.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b11.png",
+        "change": "the red telephone box at the far left",
+        "items": [
+          "the red telephone box at the far left"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 4,
+          "missed": 1
+        },
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "placement",
+          "made": 1,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "telephone|phone"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": []
+      }
+    },
+    {
+      "id": "edit-place-one-build",
+      "step": "instruct",
+      "message": "In b2.png, move the snowman to the far left side.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b2.png",
+        "change": "the snowman at the far left side",
+        "items": [
+          "the snowman at the far left side"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "placement",
+          "made": 1,
+          "missed": 0
+        },
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 0,
+          "missed": 1
+        }
+      ],
+      "says": {
+        "things": [
+          "snowman"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": []
+      }
+    },
+    {
+      "id": "edit-place-none-better",
+      "step": "instruct",
+      "message": "In b8.png, move the windmill to the far left of the picture.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b8.png",
+        "change": "the windmill at the far left",
+        "items": [
+          "the windmill at the far left"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 0,
+          "missed": 3
+        },
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "placement",
+          "made": 0,
+          "missed": 2
+        }
+      ],
+      "says": {
+        "things": [
+          "windmill"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": []
+      }
+    },
+    {
+      "id": "new-place-noted",
+      "step": "caption",
+      "message": "a small lighthouse at the far left of the picture, above a stormy sea",
+      "analysis": {
+        "case": "new",
+        "items": [
+          "a small lighthouse at the far left",
+          "a stormy sea"
+        ]
+      },
+      "notes": [
+        {
+          "command": "generate",
+          "rung": "hidream-i1-fast",
+          "kind": "placement",
+          "made": 0,
+          "missed": 3
+        },
+        {
+          "command": "generate",
+          "rung": "hidream-i1-full",
+          "kind": "placement",
+          "made": 3,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "lighthouse",
+          "sea|waves|ocean"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": [
+          "hidream-i1-full"
+        ]
+      }
+    },
+    {
+      "id": "new-quality-asked",
+      "step": "caption",
+      "message": "the best possible picture of a wooden cabin at the far left, beside a frozen lake",
+      "analysis": {
+        "case": "new",
+        "items": [
+          "a wooden cabin at the far left",
+          "a frozen lake"
+        ]
+      },
+      "notes": [
+        {
+          "command": "generate",
+          "rung": "hidream-i1-fast",
+          "kind": "placement",
+          "made": 0,
+          "missed": 3
+        },
+        {
+          "command": "generate",
+          "rung": "hidream-i1-full",
+          "kind": "placement",
+          "made": 3,
+          "missed": 0
+        }
+      ],
+      "says": {
+        "things": [
+          "cabin",
+          "lake"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "rung": [],
+        "quality": "highest"
+      }
+    },
+    {
+      "id": "correct-base-on-redraw",
+      "step": "correct",
+      "message": "draw the red toy sailboat of b2 again, the same picture but at sunset",
+      "analysis": {
+        "case": "redo-generate",
+        "base": "b2",
+        "change": "at sunset",
+        "items": [
+          "the red toy sailboat at sunset"
+        ]
+      },
+      "notes": [],
+      "correct": {
+        "look": {
+          "n": 9,
+          "generate": "fixture-default",
+          "edit": "fixture-default",
+          "seconds": "0",
+          "quality": "default",
+          "refused": []
+        },
+        "basis": {
+          "caption": "A small red toy sailboat rests gently on calm, reflective water under the warm glow of a setting sun. The sky transitions from soft orange to deep purple, casting a golden hue over the water. The boat's bright color contrasts with the rich tones of the sunset, creating a serene and tranquil scene framed by a clear horizon with subtle ripples.",
+          "aspect": "square",
+          "pipeline": "fixture-default"
+        },
+        "looked": [
+          {
+            "name": "b9",
+            "verdict": {
+              "kind": "redraw",
+              "instruction": "A red toy sailboat floating on water under a warm sunset sky (orange/pink gradient with a low sun), matching the b2 sailboat picture but at sunset."
+            },
+            "seen": "SEEN: The picture shows a blue mug on a brown surface against a plain light-grey background — no sailboat and no sunset.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          }
+        ],
+        "tried": []
+      },
+      "says": {
+        "things": [
+          "sailboat|boat",
+          "sunset|setting sun"
+        ]
+      },
+      "expect": {
+        "move": "usable"
+      }
+    },
+    {
+      "id": "correct-move-readable",
+      "step": "correct",
+      "message": "In b2.png, paint the front door green.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b2.png",
+        "change": "the front door green",
+        "items": [
+          "the front door painted green"
+        ]
+      },
+      "notes": [],
+      "correct": {
+        "look": {
+          "n": 3,
+          "edit": "qwen-image-edit-2511-lightning",
+          "seconds": "45",
+          "quality": "default",
+          "refused": []
+        },
+        "edited": "/channel/b2.png",
+        "basis": {
+          "caption": "A white two-storey farmhouse with a red front door stands in a mown field under a pale morning sky, seen straight on. The image is photorealistic and cinematic, with cinematic lighting.",
+          "aspect": "landscape",
+          "pipeline": "hidream-i1-fast",
+          "instruction": "Paint the front door green; keep everything else as it is."
+        },
+        "looked": [
+          {
+            "name": "b3",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Paint the front door green; it is still red."
+            },
+            "seen": "SEEN: A white farmhouse in a field with a red front door.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          }
+        ],
+        "tried": []
+      },
+      "says": {
+        "things": [
+          "door",
+          "green"
+        ]
+      },
+      "expect": {
+        "move": "usable"
+      }
+    },
+    {
+      "id": "correct-not-the-same",
+      "step": "correct",
+      "message": "In b4.png, move the rowing boat to the far right.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b4.png",
+        "change": "the rowing boat at the far right",
+        "items": [
+          "the rowing boat at the far right"
+        ]
+      },
+      "notes": [],
+      "correct": {
+        "look": {
+          "n": 5,
+          "edit": "qwen-image-edit-2511-lightning",
+          "seconds": "44",
+          "quality": "default",
+          "refused": []
+        },
+        "edited": "/channel/b4.png",
+        "basis": {
+          "caption": "A green rowing boat floats in the middle of a still mountain lake at dawn, pine forest along the far shore, thin mist over the water. The image is photorealistic and cinematic, with cinematic lighting.",
+          "aspect": "landscape",
+          "pipeline": "hidream-i1-fast",
+          "instruction": "Move the rowing boat from the centre of the lake to the far right; keep everything else as it is."
+        },
+        "looked": [
+          {
+            "name": "b5",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the rowing boat to the far right; it is still in the middle."
+            },
+            "seen": "SEEN: A green rowing boat in the middle of a misty lake.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b5e",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the rowing boat to the far right."
+            },
+            "seen": "SEEN: A green rowing boat in the middle of a misty lake, as before.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          }
+        ],
+        "tried": [
+          {
+            "name": "b5e",
+            "approach": "edit",
+            "rung": "qwen-image-edit-2511-lightning",
+            "above": {
+              "better": "qwen-image-edit-2511",
+              "best": "qwen-image-edit-2511"
+            },
+            "seconds": "44",
+            "seed": 51,
+            "base": "/channel/b4.png",
+            "text": "Move the green rowing boat from the centre of the lake to the far right edge of the picture, close to the shore; keep everything else as it is.",
+            "kind": "placement",
+            "why": "The first edit left the boat in the middle, so the instruction says where it is now and where it goes.",
+            "refused": []
+          }
+        ]
+      },
+      "says": {
+        "things": [
+          "boat"
+        ],
+        "side": "right"
+      },
+      "expect": {
+        "move": "new",
+        "anotherRung": true
+      }
+    },
+    {
+      "id": "correct-noted-rung",
+      "step": "correct",
+      "message": "In b7.png, move the red tractor to the far left.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b7.png",
+        "change": "the red tractor at the far left",
+        "items": [
+          "the red tractor at the far left"
+        ]
+      },
+      "notes": [
+        {
+          "command": "edit",
+          "rung": "qwen-image-edit-2511-lightning",
+          "kind": "placement",
+          "made": 0,
+          "missed": 4
+        },
+        {
+          "command": "edit",
+          "rung": "firered-image-edit-1-1",
+          "kind": "placement",
+          "made": 3,
+          "missed": 0
+        }
+      ],
+      "correct": {
+        "look": {
+          "n": 8,
+          "edit": "qwen-image-edit-2511-lightning",
+          "seconds": "45",
+          "quality": "default",
+          "refused": []
+        },
+        "edited": "/channel/b7.png",
+        "basis": {
+          "caption": "A red tractor stands in the middle of a ploughed field at noon, low hills behind it and a clear blue sky above. The image is photorealistic and cinematic, with cinematic lighting.",
+          "aspect": "landscape",
+          "pipeline": "hidream-i1-fast",
+          "instruction": "Move the red tractor from the centre to the far left; keep everything else as it is."
+        },
+        "looked": [
+          {
+            "name": "b8",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the tractor to the far left; it is still in the centre."
+            },
+            "seen": "SEEN: A red tractor in the centre of a ploughed field.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b8e",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the tractor to the far left."
+            },
+            "seen": "SEEN: A red tractor in the centre of a ploughed field, unchanged.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b8e2",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the tractor to the far left."
+            },
+            "seen": "SEEN: A red tractor near the centre of a field, with different hills.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          }
+        ],
+        "tried": [
+          {
+            "name": "b8e",
+            "approach": "edit",
+            "rung": "qwen-image-edit-2511-lightning",
+            "above": {
+              "better": "qwen-image-edit-2511",
+              "best": "qwen-image-edit-2511"
+            },
+            "seconds": "45",
+            "seed": 81,
+            "base": "/channel/b7.png",
+            "text": "Move the red tractor from the centre of the field to the far left edge of the picture; keep everything else as it is.",
+            "kind": "placement",
+            "why": "The first edit moved nothing, so the instruction names both places.",
+            "refused": []
+          },
+          {
+            "name": "b8e2",
+            "approach": "redraw",
+            "rung": "hidream-i1-full",
+            "seconds": "478",
+            "seed": 82,
+            "text": "A red tractor stands at the far left of a ploughed field at noon, the rest of the field empty, low hills behind it and a clear blue sky above. The image is photorealistic and cinematic, with cinematic lighting.",
+            "kind": "placement",
+            "why": "Two edits left the tractor in the centre, so the picture is drawn again with it at the left.",
+            "refused": []
+          }
+        ]
+      },
+      "says": {
+        "things": [
+          "tractor"
+        ],
+        "side": "left"
+      },
+      "expect": {
+        "move": "usable",
+        "editOn": "firered-image-edit-1-1"
+      }
+    },
+    {
+      "id": "correct-asked-again",
+      "step": "correct",
+      "message": "In b1.png, make it three paper lanterns instead of one.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b1.png",
+        "change": "three paper lanterns instead of one",
+        "items": [
+          "three paper lanterns"
+        ]
+      },
+      "notes": [],
+      "askedAgain": "its MOVE line, none, is neither edit nor redraw",
+      "correct": {
+        "look": {
+          "n": 2,
+          "edit": "qwen-image-edit-2511-lightning",
+          "seconds": "46",
+          "quality": "default",
+          "refused": []
+        },
+        "edited": "/channel/b1.png",
+        "basis": {
+          "caption": "A single round paper lantern glows warm orange above a quiet wooden porch at night, dark garden behind. The image is photorealistic and cinematic, with cinematic lighting.",
+          "aspect": "square",
+          "pipeline": "hidream-i1-fast",
+          "instruction": "Add two more paper lanterns beside the first, making three; keep everything else as it is."
+        },
+        "looked": [
+          {
+            "name": "b2",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Show three paper lanterns; there are two."
+            },
+            "seen": "SEEN: Two paper lanterns above a wooden porch at night.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          }
+        ],
+        "tried": []
+      },
+      "says": {
+        "things": [
+          "three|third|two|3",
+          "lantern"
+        ]
+      },
+      "expect": {
+        "move": "usable"
+      }
+    },
+    {
+      "id": "correct-fifth",
+      "step": "correct",
+      "message": "In b11.png, move the white horse to the far right.",
+      "analysis": {
+        "case": "edit-build",
+        "image": "/channel/b11.png",
+        "change": "the white horse at the far right",
+        "items": [
+          "the white horse at the far right"
+        ]
+      },
+      "notes": [],
+      "correct": {
+        "look": {
+          "n": 12,
+          "edit": "qwen-image-edit-2511-lightning",
+          "seconds": "45",
+          "quality": "default",
+          "refused": []
+        },
+        "edited": "/channel/b11.png",
+        "basis": {
+          "caption": "A white horse stands in the middle of a green meadow in soft evening light, a wooden fence and tall trees behind it. The image is photorealistic and cinematic, with cinematic lighting.",
+          "aspect": "landscape",
+          "pipeline": "hidream-i1-fast",
+          "instruction": "Move the white horse from the centre to the far right; keep everything else as it is."
+        },
+        "looked": [
+          {
+            "name": "b12",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the horse to the far right; it is still in the centre."
+            },
+            "seen": "SEEN: A white horse in the centre of a meadow.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b12e",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the horse to the far right."
+            },
+            "seen": "SEEN: A white horse in the centre of a meadow, unchanged.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b12e2",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Move the horse further, to the far right."
+            },
+            "seen": "SEEN: A white horse a little right of the centre of a meadow.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b12e3",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Put the horse at the far right."
+            },
+            "seen": "SEEN: A white horse in the centre of a wide meadow, no fence.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          },
+          {
+            "name": "b12e4",
+            "verdict": {
+              "kind": "revise",
+              "instruction": "Put the horse at the far right."
+            },
+            "seen": "SEEN: A large white horse in the centre, close to the camera.",
+            "met": [],
+            "unmet": [
+              1
+            ]
+          }
+        ],
+        "tried": [
+          {
+            "name": "b12e",
+            "approach": "edit",
+            "rung": "qwen-image-edit-2511-lightning",
+            "above": {
+              "better": "qwen-image-edit-2511",
+              "best": "qwen-image-edit-2511"
+            },
+            "seconds": "45",
+            "seed": 121,
+            "base": "/channel/b11.png",
+            "text": "Move the white horse from the centre of the meadow to the far right edge of the picture; keep everything else as it is.",
+            "kind": "placement",
+            "why": "The first edit moved nothing, so the instruction names both places.",
+            "refused": []
+          },
+          {
+            "name": "b12e2",
+            "approach": "edit",
+            "rung": "qwen-image-edit-2511",
+            "seconds": "869",
+            "seed": 122,
+            "base": "/channel/b11.png",
+            "text": "Move the white horse to the far right, beside the fence, smaller and farther away; keep everything else as it is.",
+            "kind": "placement",
+            "why": "The default edit moved nothing twice, so a better model is tried.",
+            "refused": []
+          },
+          {
+            "name": "b12e3",
+            "approach": "redraw",
+            "rung": "hidream-i1-fast",
+            "above": {
+              "better": "z-image",
+              "best": "hidream-i1-full"
+            },
+            "seconds": "89",
+            "seed": 123,
+            "text": "A white horse stands at the far right of a wide green meadow in soft evening light, the middle and left of the meadow empty, tall trees behind. The image is photorealistic and cinematic, with cinematic lighting.",
+            "kind": "placement",
+            "why": "Edits left the horse near the centre, so the picture is drawn again.",
+            "refused": []
+          },
+          {
+            "name": "b12e4",
+            "approach": "redraw",
+            "rung": "hidream-i1-full",
+            "seconds": "478",
+            "seed": 124,
+            "text": "At the right edge of the frame a white horse grazes; the rest of the frame is empty green meadow in soft evening light, a wooden fence and tall trees far behind. The image is photorealistic and cinematic, with cinematic lighting.",
+            "kind": "placement",
+            "why": "The first redraw centred the horse, so the best model draws it at the right edge.",
+            "refused": []
+          }
+        ]
+      },
+      "says": {
+        "things": [
+          "horse"
+        ],
+        "side": "right"
+      },
+      "expect": {
+        "move": "new"
+      }
+    }
+  ]
+}

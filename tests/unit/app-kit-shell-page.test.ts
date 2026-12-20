@@ -1,4 +1,4 @@
-// The page an application's own address serves (docs/plans/applications.md, Version 1.5, R115 to R120; A77 to A79): one
+// The page an application's own address serves (docs/plans/archive/applications.md, Version 1.5, R115 to R120; A77 to A79): one
 // experience with the website's console. The page's exact text; its top bar's structure; the theme it names to the
 // bundle, the same attribute and value the bundle's stylesheet reads and the website's host sets; its frame's tokens,
 // the console's dark ones as the bundle's own dark theme has them; and the logo, the website's file byte for byte.
@@ -43,7 +43,7 @@ describe("an application's own page (Version 1.5)", () => {
   </head>
   <body>
     <header class="shell-bar">
-      <a class="shell-brand" href="/"><img src="/portal/static/logo.svg" alt="" width="28" height="28"><span>SimplyAutonomous.AI</span></a>
+      <div class="shell-brand"><img src="/portal/static/logo.svg" alt="" width="28" height="28"><span>SimplyAutonomous.AI</span></div>
       <h1 class="shell-title">Image Generation</h1>
     </header>
     <main id="app" data-entry="app.js" data-asha-theme="dark"></main>
@@ -53,17 +53,20 @@ describe("an application's own page (Version 1.5)", () => {
 `);
   });
 
-  it('has a top bar of the brand, a link to the portal holding the logo and the company’s name, then the one <h1>, and nothing else', () => {
+  it('has a top bar of the brand, the logo and the company’s name as text and no link, then the one <h1>, and nothing else', () => {
     const html = shellHtml('app.js', 'Image Generation');
     const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
     // Every element the bar opens, in order.
     expect([...header.matchAll(/<([a-z0-9]+)[ >]/g)].map((match) => match[1])).toEqual([
       'header',
-      'a',
+      'div',
       'img',
       'span',
       'h1',
     ]);
+    // No way to the portal from here: this tab holds no key of the portal's (docs/plans/chat.md, design 5.5).
+    expect(html).not.toContain('<a ');
+    expect(html).not.toContain('href="/"');
     expect(html.match(/<h1/g)).toHaveLength(1);
     expect(SHELL_BRAND).toBe('SimplyAutonomous.AI');
     // What the website's bar has and this one leaves out (R118): the menu button, Refresh and the account.
@@ -129,6 +132,8 @@ describe("an application's own page (Version 1.5)", () => {
       'text-overflow: ellipsis;',
     ])
       expect(title).toContain(line);
+    // The brand is text and no link, so nothing in the frame styles it for keyboard focus.
+    expect(FRAME_CSS).not.toContain('.shell-brand:focus-visible');
     const brand = rule('.shell-brand');
     expect(brand).toContain('font-size: 15px;');
     expect(brand).toContain('font-weight: 700;');

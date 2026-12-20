@@ -25,8 +25,11 @@ export interface VendorStaging {
   readonly cacheDir: string;
   /** The machine's architecture, as `uname -m` or Docker reports it (`arm64`, `aarch64`, `x86_64`, …). */
   readonly architecture: string;
-  /** Downloads `url` to the file `dest`, bounded by the caller; rejects when it cannot. */
-  readonly download: (url: string, dest: string) => Promise<void>;
+  /**
+   * Downloads `url` to the file `dest`, bounded by the caller; rejects when it cannot. Aborted with `signal` (the
+   * daemon's stop), it gives up and rejects with the signal's reason, writing nothing more to `dest`.
+   */
+  readonly download: (url: string, dest: string, signal?: AbortSignal) => Promise<void>;
 }
 
 /** The architectures the pins are for: arm64, as macOS and Docker each name it. */
@@ -70,11 +73,16 @@ export class VendorArchitectureRefused extends Error {
   }
 }
 
-/** The sha256 (hex) and sha512 (base64) of a file, read once as a stream. */
-async function digestsOf(path: string, read: FileReader): Promise<{ sha256: string; sha512: string }> {
+/** The sha256 (hex) and sha512 (base64) of a file, read once as a stream; a stop ends the reading at its next chunk. */
+async function digestsOf(
+  path: string,
+  read: FileReader,
+  signal: AbortSignal | undefined,
+): Promise<{ sha256: string; sha512: string }> {
   const sha256 = createHash('sha256');
   const sha512 = createHash('sha512');
   for await (const chunk of read(path)) {
+    signal?.throwIfAborted();
     sha256.update(chunk);
     sha512.update(chunk);
   }
@@ -82,8 +90,13 @@ async function digestsOf(path: string, read: FileReader): Promise<{ sha256: stri
 }
 
 /** Why `path` is not the pinned `file`, or undefined when its sha256 (and sha512, when pinned) match. */
-async function mismatch(path: string, file: VendorFile, read: FileReader): Promise<string | undefined> {
-  const got = await digestsOf(path, read);
+async function mismatch(
+  path: string,
+  file: VendorFile,
+  read: FileReader,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> {
+  const got = await digestsOf(path, read, signal);
   if (got.sha256 !== file.sha256) return `its sha256 is ${got.sha256}, not the pinned ${file.sha256}`;
   if (file.sha512 !== undefined && got.sha512 !== file.sha512)
     return `its sha512 is ${got.sha512}, not npm's pinned ${file.sha512}`;
@@ -102,13 +115,20 @@ async function exists(path: string): Promise<boolean> {
 
 /**
  * The checked copy of `file` in the cache: the cached one when it is there and still matches its pins, else a fresh
- * download, checked before it is renamed into place. Throws VendorFileRefused naming the file when either fails.
+ * download, checked before it is renamed into place. Throws VendorFileRefused naming the file when either fails, and the
+ * stop's reason when `signal` aborts first: the download in hand is given up and its temporary file removed, so the cache
+ * holds only files that passed their checks and the next launch downloads the file again.
  */
-async function cachedFile(file: VendorFile, staging: VendorStaging, read: FileReader): Promise<string> {
+async function cachedFile(
+  file: VendorFile,
+  staging: VendorStaging,
+  read: FileReader,
+  signal: AbortSignal | undefined,
+): Promise<string> {
   const folder = join(staging.cacheDir, file.sha256);
   const cached = join(folder, file.file);
   if (await exists(cached)) {
-    const problem = await mismatch(cached, file, read);
+    const problem = await mismatch(cached, file, read, signal);
     if (problem !== undefined) throw new VendorFileRefused(file.file, `the cached copy ${cached}: ${problem}`);
     return cached;
   }
@@ -116,14 +136,16 @@ async function cachedFile(file: VendorFile, staging: VendorStaging, read: FileRe
   const part = join(folder, `.${file.file}.${randomBytes(6).toString('hex')}.part`);
   try {
     try {
-      await staging.download(file.url, part);
+      await staging.download(file.url, part, signal);
     } catch (error) {
+      // A download given up because of the stop is not a refused file: the reason is the stop's.
+      signal?.throwIfAborted();
       throw new VendorFileRefused(
         file.file,
         `its download from ${file.url} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const problem = await mismatch(part, file, read);
+    const problem = await mismatch(part, file, read, signal);
     if (problem !== undefined) throw new VendorFileRefused(file.file, `the download from ${file.url}: ${problem}`);
     await rename(part, cached);
     return cached;
@@ -135,7 +157,8 @@ async function cachedFile(file: VendorFile, staging: VendorStaging, read: FileRe
 /**
  * Stages `files` into `<contextDir>/vendor/`, each from the download cache after its checks (coding-agent R5).
  * Refuses, before any file is read, an architecture other than arm64; then each file in order, the first that fails
- * its checks stopping staging.
+ * its checks stopping staging. `signal` (the daemon's stop) is checked before each file, while a file is downloaded and
+ * while it is checked: the stop's reason is thrown, and no file begun after it is asked for.
  */
 export async function stageVendorFiles(
   image: string,
@@ -143,13 +166,15 @@ export async function stageVendorFiles(
   contextDir: string,
   staging: VendorStaging,
   read: FileReader,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (files.length === 0) return;
   if (!ARM64.has(staging.architecture)) throw new VendorArchitectureRefused(image, staging.architecture);
   const vendorDir = join(contextDir, 'vendor');
   await mkdir(vendorDir, { recursive: true });
   for (const file of files) {
-    const cached = await cachedFile(file, staging, read);
+    signal?.throwIfAborted();
+    const cached = await cachedFile(file, staging, read, signal);
     await copyFile(cached, join(vendorDir, file.file));
   }
 }
@@ -171,14 +196,15 @@ export class VendorDownloadFailed extends Error {
 /**
  * The downloader the daemon stages vendored files with (coding-agent R5, the lead's implementation call of
  * 2026-11-26): `fetch` with redirects followed, aborted when no byte arrives for `stallTimeoutMs`, writing to `dest`,
- * which must not exist (the caller's run-unique temporary path), and stopped past `maxBytes` (VENDOR_FILE_MAX_BYTES).
+ * which must not exist (the caller's run-unique temporary path), stopped past `maxBytes` (VENDOR_FILE_MAX_BYTES), and
+ * stopped by the caller's `signal` with the signal's reason (joined with the stall's own controller).
  */
 export function fetchDownloader(props: {
   readonly fetch: typeof fetch;
   readonly stallTimeoutMs: number;
   readonly maxBytes: number;
 }): VendorStaging['download'] {
-  return async (url, dest) => {
+  return async (url, dest, signal) => {
     const controller = new AbortController();
     const stall = { happened: false };
     const onStall = (): void => {
@@ -187,7 +213,10 @@ export function fetchDownloader(props: {
     };
     let timer = setTimeout(onStall, props.stallTimeoutMs);
     try {
-      const response = await props.fetch(url, { signal: controller.signal, redirect: 'follow' });
+      const response = await props.fetch(url, {
+        signal: signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]),
+        redirect: 'follow',
+      });
       if (!response.ok || response.body === null)
         throw new VendorDownloadFailed(url, `HTTP ${String(response.status)}`);
       const out = createWriteStream(dest, { flags: 'wx', flush: true });

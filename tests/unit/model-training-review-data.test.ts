@@ -1,4 +1,4 @@
-// The `review-data` block of the model training pack's `train` environment (docs/plans/model-training-team.md R13,
+// The `review-data` block of the model training pack's `train` environment (docs/plans/archive/model-training-team.md R13,
 // R14; its build notes "The blocks" and "What is copied from the Pico V3 tools"; Answered 46), without a daemon: job.py
 // run by the host's Python 3.14 as a job is run. The checks are the Pico V3 gate's (`dataset_review_v3.py` and
 // `dataset_review.py` at their snapshot), each failing the job as `--warn-as-block` has it, a row named by its

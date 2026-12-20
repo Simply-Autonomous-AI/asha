@@ -1,4 +1,4 @@
-// A member's answer as the director takes it (docs/plans/coding-team.md R12, R16, R17): its last line read as one of
+// A member's answer as the director takes it (docs/plans/archive/coding-team.md R12, R16, R17): its last line read as one of
 // the member's forms, and the file a form names copied into /director/record/answers/ on receipt, with its sha256, the
 // director reading only that copy afterwards. A form names the file its member's SDK wrote,
 // `/channel/<member>-<n>.json` (`.md` for the coder's dispute): a path elsewhere, another member's file, a link, a file

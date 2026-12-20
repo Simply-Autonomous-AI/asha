@@ -1,4 +1,4 @@
-// A message's files, uploaded from the page (docs/plans/archive/portal.md R8a; docs/plans/image-generation.md R20): the one
+// A message's files, uploaded from the page (docs/plans/archive/portal.md R8a; docs/plans/archive/image-generation.md R20): the one
 // implementation the Send view and the Watch view's message box share. Every file is checked as the CLI checks file=
 // — its name, the credential deny list's file-name entries, its size, the count — then the channel's file space made
 // ready (its cloud warnings said), its bounds checked, each file's sha256 taken and one upload made. It is converse()'s
@@ -51,9 +51,9 @@ export interface AttachFilesProps {
   readonly files: readonly File[];
   /** Where the CLI's lines go: each ✗ and ⚠ line on stderr, each `attached …` line as --verbose progress. */
   readonly out: Out;
-  /** Told of each file once the daemon has taken it, with the /channel path it was given (R20's thumbnails). */
-  readonly sent?: (file: File, path: string) => void;
-  /** Ends the space's stream and the upload when it aborts (docs/plans/applications.md R79: an application's cancel). */
+  /** Told of each file once the daemon has taken it, with its sha256, as its message names it (R20's thumbnails). */
+  readonly sent?: (file: File, sha256: string) => void;
+  /** Ends the space's stream and the upload when it aborts (docs/plans/archive/applications.md R79: an application's cancel). */
   readonly signal?: AbortSignal;
 }
 
@@ -171,7 +171,7 @@ export async function attachFiles(props: AttachFilesProps): Promise<string | Lic
   answer.answer.files.forEach((f, i) => {
     const file = present(files[i], 'files[i]');
     out.progress(attachedLine(file.name, f));
-    props.sent?.(file, f.path);
+    props.sent?.(file, f.sha256);
   });
   return answer.answer.upload;
 }

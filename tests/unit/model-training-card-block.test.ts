@@ -1,4 +1,4 @@
-// The `card` block of the model training pack's `train` environment (docs/plans/model-training-team.md R18; Answered
+// The `card` block of the model training pack's `train` environment (docs/plans/archive/model-training-team.md R18; Answered
 // 87): the release folder of a release candidate in the job's own out/release/, and its small files at the write path
 // the director's collect copies. Run by the host's Python 3.14 as the daemon runs a job
 // (tests/helpers/model-training-block-run.ts), the base's profile and catalogue entry files of the test's own pack and

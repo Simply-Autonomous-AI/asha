@@ -1,4 +1,4 @@
-// The module base image's entry point (src/module-runtime/main.ts; docs/plans/extension-modules.md R5, R34, R37; the
+// The module base image's entry point (src/module-runtime/main.ts; docs/plans/archive/extension-modules.md R5, R34, R37; the
 // round-1 code review of 2026-11-05, R1-COVERAGE-007): it runs the module installed at /module on this process, and a
 // module that cannot start rejects the import, so the container exits with the failure.
 

@@ -1,4 +1,4 @@
-# The coding team's scripted director (docs/plans/coding-team.md R4, R11, R13; its build notes "The file tree" and
+# The coding team's scripted director (docs/plans/archive/coding-team.md R4, R11, R13; its build notes "The file tree" and
 # "The images' folders"): it consults no model, alone runs the repository's commands and decides the run's result. The
 # build notes' 33 Alpine files — coding-agent's 17 (git, ripgrep, bash among them) and the team's 16 for Python 3,
 # pip and zsh — are vendored by their pinned sha256 by the harness's staging (image.json's `vendor`) and installed here with no
@@ -19,7 +19,7 @@
 # gives its environment and the image's /bin/sh.
 #
 # Base pinned by digest (node:24-alpine, Node v24.22.3 on Alpine 3.24.4, read from Docker Hub by `docker pull` in asha's VM
-# 2026-11-30; docs/plans/node-24-upgrade.md R5, ahead of the other images, which stay on node:22-alpine until its step 6).
+# 2026-11-30; docs/plans/archive/node-24-upgrade.md R5, ahead of the other images, which stay on node:22-alpine until its step 6).
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json && mkdir -p /workspace && chown node:node /workspace

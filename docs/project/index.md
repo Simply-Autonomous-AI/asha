@@ -14,7 +14,7 @@ What asha is, what it is for, and the rules every change follows. Procedures are
 > - Objectives: local first, every multi-agent pattern demonstrated, drop-in modules, enterprise grade; patterns, modules and the enterprise targets have plans.
 > - PRINCIPLES.md governs; AGENTS.md adds this repo's rules. The gate is `npm run check`; there is no deploy path.
 > - Copyright © 2026 SimplyAutonomous.AI, LLC. Licensed under PolyForm Noncommercial 1.0.0 or PolyForm Small Business 1.0.0, at the user's choice; any other use needs a licence agreement signed with the company. Published on GitHub as `Simply-Autonomous-AI/asha` from 0.2.0 (2026-10-18; moved there the same day from `SimplyAutonomous-AI/asha`, which redirects to it), with its Terms of Service, Privacy Policy and contributor licence agreement.
-> - The [Terms of Service](../../TERMS.md), the [Privacy Policy](../../PRIVACY.md) and the [contributor licence agreement](../../CLA.md) are drafts, not reviewed by counsel, published as they are at the owner's direction (2026-10-18, `docs/plans/oss-release.md`, gate G3).
+> - The [Terms of Service](../../TERMS.md), the [Privacy Policy](../../PRIVACY.md) and the [contributor licence agreement](../../CLA.md) are drafts, not reviewed by counsel, published as they are at the owner's direction (2026-10-18, `docs/plans/archive/oss-release.md`, gate G3).
 
 ## Summary {#summary}
 
@@ -27,7 +27,7 @@ What asha is, what it is for, and the rules every change follows. Procedures are
 
 | Fact | Value | Source |
 |---|---|---|
-| Package | `asha` 0.2.12 (named `simplyautonomous-ai-harness` until 2026-10-16, `docs/plans/oss-release.md` R27), `"private": true`, `"license": "SEE LICENSE IN LICENSE"`, `"author": "SimplyAutonomous.AI, LLC"` | [package.json](../../package.json) |
+| Package | `asha` 0.2.15 (named `simplyautonomous-ai-harness` until 2026-10-16, `docs/plans/archive/oss-release.md` R27), `"private": true`, `"license": "SEE LICENSE IN LICENSE"`, `"author": "SimplyAutonomous.AI, LLC"` | [package.json](../../package.json) |
 | Runtime | Node.js `^24.0.0` (the range both Vitest 5 and ESLint 10 support, less Node 22, dropped 2026-11-29, and Node 26, which removed a flag 7 scripts pass; needed for `npm install`; product code stops at `@types/node` 24.0 and `lib` ES2024, [Quality](../quality/index.md#typecheck)), TypeScript 6.0.3 | [package.json](../../package.json) |
 | Status | First slice: single- and multi-agent hello world, and the `memory` recipe with four memory tiers | [AGENTS.md](../../AGENTS.md) §1 |
 | Remote | A private server, only sometimes reachable (`git remote get-url origin`) | [AGENTS.md](../../AGENTS.md) §2 |
@@ -39,9 +39,9 @@ The owner's objectives (2026-09-27). Work toward them starts as a plan (PRINCIPL
 | Objective | What it means | Plan |
 |---|---|---|
 | **1. Local first** | Every core capability runs on the user's hardware with local models. Cloud modules are optional; nothing in the core or the gate depends on one. The gate needs the network only to fill cold caches (host tools, the model, the images' base); the unit and integration suites refuse any connection but loopback, and every network call site is listed by a guard ([the gate stays offline](../quality/index.md#offline), since 2026-10-02). | holds today ([Models](../architecture/models.md)) |
-| **2. Every multi-agent pattern, demonstrated** | A runnable, tested, documented example of each significant orchestration, supervision and collaboration pattern. Delegation is built ([Channels](../architecture/channel.md#delegation)); the owner confirmed all 23 patterns of the catalogue (decisions/queue.json at `f538cb7`, record `pattern-catalogue`). | <span class="badge planned">planned: orchestration-patterns</span> `docs/plans/orchestration-patterns.md` |
-| **3. Drop-in modules** | Tools (web search such as Tavily, trading such as Alpaca) and model providers (Anthropic, OpenAI, AWS Bedrock, Google, Microsoft Azure) added as modules, with no change to the core. A cloud module is off unless a recipe grants it; a metered one needs a written estimate and the owner's approval (§7). | built 2026-10-02 by `docs/plans/extension-modules.md`: the [module](../architecture/modules.md) contracts, sandbox, egress proxy, approvals, meter and command plugins, with the reference `tavily` (Tavily) and `bedrock` (AWS Bedrock) modules and the AWS CLI plugin, tested against fakes; no vendor called yet (keys and credential are the owner's to give); trading is out of scope (the owner, question 6); TODO: the colima sandbox proofs and the gate run (plan (`docs/plans/extension-modules.md`)) |
-| **4. Enterprise grade** | Quality, reliability, performance, security and privacy fit for an enterprise, shown by evidence through [the principles](../../PRINCIPLES.md) and [Quality controls](../quality/index.md). The owner approved fourteen measurable targets on 2026-09-27 (decisions/queue.json record `enterprise-targets-approval`, option a): reply and launch times, no flaky tests, findable failures, crash recovery, no open door for containers, secrets, pinned dependencies, and data kept local, each to become an automated check in the gate. | standing; <span class="badge planned">planned: enterprise-targets</span> `docs/plans/enterprise-targets.md` |
+| **2. Every multi-agent pattern, demonstrated** | A runnable, tested, documented example of each significant orchestration, supervision and collaboration pattern. Delegation is built ([Channels](../architecture/channel.md#delegation)); the owner confirmed all 23 patterns of the catalogue (decisions/queue.json at `f538cb7`, record `pattern-catalogue`). | <span class="badge planned">planned: orchestration-patterns</span> `docs/plans/archive/orchestration-patterns.md` |
+| **3. Drop-in modules** | Tools (web search such as Tavily, trading such as Alpaca) and model providers (Anthropic, OpenAI, AWS Bedrock, Google, Microsoft Azure) added as modules, with no change to the core. A cloud module is off unless a recipe grants it; a metered one needs a written estimate and the owner's approval (§7). | built 2026-10-02 by `docs/plans/archive/extension-modules.md`: the [module](../architecture/modules.md) contracts, sandbox, egress proxy, approvals, meter and command plugins, with the reference `tavily` (Tavily) and `bedrock` (AWS Bedrock) modules and the AWS CLI plugin, tested against fakes; no vendor called yet (keys and credential are the owner's to give); trading is out of scope (the owner, question 6); TODO: the colima sandbox proofs and the gate run (plan (`docs/plans/archive/extension-modules.md`)) |
+| **4. Enterprise grade** | Quality, reliability, performance, security and privacy fit for an enterprise, shown by evidence through [the principles](../../PRINCIPLES.md) and [Quality controls](../quality/index.md). The owner approved fourteen measurable targets on 2026-09-27 (decisions/queue.json record `enterprise-targets-approval`, option a): reply and launch times, no flaky tests, findable failures, crash recovery, no open door for containers, secrets, pinned dependencies, and data kept local, each to become an automated check in the gate. | standing; <span class="badge planned">planned: enterprise-targets</span> `docs/plans/archive/enterprise-targets.md` |
 
 ## Principles and repo rules {#principles}
 
@@ -53,7 +53,7 @@ The owner's objectives (2026-09-27). Work toward them starts as a plan (PRINCIPL
 
 ### How the principles apply here {#repo-rules}
 
-- **§1:** no deploy path. The gate is `npm run check`, one runner (`tools/gate/`) over thirteen steps — the first five at once (lint, unused code, format check, typecheck, secret scan), then unit → integration → build → demo selection → agents → the film crew team → eval → routing — and nothing is done until it is green. An agent runs it as `npm run -s check:quiet`.
+- **§1:** no deploy path. The gate is `npm run check`, one runner (`tools/gate/`) over fourteen steps — the first five at once (lint, unused code, format check, typecheck, secret scan), then API check → unit → integration → build → demo selection → agents → the film crew team → eval → routing — and nothing is done until it is green. An agent runs it as `npm run -s check:quiet`.
 - **§2:** origin is a private server; commit and push freely.
 - **§3:** the agent suite (`npm run test:agents`), the film crew team's suites (`npm run test:film-crew-team`, since 2026-11-26) and the eval (`npm run eval`) run real agents, all three in the gate. `npm run eval:routing` measures the model's routing choices; its gate step, `npm run eval:routing:gate`, is the last step of the gate (since 2026-09-29).
 - **§7:** a paid model API, a hosted service, a second model backend or a second container runtime each needs a written justification first.
@@ -67,7 +67,7 @@ The owner's objectives (2026-09-27). Work toward them starts as a plan (PRINCIPL
 | Area | Rule |
 |---|---|
 | Pins | Every model is pinned by Hugging Face commit sha plus a sha256 per file. A name or branch is never a pin. |
-| Licences | Verified for the exact repo and revision served; commercially permissive or one the owner lists; agreed to by each user (at their first launch that uses it, `docs/plans/licence-agreement.md`). |
+| Licences | Verified for the exact repo and revision served; commercially permissive or one the owner lists; agreed to by each user (at their first launch that uses it, `docs/plans/archive/licence-agreement.md`). |
 | Formats | GGUF or safetensors only. Pickle formats are never downloaded. |
 | Model cache | Only the harness writes it: stage, verify every sha256, rename atomically. A digest mismatch is fatal and never retried. |
 | Images | Rebuilt from the tree under test: each is tagged by its `asha.source` digest, so a changed tree is a new tag and a new build. |
@@ -90,7 +90,7 @@ The owner's objectives (2026-09-27). Work toward them starts as a plan (PRINCIPL
 - **The holder:** SimplyAutonomous.AI, LLC, a Texas single-member LLC; its legal name was decided on 2026-10-10. Its certificate of formation (Form 205) was submitted on 2026-10-10 and awaits the Secretary of State's review, and the written assignment of the existing code to it is not yet signed (the company's formation records, read 2026-10-11). The notice names the holder as the owner directed, before both are done. The `LICENSE` preamble is an agent's draft, tracked for attorney review in the company's legal records.
 - **`package.json`:** `"license": "SEE LICENSE IN LICENSE"`, npm's form for a custom licence (docs.npmjs.com, `package.json`, read 2026-10-12), since the condition makes the terms more than an SPDX expression can say. *(Amended 2026-10-12, record `harness-licence-indemnity`, option (b); it was `(PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0)`, the SPDX expression for the choice alone, read 2026-10-11.)* `"private": true` stays, and `"author"` is `SimplyAutonomous.AI, LLC <admin@simplyautonomous.ai>`.
 - **The Homebrew formula** declares `license :cannot_represent`, Homebrew's form for a licence no SPDX expression represents (docs.brew.sh, Licence Guidelines, read 2026-10-12). *(Amended 2026-10-12, record `harness-licence-indemnity`, option (b); it was `license any_of: ["PolyForm-Noncommercial-1.0.0", "PolyForm-Small-Business-1.0.0"]`.)*
-- **Not open source:** neither licence is approved by the Open Source Initiative (the SPDX list marks both so). asha is source-available. The release plan (`docs/plans/oss-release.md`) carries what publishing it needs, contribution terms among them.
+- **Not open source:** neither licence is approved by the Open Source Initiative (the SPDX list marks both so). asha is source-available. The release plan (`docs/plans/archive/oss-release.md`) carries what publishing it needs, contribution terms among them.
 - **Names and marks:** neither licence grants any right to use the names "asha" or "SimplyAutonomous.AI".
 - **Models are licensed separately,** per pinned revision, in each `catalogue/<id>.json` (`license.id`, `license.source`, `license.verified`); see [Models](../architecture/models.md).
 - **Before:**
@@ -102,7 +102,7 @@ TODO: licences of third-party dependencies (npm devDependencies, colima, docker,
 ## Terms {#terms}
 
 > [!WARNING] Drafts, not reviewed by counsel
-> The owner chose a full product Terms of Service and Privacy Policy (2026-09-27, decisions/queue.json record `asha-terms` at `f538cb7`). They, and the contributor licence agreement, were drafted on 2026-10-18 at the owner's direction and are published as they are, unreviewed: [TERMS.md](../../TERMS.md), [PRIVACY.md](../../PRIVACY.md), [CLA.md](../../CLA.md) (gate G3, waived in part by the owner, `docs/plans/oss-release.md`).
+> The owner chose a full product Terms of Service and Privacy Policy (2026-09-27, decisions/queue.json record `asha-terms` at `f538cb7`). They, and the contributor licence agreement, were drafted on 2026-10-18 at the owner's direction and are published as they are, unreviewed: [TERMS.md](../../TERMS.md), [PRIVACY.md](../../PRIVACY.md), [CLA.md](../../CLA.md) (gate G3, waived in part by the owner, `docs/plans/archive/oss-release.md`).
 
 Legal text is drafted, reviewed and tracked in the company's legal records, outside this repo; the published texts at this repo's root are copies of those records, byte for byte.
 

@@ -1,4 +1,4 @@
-// The Running view's timeline (docs/plans/low-text-round.md R1 (a) to (f), A2): a lane a roster member in the order
+// The Running view's timeline (docs/plans/archive/low-text-round.md R1 (a) to (f), A2): a lane a roster member in the order
 // of the stages, a bar a consult that began, placed by the page's own count of events (`seq`) and by nothing else.
 // Over the studio's run of 2026-12-06 (tests/fixtures/apps/studio-run.ts), cut at the points A2 names; every place is
 // the exact two-decimal percent, worked out beside its case.

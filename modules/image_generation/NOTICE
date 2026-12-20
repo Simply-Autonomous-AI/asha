@@ -1,5 +1,5 @@
 The image_generation pack runs image models by several makers, one rung of its generate and edit ladders at a time
-(docs/plans/image-generation.md).
+(docs/plans/archive/image-generation.md).
 
 - The models' weights: each catalogue entry under catalogue/ names its Hugging Face repository, the revision it is
   pinned at, every file with its sha256, and its licence with where it was read (read 2026-11-03 for

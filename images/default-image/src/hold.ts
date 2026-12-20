@@ -1,7 +1,7 @@
 // The `hold` tool (docs/plans/archive/patterns-phase-2.md R7): an image tool that
 // never returns a result. A recipe built to stall selects it — P14's `stuck`,
 // whose delivery must expire with the tool still holding
-// (docs/plans/orchestration-patterns.md R9: "a test tool that never acks
+// (docs/plans/archive/orchestration-patterns.md R9: "a test tool that never acks
 // within its bound"). It announces itself in the agent's log, so a scenario can
 // prove the fault fired, then waits for its signal, which only the call's own
 // bound aborts (60 s, image.json). A stop does not abort it: a kill (P14's case,

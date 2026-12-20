@@ -1,4 +1,4 @@
-// The files a picture is held in while it crosses the encrypted session (docs/plans/applications.md R81 and R94, as
+// The files a picture is held in while it crosses the encrypted session (docs/plans/archive/applications.md R81 and R94, as
 // amended 2026-12-07: the owner's "it should not have any such limit. Some phones take photos at up to 200 MBs."): an
 // upload's parts are written here as they arrive and posted to the daemon from here, and a read's file is fetched
 // from the daemon to here and sent from here piece by piece. Nothing of either is held in memory but the one part or

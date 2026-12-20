@@ -8,7 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -41,6 +41,7 @@ import {
 import type { Logger } from '../../src/daemon/log.js';
 import { InstallRefused } from '../../src/daemon/modules/install.js';
 import { timerSchedule } from '../../src/daemon/refusal-log/index.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths, type HarnessPaths } from '../../src/shared/paths.js';
 import { PROMPT, pathExists, readAnswer, readLines } from '../../src/cli/interactive.js';
 import {
@@ -5256,7 +5257,7 @@ describe('asha --portal (docs/plans/archive/portal.md R1, A1)', () => {
   });
 });
 
-describe('asha --app (docs/plans/applications.md R57, A42)', () => {
+describe('asha --app (docs/plans/archive/applications.md R57, A42)', () => {
   /** The daemon's applications listing: one application, ready. */
   const APPS = {
     contract: { major: 1, minor: 0 },
@@ -5284,12 +5285,16 @@ describe('asha --app (docs/plans/applications.md R57, A42)', () => {
     body: undefined,
     withSignal: true,
   };
+  /** The one-time code the daemon gives (docs/plans/chat.md R3): what the page holds in place of the credential. */
+  const OPENING_CODE = 'a1'.repeat(32);
+  const openingRequest = (body: unknown) => postOf('/v1/apps/open', body);
 
-  /** A daemon on port 5555 already running, answering health and the listing; the real 0600 writer; an opener exiting 0. */
+  /** A daemon on port 5555 already running, answering health, the listing and an opening code; the real 0600 writer; an opener exiting 0. */
   async function app(argv: readonly string[]) {
     const f = new FakeFetch((url) => {
       if (url.endsWith('/v1/health')) return json(200, health);
       if (url.endsWith('/v1/apps')) return json(200, APPS);
+      if (url.endsWith('/v1/apps/open')) return json(200, { code: OPENING_CODE });
       throw new Error(`--app requested ${url}`);
     });
     const opened: string[][] = [];
@@ -5317,20 +5322,27 @@ describe('asha --app (docs/plans/applications.md R57, A42)', () => {
     expect(code).toBe(EXIT.ok);
     const file = join(t.home, 'portal.html');
     expect(await readFile(file, 'utf8')).toBe(
-      `<!doctype html>\n<meta charset="utf-8">\n<title>asha app</title>\n<script>location.replace("http://127.0.0.1:5555/apps/image-generation/#c=${CREDENTIAL}&u=bob");</script>\n`,
+      `<!doctype html>\n<meta charset="utf-8">\n<title>asha app</title>\n<script>location.replace("http://127.0.0.1:5555/apps/image-generation/#o=${OPENING_CODE}");</script>\n`,
     );
     expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
     expect([written, opened]).toEqual([[file], [[file]]]);
     expect([t.io.out, t.io.err]).toEqual([['app: http://127.0.0.1:5555/apps/image-generation/\n'], []]);
-    expect(sent(requests)).toEqual([healthCheck(), appsRequest]);
+    // The page is given a code the daemon made for bob, never the daemon's key (chat step 4).
+    expect(await readFile(file, 'utf8')).not.toContain(CREDENTIAL);
+    expect(sent(requests)).toEqual([
+      healthCheck(),
+      appsRequest,
+      openingRequest({ app: 'image-generation', user: 'bob' }),
+    ]);
   });
 
-  it('--app image-generation with no user= takes the login name', async () => {
-    const { code, t } = await app(['--app', 'image-generation']);
+  it('--app image-generation with no user= asks for a code for the login name', async () => {
+    const { code, t, requests } = await app(['--app', 'image-generation']);
     expect(code).toBe(EXIT.ok);
     expect(await readFile(join(t.home, 'portal.html'), 'utf8')).toContain(
-      `/apps/image-generation/#c=${CREDENTIAL}&u=olga");`,
+      `/apps/image-generation/#o=${OPENING_CODE}");`,
     );
+    expect(sent(requests).at(-1)).toEqual(openingRequest({ app: 'image-generation', user: 'olga' }));
   });
 
   it('--app nope exits 1 naming the applications the daemon serves, writing and opening nothing', async () => {
@@ -5780,6 +5792,124 @@ describe("the daemon's lifetime from its environment (docs/plans/archive/idle-sh
   });
 });
 
+// docs/plans/archive/persistent-macos.md R12, R13, R19 (A12, A13): launchd starts a job again after any exit but 0.
+describe('asha --server started by launchd', () => {
+  const LABEL = 'launchd:ai.simplyautonomous.asha.0a1b2c3d';
+  /** `asha --server` as launchd runs it, or as a person does, `signals` sent to it once it listens, its stop failing or not. */
+  async function serve(options: {
+    readonly signals: readonly string[];
+    readonly supervisor?: string;
+    readonly stopFails?: boolean;
+    readonly startFails?: boolean;
+    readonly starts?: number;
+    /** SIGTERM comes while the daemon starts, its daemon.json written, rather than once it has. */
+    readonly early?: boolean;
+  }) {
+    const server = serverFakes();
+    const logger = new RecordingLogger();
+    const failure = new Error('the reclaim failed');
+    /** The server's own handler, once it listens: without one a SIGTERM ends the process, which launchd starts again. */
+    const handler: { sigterm?: () => void } = {};
+    const t = await context({
+      ...server.over,
+      createLogger: () => logger,
+      now: () => 1_796_979_600_000,
+      startDaemon: (props) => {
+        server.daemons.push(props);
+        if (options.startFails === true) return Promise.reject(failure);
+        if (options.early === true) present(handler.sigterm, 'a SIGTERM handler while the daemon starts')();
+        let end!: () => void;
+        const stopped = new Promise<void>((resolve, reject) => {
+          end = () => {
+            if (options.stopFails === true) reject(failure);
+            else resolve();
+          };
+        });
+        return Promise.resolve({
+          port: 7777,
+          requestStop: (source) => {
+            server.stops.push(source);
+            // The stop settles once every signal has come.
+            if (server.stops.length === options.signals.length) end();
+          },
+          stopped,
+          stop: () => Promise.resolve(),
+          bootEnsured: Promise.resolve(),
+        });
+      },
+      shutdownSignals: (listener) => {
+        handler.sigterm = () => {
+          listener('SIGTERM');
+        };
+        if (options.early !== true)
+          setImmediate(() => {
+            if (options.signals[0] === 'SIGTERM') listener('SIGTERM');
+          });
+        return () => undefined;
+      },
+    });
+    const ctx: CliContext = {
+      ...t.ctx,
+      env: { ...t.ctx.env, ...(options.supervisor === undefined ? {} : { ASHA_SUPERVISOR: options.supervisor }) },
+      service: {
+        ...t.ctx.service,
+        restartSignal: (listener) => {
+          setImmediate(() => {
+            if (options.signals.includes('SIGUSR2')) listener();
+          });
+          return () => undefined;
+        },
+      },
+    };
+    const paths = harnessPaths({ ASHA_HOME: t.home });
+    if (options.starts !== undefined) await writeFile(paths.serviceStarts, '1796979600\n'.repeat(options.starts));
+    await writeFile(paths.serviceGaveUp, '');
+    const code = await runCli(['--server'], ctx).catch((error: unknown) => error);
+    const left = (await readdir(t.home)).filter((name) => name.startsWith('service-')).sort(byCodeUnit);
+    return { code, left, failure, logger, server };
+  }
+
+  it.each([
+    ['a stop', ['SIGTERM'], false, 0],
+    ['a stop whose clean-up fails, which launchd must not undo', ['SIGTERM'], true, 0],
+    ['a restart', ['SIGUSR2'], false, 75],
+    ['a restart whose clean-up fails', ['SIGUSR2'], true, 75],
+    ['a restart asked of a server already stopping, which does not bring it back', ['SIGTERM', 'SIGUSR2'], false, 0],
+  ])('%s', async (_, signals, stopFails, code) => {
+    const run = await serve({ signals, stopFails, supervisor: LABEL, starts: 3 });
+    expect(run.code).toBe(code);
+    expect(run.server.stops).toEqual(signals.map((signal) => ({ source: 'signal', signal })));
+    // The daemon is told who started it; the count of starts is over, and the mark of an earlier loop with it.
+    expect(run.server.daemons.map((props) => props.startedBy)).toEqual([LABEL]);
+    expect(run.left).toEqual([]);
+    expect(run.server.held).toHaveLength(1);
+  });
+
+  it('a stop that comes while it starts is kept until it can stop, and is a stop', async () => {
+    const run = await serve({ signals: ['SIGTERM'], early: true, supervisor: LABEL, starts: 3 });
+    expect([run.code, run.server.stops, run.left]).toEqual([0, [{ source: 'signal', signal: 'SIGTERM' }], []]);
+  });
+
+  it('a start that fails is a failure, counted, whatever an earlier loop left', async () => {
+    const run = await serve({ signals: [], startFails: true, supervisor: LABEL, starts: 3 });
+    expect(run.code).toBe(run.failure);
+    expect(run.left).toEqual(['service-gave-up', 'service-starts']);
+  });
+
+  it('the sixth start in 300 s starts nothing and exits 0, which ends the loop', async () => {
+    const run = await serve({ signals: [], supervisor: LABEL, starts: 6 });
+    expect([run.code, run.server.daemons, run.left]).toEqual([0, [], ['service-gave-up']]);
+    expect(run.logger.events('error')).toEqual(['daemon.restart_intensity_exceeded']);
+  });
+
+  it('started by a person: the failure of a stop is thrown as ever, nothing counted, SIGUSR2 not listened to', async () => {
+    const run = await serve({ signals: ['SIGTERM'], stopFails: true, starts: 6 });
+    expect(run.code).toBe(run.failure);
+    expect(run.server.daemons.map((props) => 'startedBy' in props)).toEqual([false]);
+    expect(run.left).toEqual(['service-gave-up', 'service-starts']);
+  });
+});
+
 describe('asha --run-workflow (docs/plans/archive/workflows.md R3; A3)', () => {
   const WORKFLOW = {
     name: 'mug',
@@ -5884,7 +6014,7 @@ describe('asha --run-workflow (docs/plans/archive/workflows.md R3; A3)', () => {
     ]);
   });
 
-  it('rung=: the team launch carries the rungs (docs/plans/model-ladder.md R9, A9)', async () => {
+  it('rung=: the team launch carries the rungs (docs/plans/archive/model-ladder.md R9, A9)', async () => {
     const d = daemon();
     const { ctx, home } = await context({ fetch: d.f.fetch });
     await writeDaemonFile(home, 5555);
@@ -6155,7 +6285,7 @@ describe('asha --run-workflow (docs/plans/archive/workflows.md R3; A3)', () => {
     ],
     [
       'could not be installed',
-      'its pack image_generation could not be installed: model hidream-o1-image: the Hub did not answer: asha --install-module path=modules/image_generation --yes installs it (docs/plans/host-pack-auto-install.md R5)',
+      'its pack image_generation could not be installed: model hidream-o1-image: the Hub did not answer: asha --install-module path=modules/image_generation --yes installs it (docs/plans/archive/host-pack-auto-install.md R5)',
     ],
   ])('its pack %s: refused, exit 1, nothing launched (host-pack-auto-install R5, R6)', async (_, why) => {
     const d = daemon({ workflows: [{ name: 'mug', problem: `team image_generation: ${why}` }] });
@@ -6242,7 +6372,7 @@ describe('asha --run-workflow (docs/plans/archive/workflows.md R3; A3)', () => {
   });
 });
 
-describe('a launch refused for licences not agreed, at the terminal (docs/plans/licence-agreement.md R6, A6)', () => {
+describe('a launch refused for licences not agreed, at the terminal (docs/plans/archive/licence-agreement.md R6, A6)', () => {
   const REVISION = 'a'.repeat(40);
   const HEWO_SOURCE = `https://huggingface.co/Org/Hewo-GGUF/blob/${REVISION}/LICENSE`;
   const HIDREAM_SOURCE = `https://huggingface.co/HiDream-ai/HiDream-O1-Image/blob/${REVISION}/README.md`;
@@ -7005,14 +7135,15 @@ describe('a launch refused for licences not agreed, at the terminal (docs/plans/
     expect(USAGE.slice(flag, USAGE.indexOf('\n\n', flag))).toBe(
       [
         '  --accept-all-licenses',
-        '                   with a message, --interactive, --launch or --run-workflow:',
-        '                   agree, without being asked, to the model licences and pack',
-        '                   notices a launch is refused for. Without it, a launch in a',
-        '                   home that has not agreed to them lists them on stderr and',
-        '                   asks you to type yes at a terminal (the portal asks in a',
-        '                   dialog); off a terminal it fails. A yes is saved: a licence',
-        '                   or notice is asked again only when added or changed, at the',
-        '                   first launch that uses it. --yes never agrees',
+        '                   with a message, --interactive, --launch or --run-workflow',
+        '                   (by itself it is the command above): agree, without being',
+        '                   asked, to the model licences and pack notices a launch is',
+        '                   refused for. Without it, a launch in a home that has not',
+        '                   agreed to them lists them on stderr and asks you to type',
+        '                   yes at a terminal (the portal asks in a dialog); off a',
+        '                   terminal it fails. A yes is saved: a licence or notice is',
+        '                   asked again only when added or changed, at the first',
+        '                   launch that uses it. --yes never agrees',
       ].join('\n'),
     );
   });
@@ -7293,7 +7424,7 @@ describe("a message's default addressee: the one team's entry member (team-defau
   });
 });
 
-describe('rung= (docs/plans/model-ladder.md R9, A9)', () => {
+describe('rung= (docs/plans/archive/model-ladder.md R9, A9)', () => {
   const conversationStream = (events: unknown[]) => new Response(events.map((e) => wire(e)).join(''), SSE_OK);
   it('rung= on --launch sends rungs in the launch body, one per ladder', async () => {
     const f = new FakeFetch((url) =>

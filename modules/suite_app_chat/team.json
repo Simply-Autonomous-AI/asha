@@ -1,0 +1,11 @@
+{
+  "id": "suite_app_chat",
+  "description": "TEST-ONLY, never shipped. The stage suite's stand-in for the Chat application's team (the web repository's plan stage-e2e.md; part 3 tasks, T20): one scripted member, chat, on the test-only image images/suite-app-chat, which runs Chat's own answering loop, store and API with a scripted model and a scripted search, so it makes no model call and no search. The stage build copies this pack over modules/chat in its own copy of the tree, as chat (tools/stage-e2e/place-twin.mts), so the application launches it.",
+  "entry": "chat",
+  "members": [
+    {
+      "name": "chat",
+      "recipe": "chat.json"
+    }
+  ]
+}

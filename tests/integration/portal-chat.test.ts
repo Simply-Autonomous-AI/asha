@@ -806,7 +806,7 @@ for (const name of BROWSERS) {
     });
 
     // The returned-video case reads the video suite pack's fixture clip, which the public export leaves out: it is
-    // tests/integration/portal-chat-tree.test.ts's, an internal twin (docs/plans/oss-release.md R12).
+    // tests/integration/portal-chat-tree.test.ts's, an internal twin (docs/plans/archive/oss-release.md R12).
 
     it('the thread keeps the images of its newest 10 messages: an eleventh drops the oldest, and a second watch revokes every URL (A16; 3d-modeler R18)', async () => {
       const files = Array.from({ length: 11 }, (_, i) => returned(i + 1, `p${String(i + 1)}.png`, PNG_1X1));

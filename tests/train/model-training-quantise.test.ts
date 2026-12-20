@@ -1,4 +1,4 @@
-// The model training pack's `quantise` block on the studio (docs/plans/model-training-team.md R16, R26; Answered 92):
+// The model training pack's `quantise` block on the studio (docs/plans/archive/model-training-team.md R16, R26; Answered 92):
 // `parity`'s empty fuse of a synthetic base, then the pack engine's converter and quantiser
 // (modules/model_training/engines/llama-cpp-1.0.0-train.json, built by evals/probes/model-training-2026-11-29/engine.mts)
 // to a Q8_0 GGUF whose chat template is read back. The synthetic base carries the pinned base's tokenizer, since

@@ -1,4 +1,4 @@
-// The suite-coding-team-member image's opencode (docs/plans/coding-team.md R29): a script at opencode's program path,
+// The suite-coding-team-member image's opencode (docs/plans/archive/coding-team.md R29): a script at opencode's program path,
 // run by the member's session as opencode is (`opencode run --format json --title <id> -- <prompt>`, uid 1001, in
 // /repo, coding-agent R8's environment), which makes no model call. The prompt is the member's recipe document, a blank
 // line, and the director's consult text (src/agent-sdk/member-task.ts); the twin's documents each name their member on

@@ -69,6 +69,10 @@ describe('the inference kinds (R37)', () => {
       'ch_list',
       'ch_event',
       'ch_delta',
+      'api_req',
+      'api_cancel',
+      'api_res',
+      'api_end',
       'file_req',
       'file_info',
       'host_bye',
@@ -80,6 +84,7 @@ describe('the inference kinds (R37)', () => {
       'switches',
       'reads',
       'trace',
+      'again',
     ]);
   });
 

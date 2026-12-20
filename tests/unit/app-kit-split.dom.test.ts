@@ -1,4 +1,4 @@
-// The splitter (docs/plans/applications.md, Version 1, R68, A49), on the apps' fake DOM: a separator with its role,
+// The splitter (docs/plans/archive/applications.md, Version 1, R68, A49), on the apps' fake DOM: a separator with its role,
 // orientation and values; ArrowRight moving it 16 px; stopping at 160 px; Home and End reaching the limits; the pointer
 // dragging it; and the least height of a horizontal one, 96 px.
 

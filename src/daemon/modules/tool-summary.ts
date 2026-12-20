@@ -1,5 +1,5 @@
 // A module tool call's arguments in a few words, for the watch and conversation streams' `tool_start`
-// (docs/plans/portal-agent-activity.md R4): each argument as `<key> <value>`, short, a string cut to
+// (docs/plans/archive/portal-agent-activity.md R4): each argument as `<key> <value>`, short, a string cut to
 // SUMMARY_STRING_MAX characters, a key that names a secret hidden, the whole at most TOOL_SUMMARY_MAX characters. It
 // is shown to the channel's watchers, never to an agent and never logged; a consequential call's summary is empty
 // (extension-modules R12 (a): its arguments stay off the channel), which the caller decides.
@@ -48,11 +48,20 @@ function valueWords(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** The arguments of a call, in the order sent, as `<key> <value>, …`, at most TOOL_SUMMARY_MAX characters (R4). */
-export function argumentSummary(args: Readonly<Record<string, unknown>>): string {
+/**
+ * The arguments of a call, in the order sent, as `<key> <value>, …`, at most TOOL_SUMMARY_MAX characters (R4). Each key
+ * and each string shown is given to `redacted` first, whole, before anything flattens, quotes or cuts it: a secret with a
+ * quote, a backslash, a line break or a run of spaces, or one the cut would split, is no longer findable after (chat part
+ * 2, T7; R192), and a number, boolean or null as the summary writes it. A list or an object shows only its size, so
+ * nothing nested in it is ever shown.
+ */
+export function argumentSummary(args: Readonly<Record<string, unknown>>, redacted: (text: string) => string): string {
   const parts = Object.entries(args).map(([key, value]) => {
-    const name = cut(key, SUMMARY_KEY_MAX);
-    return SECRET_KEY.test(key) ? `${name} (hidden)` : `${name} ${valueWords(value)}`;
+    const name = cut(redacted(key), SUMMARY_KEY_MAX);
+    if (SECRET_KEY.test(key)) return `${name} (hidden)`;
+    // A string before it is cut or quoted; anything else as the summary writes it, so a secret of digits alone that
+    // comes as a number is taken out too (security review 3).
+    return `${name} ${typeof value === 'string' ? valueWords(redacted(value)) : redacted(valueWords(value))}`;
   });
   const whole = parts.join(', ');
   if (whole.length <= TOOL_SUMMARY_MAX) return whole;

@@ -1,9 +1,9 @@
-// The licence agreement (docs/plans/licence-agreement.md R1, R2, R4; A1): a fingerprint from the pinned licence file
+// The licence agreement (docs/plans/archive/licence-agreement.md R1, R2, R4; A1): a fingerprint from the pinned licence file
 // or the card's revision; a tree with no catalogue knowing nothing; an entry not of R1's shape refused before anything
 // is written; a recipe naming decisions using the decision model and its base; and the request refused naming its
 // field. The cases over a tree that holds the repository's image_generation pack — the known items, the one writer,
 // the lists a launch asks and the yes — are in the internal licence-agreement-tree.test.ts, as the published tree
-// does not hold the pack (docs/plans/oss-release.md R12).
+// does not hold the pack (docs/plans/archive/oss-release.md R12).
 
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -176,7 +176,7 @@ describe('the one writer (R1; A1)', () => {
     const file = join(await temp('asha-home-'), 'licence-agreement.json');
     const bad = { ...entryOf({ licences: [], notices: [] }), how: 'yes' } as unknown as AgreementEntry;
     await expect(writeLicenceAgreement(file, bad)).rejects.toStrictEqual(
-      new ShapeRefused('the entry.how', 'must be one of portal, terminal, flag'),
+      new ShapeRefused('the entry.how', 'must be one of portal, terminal, flag, website'),
     );
     await expect(readFile(file)).rejects.toStrictEqual(absent(file));
   });
@@ -352,7 +352,7 @@ describe('the request (R4)', () => {
     [
       'how of its own',
       { how: 'yes', agreement: { licences: [], notices: [], digest: 'd' } },
-      'the body.how must be one of portal, terminal, flag',
+      'the body.how must be one of portal, terminal, flag, website',
     ],
     [
       'no digest',

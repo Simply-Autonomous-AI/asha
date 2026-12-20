@@ -1,4 +1,4 @@
-// One generation of the Image Generation team, in the shapes the channel stream gives them (docs/plans/applications.md,
+// One generation of the Image Generation team, in the shapes the channel stream gives them (docs/plans/archive/applications.md,
 // Version 1, A47): the person asks the director for "a blue mug"; the director consults the analyst, then the writer;
 // it runs the pack's `generate` on the rung `hidream-i1-fast` with three progress events; it consults the critic; and it
 // replies to the person with b1.png and b1.json. Handles, ids and times are the channel's forms (`director-1`, an id a

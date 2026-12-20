@@ -9,7 +9,12 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AGREEMENT_NUMBER, ChannelFiles } from '../../src/daemon/cloud/channel-settings.js';
+import {
+  AGREEMENT_NUMBER,
+  OLDEST_ACCEPTED_AGREEMENT,
+  storedAgreement,
+} from '../../src/daemon/cloud/agreement-number.js';
+import { ChannelFiles } from '../../src/daemon/cloud/channel-settings.js';
 import {
   CheckinHardware,
   HARDWARE_NOTICE_NUMBER,
@@ -39,12 +44,12 @@ afterEach(async () => {
 describe('host-facts.json (R8, R11)', () => {
   it('is written with exactly its three keys, mode 0600, and read back for its host only', async () => {
     const files = new HostFactsFile(join(dir, 'cloud'));
-    await files.write({ hostId: HOST_ID, notice: null, usageText: 3 });
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(3) });
     expect(await readFile(join(dir, 'cloud', 'host-facts.json'), 'utf8')).toBe(
       '{\n  "hostId": "host-1",\n  "notice": null,\n  "usageText": 3\n}\n',
     );
     expect((await stat(join(dir, 'cloud', 'host-facts.json'))).mode & 0o777).toBe(0o600);
-    expect(await files.stored(HOST_ID)).toEqual({ hostId: HOST_ID, notice: null, usageText: 3 });
+    expect(await files.stored(HOST_ID)).toEqual({ hostId: HOST_ID, notice: null, usageText: storedAgreement(3) });
     expect(await files.stored('host-2')).toBeUndefined();
   });
 
@@ -93,7 +98,11 @@ describe('the usage agreement (R13)', () => {
     };
   }
 
-  const agreedAt = (number: number) => ({ number, at: '2026-12-02T19:28:00.000Z', how: 'terminal' as const });
+  const agreedAt = (number: number) => ({
+    number: storedAgreement(number),
+    at: '2026-12-02T19:28:00.000Z',
+    how: 'terminal' as const,
+  });
 
   // R8 as amended 2026-12-02: the channels agreement to text 3, whose see row names CPU use and GPU use, is the consent
   // a server bound before host-facts.json existed gave at `asha --cloud channels on` (the studio, 7:28 PM Central).
@@ -111,7 +120,11 @@ describe('the usage agreement (R13)', () => {
     ['an agreement to text 1', 'on', 1, null],
   ] as const)('is withdrawn by %s, whatever host-facts.json says', async (_name, mode, number, usageText) => {
     const { files, channels, usage } = agreement();
-    await files.write({ hostId: HOST_ID, notice: null, usageText });
+    await files.write({
+      hostId: HOST_ID,
+      notice: null,
+      usageText: usageText === null ? null : storedAgreement(usageText),
+    });
     await channels.write({ hostId: HOST_ID, mode, agreement: agreedAt(number), user: 'olga' });
     expect(await usage.agreed(HOST_ID)).toBe(false);
   });
@@ -120,25 +133,25 @@ describe('the usage agreement (R13)', () => {
     const { files, channels, usage } = agreement();
     await channels.write({ hostId: HOST_ID, mode: 'off', agreement: null, user: 'olga' });
     expect(await usage.agreed(HOST_ID)).toBe(false);
-    await files.write({ hostId: HOST_ID, notice: null, usageText: AGREEMENT_NUMBER });
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(AGREEMENT_NUMBER) });
     await channels.write({ hostId: 'host-2', mode: 'on', agreement: agreedAt(AGREEMENT_NUMBER), user: 'olga' });
     expect(await usage.agreed(HOST_ID)).toBe(true);
   });
 
   it('reads a corrupt channels.json as not agreed, logged once an hour', async () => {
     const { files, logger, usage } = agreement();
-    await files.write({ hostId: HOST_ID, notice: null, usageText: AGREEMENT_NUMBER });
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(AGREEMENT_NUMBER) });
     await writeFile(join(dir, 'channels.json'), '{"hostId":"host-1"}');
     expect([await usage.agreed(HOST_ID), await usage.agreed(HOST_ID)]).toEqual([false, false]);
     expect(logger.events('error')).toEqual(['cloud.host_facts_corrupt']);
   });
 
-  it('holds only for this host, with usageText the current agreement number', async () => {
+  it('holds only for this host, with usageText a number that counts, and not the one before the oldest that does', async () => {
     const { files, usage } = agreement();
     expect(await usage.agreed(HOST_ID)).toBe(false);
-    await files.write({ hostId: HOST_ID, notice: null, usageText: AGREEMENT_NUMBER });
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(AGREEMENT_NUMBER) });
     expect([await usage.agreed(HOST_ID), await usage.agreed('host-2')]).toEqual([true, false]);
-    await files.write({ hostId: HOST_ID, notice: null, usageText: AGREEMENT_NUMBER - 1 });
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(OLDEST_ACCEPTED_AGREEMENT - 1) });
     expect(await usage.agreed(HOST_ID)).toBe(false);
     await files.write({ hostId: HOST_ID, notice: null, usageText: null });
     expect(await usage.agreed(HOST_ID)).toBe(false);
@@ -435,9 +448,9 @@ describe("a check-in's hardware, by the binding's notice (R5, R8, R21; A13)", ()
     expect(await hardware.of(HOST_ID)).toBeUndefined();
     await files.write({ hostId: 'host-2', notice: HARDWARE_NOTICE_NUMBER, usageText: null });
     expect(await hardware.of(HOST_ID)).toBeUndefined();
-    await files.write({ hostId: HOST_ID, notice: null, usageText: 3 });
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(3) });
     expect(await hardware.of(HOST_ID)).toBeUndefined();
-    await files.write({ hostId: HOST_ID, notice: HARDWARE_NOTICE_NUMBER + 1, usageText: 3 });
+    await files.write({ hostId: HOST_ID, notice: HARDWARE_NOTICE_NUMBER + 1, usageText: storedAgreement(3) });
     expect(await hardware.of(HOST_ID)).toBeUndefined();
     expect(runner.calls).toEqual([]);
   });

@@ -519,7 +519,7 @@ describe('a returned file (portal R8)', () => {
   });
 });
 
-describe('a returned document in the send view (docs/plans/film-crew.md R26, A6)', () => {
+describe('a returned document in the send view (docs/plans/archive/film-crew.md R26, A6)', () => {
   it('lists a .md with a Download button, as it lists a picture, and draws neither: the watch view is the one that draws', async () => {
     const { client, send, blocks, log } = sendPage({ user: 'ann' });
     const files = [
@@ -577,8 +577,8 @@ describe('files with a message (portal R8a)', () => {
     const answer: UploadResponse = {
       upload: 'u-1',
       files: [
-        { name: 'a.txt', path: '/channel/a.txt', size: 5, sha256: 'x' },
-        { name: 'b.txt', path: '/channel/b.txt', size: 6, sha256: 'y' },
+        { name: 'a.txt', size: 5, sha256: 'x' },
+        { name: 'b.txt', size: 6, sha256: 'y' },
       ],
     };
     let uploaded!: () => void;
@@ -627,7 +627,7 @@ describe('files with a message (portal R8a)', () => {
       ['done', 'done'],
       'ann → lab (recipe hewo), 2 files',
       `div.note.warning p"${warning}"`,
-      `› image: ready\n${warning}\nattached a.txt as /channel/a.txt (5 bytes)\nattached b.txt as /channel/b.txt (6 bytes)\n› ann → lab: Hello\n› output bot-1 → ann:\n`,
+      `› image: ready\n${warning}\nattached a.txt (5 bytes)\nattached b.txt (6 bytes)\n› ann → lab: Hello\n› output bot-1 → ann:\n`,
     ]);
   });
 
@@ -643,7 +643,7 @@ describe('files with a message (portal R8a)', () => {
     ]);
   });
 
-  // docs/plans/film-crew.md R32: space_ready's bounds are the space's own ceilings, which an allowance raises.
+  // docs/plans/archive/film-crew.md R32: space_ready's bounds are the space's own ceilings, which an allowance raises.
   it("refuses by the bounds space_ready reports: the file past a raised space's entries is named with that figure, and one inside them is not refused by the defaults", async () => {
     const bounds = { bytes: 3_523_400_000, entries: 3_828, fileBytes: 25_000_000, returnMs: 20_000 };
     const past = sendPage({ user: 'ann' });
@@ -753,7 +753,7 @@ describe('a message whose launch is refused for licences not agreed (licence-agr
   const POSTED = [['POST', '/v1/licences', { how: 'portal', agreement: REFUSAL.agreement }, [200, 409]]];
   const ANSWER: UploadResponse = {
     upload: 'u-1',
-    files: [{ name: 'a.txt', path: '/channel/a.txt', size: 1, sha256: 'x' }],
+    files: [{ name: 'a.txt', size: 1, sha256: 'x' }],
   };
   /** The sha256 of the file's one byte, `a`, as the page hashes it for the upload's manifest. */
   const SHA_OF_A = 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb';
@@ -890,11 +890,7 @@ describe('a message whose launch is refused for licences not agreed (licence-agr
           block({
             state: ['done', 'done'],
             exchange: [YOU, REPLY],
-            lines: [
-              'hi\n',
-              '',
-              'attached a.txt as /channel/a.txt (1 bytes)\n› ann → main: Hello\n› output bot-1 → ann:\n',
-            ],
+            lines: ['hi\n', '', 'attached a.txt (1 bytes)\n› ann → main: Hello\n› output bot-1 → ann:\n'],
           }),
         ],
         [],

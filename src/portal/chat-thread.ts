@@ -50,7 +50,7 @@ export const FOLLOW_WITHIN_PX = 40;
 /** How many of the newest messages keep their inline images (and the object URLs behind them) live (3d-modeler R18). */
 export const MAX_PREVIEW_MESSAGES = 10;
 
-/** How often a live tool line's elapsed time is rewritten, in ms (docs/plans/portal-agent-activity.md R6). */
+/** How often a live tool line's elapsed time is rewritten, in ms (docs/plans/archive/portal-agent-activity.md R6). */
 export const TOOL_TICK_MS = 1_000;
 
 /**
@@ -67,7 +67,7 @@ const PERCENT = 100;
 
 /**
  * A tool call in flight (R6): its line, its words, when the page heard it begin, on the thread's clock, a laddered
- * call's estimate in seconds, and its latest progress (docs/plans/image-generation.md R25) — the step, the total, the
+ * call's estimate in seconds, and its latest progress (docs/plans/archive/image-generation.md R25) — the step, the total, the
  * time left it gave, in ms, and when the page heard it.
  */
 interface LiveTool {
@@ -93,7 +93,7 @@ interface LiveTool {
  * and reports its own failure (undefined, false) and does not reject. `load`'s signal is aborted when the thread no
  * longer shows the message — cleared for a new watch, or trimmed — and a load it aborts says and reports nothing.
  * `createUrl` makes an object URL of the bytes typed `type`, so the new tab a preview's link opens draws the image
- * and a video's player plays it (docs/plans/portal-agent-activity.md R1; video-generation R20).
+ * and a video's player plays it (docs/plans/archive/portal-agent-activity.md R1; video-generation R20).
  */
 export interface ThreadFiles {
   readonly load: (file: ReturnedFile, signal: AbortSignal) => Promise<Blob | undefined>;
@@ -224,11 +224,11 @@ export class ChatThread implements WatchObserver {
   }
 
   /**
-   * image-generation R20: `file`, which this page uploaded and the daemon put at `path`. The input bubble that attaches
+   * image-generation R20: `file`, which this page uploaded, by its sha256, as its message's attachment names it. The input bubble that attaches
    * it draws it, when it is a PNG or JPEG, from these bytes — no route fetches them back; a new watch forgets it.
    */
-  sent(path: string, file: File): void {
-    this.sentFiles.set(path, file);
+  sent(sha256: string, file: File): void {
+    this.sentFiles.set(sha256, file);
   }
 
   /** A watch opened on `channel`: the channel each tool line's colour is looked up on. */
@@ -486,8 +486,8 @@ export class ChatThread implements WatchObserver {
   /** The attachments this page sent and still holds, each taken from the held files once its bubble shows it (R20). */
   private heldImages(attached: readonly Attachment[]): HeldImage[] {
     return attached.flatMap((a) => {
-      const file = this.sentFiles.get(a.path);
-      this.sentFiles.delete(a.path);
+      const file = this.sentFiles.get(a.sha256);
+      this.sentFiles.delete(a.sha256);
       return file === undefined ? [] : [{ name: attachmentName(a), file }];
     });
   }
@@ -519,7 +519,7 @@ export class ChatThread implements WatchObserver {
    * R18: the first MAX_INLINE_PREVIEWS previewable files of a bubble, drawn as they arrive, in order; the lines stay.
    * A user's attachments this page holds (image-generation R20) are drawn at once from its own bytes, as many.
    * A video plays where an image is drawn (video-generation R20), a `.wav` plays in an audio player and a `.md` is
-   * drawn as its text (docs/plans/film-crew.md R26): the same rule, the same count, the same cap.
+   * drawn as its text (docs/plans/archive/film-crew.md R26): the same rule, the same count, the same cap.
    */
   private showPreviews(article: HTMLElement, returned: readonly ReturnedFile[], held: readonly HeldImage[]): void {
     const loader = this.files;
@@ -625,7 +625,7 @@ export class ChatThread implements WatchObserver {
   }
 
   /**
-   * A returned document in `entry`'s bubble (docs/plans/film-crew.md R26): its first DOCUMENT_PREVIEW_MAX_BYTES bytes as
+   * A returned document in `entry`'s bubble (docs/plans/archive/film-crew.md R26): its first DOCUMENT_PREVIEW_MAX_BYTES bytes as
    * the text of a `<pre>` inside `<details><summary>name</summary>` — one text node, never HTML, so a tag in it is
    * shown, not made — and, for a longer file, how many bytes are not shown. No object URL is made for it.
    */

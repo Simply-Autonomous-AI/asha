@@ -1,6 +1,6 @@
 // The stage's scene over the Image Generation team's own roster, read from modules/image_generation/team.json
-// (docs/plans/applications.md, Version 1, R66; R37 (i), A36): the half of tests/unit/app-kit-scene.test.ts that only
-// this tree holds. Shipped with the image_generation pack from 0.2.11 (docs/plans/oss-release.md R2, R12; until then
+// (docs/plans/archive/applications.md, Version 1, R66; R37 (i), A36): the half of tests/unit/app-kit-scene.test.ts that only
+// this tree holds. Shipped with the image_generation pack from 0.2.11 (docs/plans/archive/oss-release.md R2, R12; until then
 // an internal twin, its subject the pack the export left out).
 
 import { readFileSync } from 'node:fs';

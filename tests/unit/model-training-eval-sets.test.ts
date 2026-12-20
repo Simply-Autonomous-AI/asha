@@ -1,5 +1,5 @@
 // The blocks that make an evaluation set ready to freeze, `adapt-dataset` and `export-evals`, of the model training pack's
-// `train` environment (docs/plans/model-training-team.md R20, R29, R31, A34's adapt-dataset case; its build notes "The
+// `train` environment (docs/plans/archive/model-training-team.md R20, R29, R31, A34's adapt-dataset case; its build notes "The
 // blocks"; Answered 30, 50, 54), without a daemon: job.py run by the host's Python 3.14 as a job is run (the helper
 // tests/helpers/model-training-block-run.ts). Every answer is compared whole.
 

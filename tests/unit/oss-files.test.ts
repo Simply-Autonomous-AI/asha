@@ -1,4 +1,4 @@
-// The project files a public repository carries (docs/plans/oss-release.md R22–R24, R26, R27, R29, R38; A18, A20–A22):
+// The project files a public repository carries (docs/plans/archive/oss-release.md R22–R24, R26, R27, R29, R38; A18, A20–A22):
 // CONTRIBUTING.md with the contributor licence agreement's sentence, verbatim, and no link to CLA.md before gate G3;
 // SECURITY.md's one channel and policy; the Code of Conduct as the Contributor Covenant 2.1 fetched, but its contact;
 // the issue and pull-request templates; CLA.md absent until G3 records it; the CI workflow's every required property,
@@ -18,7 +18,7 @@ import { INSTALL_STEP } from '../helpers/browser.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
-const PLAN = join(ROOT, 'docs', 'plans', 'oss-release.md');
+const PLAN = join(ROOT, 'docs', 'plans', 'archive', 'oss-release.md');
 /** Gate G3's row, when the plans are here (the internal repository); a published clone has none to read. */
 const g3 = (): string[] | undefined =>
   existsSync(PLAN) ? statusRows(readFileSync(PLAN, 'utf8')).find((r) => r[0] === 'gate G3') : undefined;

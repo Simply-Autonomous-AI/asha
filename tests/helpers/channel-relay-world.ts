@@ -2,6 +2,7 @@
 // itself (the web plan cloud-connect-live-channels.md). One copy of what tests/unit/cloud-channel-relay.test.ts holds
 // inside itself, so that more test files can use it without that file being touched.
 
+import { AGREEMENT_NUMBER, storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import type { ChannelOnline, ControlApi, PostEnd, SayBody } from '../../src/daemon/cloud/channel-control.js';
 import {
   ChannelRelay,
@@ -9,12 +10,14 @@ import {
   type ChannelReport,
   type FilesHook,
 } from '../../src/daemon/cloud/channel-relay.js';
-import { AGREEMENT_NUMBER, type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
+import { type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
 import type { ActionFrame, ChannelAction } from '../../src/daemon/cloud/channel-frames.js';
 import { paddedSize } from '../../src/daemon/cloud/relay-crypto.js';
 import type { HostFrame } from '../../src/daemon/cloud/relay-frames.js';
 import type { Grant } from '../../src/daemon/cloud/relay-api.js';
+import type { ApiFailure } from '../../src/daemon/cloud/api-frames.js';
 import type { Role } from '../../src/daemon/cloud/channel-content.js';
+import type { WebAccess } from '../../src/daemon/cloud/channel-settings.js';
 import type { AgentSummary, ConversationEvent, WatchEvent } from '../../src/shared/protocol.js';
 import type { StartedEntry, StartedStore } from '../../src/daemon/cloud/started-record.js';
 import type { AppEntry } from '../../src/daemon/cloud/app-frames.js';
@@ -157,7 +160,7 @@ export function message(over: Record<string, unknown>): Record<string, unknown> 
 const AGREED: ChannelSettings = {
   hostId: 'h',
   mode: 'on',
-  agreement: { number: AGREEMENT_NUMBER, at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
+  agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-11-28T10:00:00.000Z', how: 'terminal' },
   user: 'local-user',
 };
 
@@ -174,7 +177,8 @@ export interface World {
   historyReads: string[];
   sent: Map<string, Record<string, unknown>[]>;
   open: (sid: string, who?: { role: Role; cal: string }) => void;
-  act: (sid: string, id: number, action: ChannelAction) => Promise<void>;
+  /** One action as it arrives; `n` is its frame's counter, the next one unless given: less, it was sent before. */
+  act: (sid: string, id: number, action: ChannelAction, n?: number) => Promise<void>;
   frames: (sid: string, kind?: string) => Record<string, unknown>[];
   events: (sid: string) => Record<string, unknown>[];
   /** When each frame of a session was sent, and its padded size in bytes. */
@@ -189,7 +193,7 @@ export interface World {
   /** A change of a job's record, as the job runner tells its watchers. */
   job: (job: JobView) => void;
   jobWatchers: Set<(job: JobView) => void>;
-  /** An application's requests and channel (docs/plans/applications.md R62, R63, R78): absent unless a test gives one. */
+  /** An application's requests and channel (docs/plans/archive/applications.md R62, R63, R78): absent unless a test gives one. */
   applications: Omit<ApplicationsHook, 'spool' | 'direct'> | undefined;
   /**
    * The direct upload's fetch route, GET and pinned bucket (the web plan direct-uploads.md, `amend-sdk`): absent unless
@@ -198,6 +202,22 @@ export interface World {
   direct: NonNullable<ApplicationsHook['direct']> | undefined;
   /** The free bytes the spool's disk reports (spool.ts): a petabyte unless a test makes it full. */
   diskFree: number;
+  /** The frames the session says wait for AppSync, of whatever kind is asked. */
+  waiting: number;
+  /** The applications' switch where the test gives no applications hook: on, so the access follows the mode (T9). */
+  appsOn: boolean;
+  /** The applications that have an API (T9): none unless a test names one. */
+  apiApps: Set<string>;
+  /** The grants list as the mint last gave it (T9, R136). */
+  minted: Grant[];
+  /** Each access the relay told, in order (T9). */
+  accessTold: WebAccess[];
+  /** Each shared person the relay told left (T9). */
+  leftTold: string[];
+  /** Whether sharing is on at the machine, as the relay's own settings read it. */
+  sharingOn: boolean;
+  /** Each failure the relay's calls in flight were cut with, for the writes (T9 fix round 1). */
+  writesCut: ApiFailure[];
   /** The relay's spool, in memory: its stream ends in microtasks, as the test clock's settling reads it. */
   readonly spool: MemorySpool;
   /** How many files the spool holds now: what a test reads to see a file removed. */
@@ -251,6 +271,7 @@ export function world(): World {
   const history = new Map<string, unknown[]>();
   const historyReads: string[] = [];
   const sent = new Map<string, Record<string, unknown>[]>();
+  let counter = 0;
   const w: World = {
     clock,
     daemon,
@@ -272,6 +293,14 @@ export function world(): World {
     applications: undefined,
     direct: undefined,
     diskFree: 1e15,
+    waiting: 0,
+    appsOn: true,
+    apiApps: new Set(),
+    minted: [],
+    accessTold: [],
+    leftTold: [],
+    sharingOn: true,
+    writesCut: [],
     spool: new MemorySpool(() => w.diskFree),
     spooled: () => w.spool.files.size,
     job: (job) => {
@@ -287,6 +316,7 @@ export function world(): World {
         sid,
         cal: who?.cal ?? `cal-${sid}`,
         role: who?.role ?? 'owner',
+        waiting: () => w.waiting,
         send: (frame: HostFrame) => {
           if (!('body' in frame)) throw new Error('not a channel frame');
           sent.get(sid)?.push({ k: frame.kind, ...frame.body });
@@ -298,10 +328,11 @@ export function world(): World {
         },
       });
     },
-    act: async (sid, id, action) => {
+    act: async (sid, id, action, n) => {
       const frame: { readonly kind: 'ch_action' } & ActionFrame = { kind: 'ch_action', id, action };
       w.relay.heard(sid);
-      w.relay.frame(sid, frame);
+      counter = Math.max(counter + 1, n ?? 0);
+      w.relay.frame(sid, frame, n ?? counter);
       await clock.advance(0);
     },
     frames: (sid, kind) => (sent.get(sid) ?? []).filter((each) => kind === undefined || each['k'] === kind),
@@ -319,6 +350,15 @@ export function world(): World {
     readSettings: () => Promise.resolve(w.settings),
     stageAllows: () => w.stage,
     grants: () => w.grants,
+    access: {
+      loginUser: 'login-user',
+      hasApi: (slug) => w.apiApps.has(slug),
+      minted: () => w.minted,
+      changed: (access) => w.accessTold.push(access),
+      left: (user) => w.leftTold.push(user),
+      sharing: () => w.sharingOn,
+      writes: (failure) => w.writesCut.push(failure),
+    },
     files: {
       returned: (channel, relayed, files) => w.files?.returned(channel, relayed, files) ?? Promise.resolve(),
       recall: (channel, records) => w.files?.recall(channel, records) ?? Promise.resolve(),
@@ -362,11 +402,11 @@ export function world(): World {
         appRun: (slug, boundMs) => applicationsOf(w).control.appRun(slug, boundMs),
         launchApp: (slug, boundMs, onEvent, onEnd) =>
           applicationsOf(w).control.launchApp(slug, boundMs, onEvent, onEnd),
-        space: (channel, boundMs) => applicationsOf(w).control.space(channel, boundMs),
         upload: (channel, user, file, boundMs) => applicationsOf(w).control.upload(channel, user, file, boundMs),
         file: (id, maxBytes, boundMs) => applicationsOf(w).control.file(id, maxBytes, boundMs),
       },
-      launchOn: () => applicationsOf(w).launchOn(),
+      // With no hook given, the switch is the world's own (T9: the access reads it at every tick).
+      launchOn: () => (w.applications === undefined ? Promise.resolve(w.appsOn) : w.applications.launchOn()),
       filesOn: () => applicationsOf(w).filesOn(),
       // Read at each request, as the relay reads it: the test's maker, or none (R124).
       get thumbnail() {

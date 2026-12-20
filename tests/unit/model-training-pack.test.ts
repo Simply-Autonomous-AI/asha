@@ -1,4 +1,4 @@
-// The model training pack's members (docs/plans/model-training-team.md R12, R14, R22, R25; its build notes "The team",
+// The model training pack's members (docs/plans/archive/model-training-team.md R12, R14, R22, R25; its build notes "The team",
 // "The answer forms" and "Files"; step 8; Answered 75, the lead's call under the owner's 2026-11-26 instruction):
 // team.json, the director's recipe and the eleven model members' recipes, each model member's guidance a brief its
 // recipe gives in full, and every example answer a brief shows read by the director's own parser for that member's

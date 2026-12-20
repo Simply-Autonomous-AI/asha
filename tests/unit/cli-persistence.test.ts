@@ -898,6 +898,39 @@ describe('--list-state and --reset-state: the refusals and failures the cases ab
       expect(await readdir(join(home, 'state', 'channels'))).toEqual(['main']);
     });
 
+    const KEPT = ['removed agent main/-/keeper memory', 'removed channel main board'];
+    it.each([
+      ["one agent's", ['channel=main', 'name=keeper'], ['main', 'other'], KEPT.slice(0, 1)],
+      ["a channel's", ['channel=main', '--yes'], ['other'], [...KEPT, 'removed channel main uploads']],
+      ['one of nothing else', ['channel=other', '--yes'], ['main'], ['removed channel other uploads']],
+      ['everything', ['all', '--yes'], [], [...KEPT, 'removed channel main uploads', 'removed channel other uploads']],
+    ])(
+      'the files people sent that still wait are listed, and go with the channel they were sent to: %s reset (applications R81a)',
+      async (_label, argv, left, removed) => {
+        const { ctx, home, out, err } = await context();
+        await savedHome(home);
+        const uploads = join(home, 'uploads');
+        for (const channel of ['main', 'other']) {
+          const id = (channel === 'main' ? 'a' : 'c').repeat(32);
+          await mkdir(join(uploads, channel, id), { recursive: true });
+          await writeFile(join(uploads, channel, id, '0'), 'sent');
+          const files = [{ name: 'a.txt', size: 4, sha256: 'b'.repeat(64) }];
+          const record = { id, channel, user: 'ivy', files, until: '2026-12-12T15:00:00.000Z', sent: false };
+          await writeFile(join(uploads, channel, id, 'upload.json'), JSON.stringify(record));
+        }
+        expect(await runCli(['--list-state'], ctx)).toBe(EXIT.ok);
+        expect(out).toContain('channel other uploads 4 2026-12-11T15:00:00.000Z\n');
+        out.length = 0;
+        expect([await runCli(['--reset-state', ...argv], ctx), err]).toEqual([EXIT.ok, []]);
+        const said = out.filter((line) => line.startsWith('removed ')).map((line) => line.replace(/ \(.*\n$/, ''));
+        expect(said).toEqual(removed);
+        const there: string[] = [];
+        for (const channel of ['main', 'other'])
+          if ((await readdir(join(uploads, channel))).length > 0) there.push(channel);
+        expect(there).toEqual(left);
+      },
+    );
+
     it('an agent nothing is saved for, named, is refused, exit 1, removing nothing', async () => {
       const { ctx, home, out, err } = await context();
       await savedHome(home);
@@ -1198,6 +1231,94 @@ describe('--reset-state and team notes (team-notes R15, R16)', () => {
     pending: [],
     totalBytes: 936,
   };
+
+  it('a channel whose only match is a kept workspace asks the daemon without a confirmation and prints its kept line, exit 0 (R197)', async () => {
+    const kept = {
+      kind: 'agent',
+      identity: 'main/-/tally',
+      asset: 'workspace',
+      bytes: 3072,
+      savedAt: '2026-12-16T00:00:00.000Z',
+      full: false,
+      tainted: false,
+    } as const;
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health());
+      if (url.endsWith('/v1/state')) return json(200, { assets: [kept], pending: [], totalBytes: 3072 });
+      return stream([
+        { type: 'kept', kind: 'agent', identity: 'main/-/tally', asset: 'workspace' },
+        { type: 'erase_done' },
+      ]);
+    });
+    const { ctx, home, out, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    // No --yes: nothing is erased, so nothing is confirmed.
+    expect(await runCli(['--reset-state', 'channel=main', 'user=ivy'], ctx)).toBe(EXIT.ok);
+    expect(out).toEqual(['kept agent main/-/tally workspace: shared by every user of the channel, not erased\n']);
+    expect(err).toEqual([]);
+    expect(f.requests.map((r) => r.url).at(-1)).toBe('http://127.0.0.1:5555/v1/state/reset');
+    expect(JSON.parse(present(present(f.requests.at(-1), 'the erase').init, 'its init').body as string)).toEqual({
+      channel: 'main',
+      user: 'ivy',
+    });
+  });
+
+  it('a channel with nothing saved for an erase, a kept workspace not counted elsewhere, is refused before the daemon is asked', async () => {
+    const elsewhere = {
+      kind: 'agent',
+      identity: 'other/-/tally',
+      asset: 'workspace',
+      bytes: 3072,
+      savedAt: '2026-12-16T00:00:00.000Z',
+      full: false,
+      tainted: false,
+    } as const;
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health());
+      if (url.endsWith('/v1/state')) return json(200, { assets: [elsewhere], pending: [], totalBytes: 3072 });
+      return stream([{ type: 'erase_done' }]);
+    });
+    const { ctx, home, out, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', 'channel=main', 'user=ivy', '--yes'], ctx)).toBe(EXIT.failed);
+    expect(out).toEqual([]);
+    expect(err).toEqual(['✗ nothing saved matches channel=main\n']);
+    expect(f.requests.map((r) => r.url)).not.toContain('http://127.0.0.1:5555/v1/state/reset');
+  });
+
+  it('a user whose workspace is all that is saved on main is not refused nothing matches: the erase confirms it and runs (R197)', async () => {
+    const workspace = {
+      kind: 'agent',
+      identity: 'main/-/roomy',
+      asset: 'workspace',
+      bytes: 3072,
+      savedAt: '2026-12-16T00:00:00.000Z',
+      full: false,
+      tainted: false,
+      erasable: true,
+    } as const;
+    const f = new FakeFetch((url) => {
+      if (url.endsWith('/v1/health')) return json(200, health());
+      if (url.endsWith('/v1/state')) return json(200, { assets: [workspace], pending: [], totalBytes: 3072 });
+      return stream([
+        { type: 'erased', identity: 'main/-/roomy', asset: 'workspace', files: 2, bytes: 43, pendingMessages: 0 },
+        { type: 'erase_done' },
+      ]);
+    });
+    const { ctx, home, out, err } = await context({ fetch: f.fetch });
+    await daemonFile(home);
+    expect(await runCli(['--reset-state', 'channel=main', 'user=ivy', '--yes'], ctx)).toBe(EXIT.ok);
+    expect(out).toEqual([
+      'agent main/-/roomy workspace 3072 2026-12-16T00:00:00.000Z\n',
+      'total 3072 in 1 assets\n',
+      'erased user ivy from agent main/-/roomy workspace (2 files, 43 bytes)\n',
+    ]);
+    expect(err).toEqual([]);
+    expect(JSON.parse(present(present(f.requests.at(-1), 'the erase').init, 'its init').body as string)).toEqual({
+      channel: 'main',
+      user: 'ivy',
+    });
+  });
 
   it('a user with only notes files on main is not refused nothing matches: the erase confirms them and runs', async () => {
     const f = new FakeFetch((url) => {

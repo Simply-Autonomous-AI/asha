@@ -1,4 +1,4 @@
-// Which edit rungs move a centred thing (docs/plans/image-generation.md R48 (b), A72; .qa/investigations/2026-12-07-
+// Which edit rungs move a centred thing (docs/plans/archive/image-generation.md R48 (b), A72; .qa/investigations/2026-12-07-
 // ufo-placement.md): the UFO request of 2026-12-07 put to the real image_generation team once on each edit rung of the
 // pack's manifest — the message naming the rung, which R14 makes the build's target — and once as a redraw of b18 with
 // the placement written in (a redo-generate, on b18's own rung and seed). Each on a channel of its own, b18's picture and

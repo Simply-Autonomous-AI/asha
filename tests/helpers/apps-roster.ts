@@ -1,4 +1,4 @@
-// The Image Generation team's roster as the daemon's `rosterOf` reads it from the tree (docs/plans/applications.md,
+// The Image Generation team's roster as the daemon's `rosterOf` reads it from the tree (docs/plans/archive/applications.md,
 // Version 1, R59, A43): the fake the applications' route tests serve (tests/unit/apps-run.test.ts), and what the internal
 // twin, tests/unit/apps-run-tree.test.ts, proves the tree's own team gives.
 

@@ -1,4 +1,4 @@
-// The coding team's figures from step 11's records (docs/plans/coding-team.md R27, step 11): each model member's
+// The coding team's figures from step 11's records (docs/plans/archive/coding-team.md R27, step 11): each model member's
 // `memberTask.callLimit` and `opencodeBoundMs` by R27's own rule, its `messageTimeoutMs`, R27's worst case against the
 // director's deadline, and which rows of step 11's outcome table the records trigger. Pure: step 11's report
 // (evals/probes/coding-team-2026-11-28/report.mts) feeds it the records; tests/unit/coding-team-figures.test.ts proves it.
@@ -65,7 +65,9 @@ export interface MemberFigures {
 export function memberFigures(runs: readonly MeasuredRun[], floor: Floor): MemberFigures {
   const sessions = runs.flatMap((r) => r.sessions);
   if (sessions.length === 0)
-    throw new Error('step 11 recorded no member session: no figure can be worked out (docs/plans/coding-team.md R27)');
+    throw new Error(
+      'step 11 recorded no member session: no figure can be worked out (docs/plans/archive/coding-team.md R27)',
+    );
   const mostCalls = Math.max(...sessions.map((s) => s.calls));
   const slowest = Math.max(...sessions.map((s) => s.ms));
   const opencodeBoundMs = Math.max(

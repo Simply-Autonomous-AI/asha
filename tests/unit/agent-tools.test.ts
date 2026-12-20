@@ -170,7 +170,7 @@ const LOOKED_AT = [
   ...Array.from({ length: 12 }, (_v, i) => `p${String(i)}.png`),
 ];
 
-/** The seven common tools with a channel space holding LOOKED_AT, for look_at (docs/plans/nonneural-3d-modeler.md R10). */
+/** The seven common tools with a channel space holding LOOKED_AT, for look_at (docs/plans/archive/nonneural-3d-modeler.md R10). */
 async function lookTools(log = new RecordingAgentLog()) {
   const channel = await mkdtemp(join(tmpdir(), 'asha-tools-ch-'));
   await Promise.all(LOOKED_AT.map((name) => writeFile(join(channel, name), 'x')));
@@ -199,7 +199,7 @@ async function lookTools(log = new RecordingAgentLog()) {
 /** The listening pieces the listen_to block names, each a file in its channel space (the bytes are the gateway's to check). */
 const HEARD = ['w1v1l1.wav', 'w1v1l2.wav', 'a.wav', 'b.wav', 'c.wav', 'd.wav', 'e.wav', 'p.png'];
 
-/** Every common tool with a channel space holding HEARD and LOOKED_AT, for listen_to (docs/plans/film-crew.md R35). */
+/** Every common tool with a channel space holding HEARD and LOOKED_AT, for listen_to (docs/plans/archive/film-crew.md R35). */
 async function listenTools(log = new RecordingAgentLog()) {
   const made = await lookTools(log);
   await Promise.all(HEARD.map((name) => writeFile(join(made.channel, name), 'x')));
@@ -1659,7 +1659,7 @@ describe('the blackboard client (R10)', () => {
   });
 });
 
-describe('look_at (docs/plans/nonneural-3d-modeler.md R10; A10)', () => {
+describe('look_at (docs/plans/archive/nonneural-3d-modeler.md R10; A10)', () => {
   it('records the paths and returns {attached: n}, a result under 200 bytes that spends the budget only its own JSON', async () => {
     const { log, tools } = await lookTools();
     const budget = new TurnBudget();
@@ -1931,7 +1931,7 @@ describe('look_at (docs/plans/nonneural-3d-modeler.md R10; A10)', () => {
   });
 });
 
-describe('listen_to (docs/plans/film-crew.md R35; A8)', () => {
+describe('listen_to (docs/plans/archive/film-crew.md R35; A8)', () => {
   it('records the paths and returns {attached: n}, a result under 200 bytes that spends the budget only its own JSON', async () => {
     const { log, tools } = await listenTools();
     const budget = new TurnBudget();
@@ -2127,7 +2127,7 @@ describe('listen_to (docs/plans/film-crew.md R35; A8)', () => {
   });
 });
 
-describe('channelFileProblem: look_at’s file check (docs/plans/nonneural-3d-modeler.md R10; film-crew decision 92)', () => {
+describe('channelFileProblem: look_at’s file check (docs/plans/archive/nonneural-3d-modeler.md R10; film-crew decision 92)', () => {
   it('is undefined for a regular file, at the root and in a folder', async () => {
     const channel = await mkdtemp(join(tmpdir(), 'asha-tools-ch-'));
     await mkdir(join(channel, 'sub'));

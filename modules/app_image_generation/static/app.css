@@ -1,4 +1,4 @@
-/* The Image Generation application's page (docs/plans/applications.md, Version 1, "The page"), from Mock B v4's rules
+/* The Image Generation application's page (docs/plans/archive/applications.md, Version 1, "The page"), from Mock B v4's rules
    and tokens (web/mockups/applications/b-production-board-v4.html at web 51d6285) with its black stage. Every selector
    begins with .asha-app, so the page styles nothing of the shell or the website's console around it. Every colour is
    one of src/app-kit/colours.ts's, checked by tests/unit/app-kit-colours.test.ts; a translucent one is written as
@@ -215,7 +215,7 @@
 .asha-app .cmp-source { font-size: 14px; color: var(--soft); }
 .asha-app .cmp-words { display: block; margin-bottom: -6px; font-weight: 600; font-size: 14px; }
 
-/* The box: [attach] [prompt] [Start], and the drop target (docs/plans/applications.md, "Uploads from the website"). */
+/* The box: [attach] [prompt] [Start], and the drop target (docs/plans/archive/applications.md, "Uploads from the website"). */
 .asha-app .cmp-box { position: relative; display: flex; align-items: flex-end; gap: 8px; padding: 8px; border: 1.5px solid var(--muted); border-radius: 12px; background: var(--paper); transition: border-color 140ms ease, box-shadow 140ms ease; }
 .asha-app .cmp-box.drag { border-color: var(--blue); box-shadow: 0 0 0 4px rgb(47 107 255 / 0.18); }
 .asha-app .cmp-box textarea { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 10px 8px; border: 0; background: transparent; font-size: 16px; line-height: 1.45; resize: vertical; }
@@ -271,6 +271,9 @@
 .asha-app .cmp-notice:empty { display: none; }
 .asha-app .licences { display: grid; gap: 6px; max-height: 320px; overflow: auto; padding: 10px; border: 1px solid var(--hair); border-radius: 10px; background: var(--tint); }
 .asha-app .licences summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+/* A command to run on the server, with Copy beside it (R282). */
+.asha-app .command { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.asha-app .command pre { flex: 1 1 auto; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: break-word; user-select: all; font-size: 13px; }
 .asha-app .licences pre { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; font-size: 13px; color: var(--soft); }
 .asha-app .cmp-notice .job { justify-self: start; }
 .asha-app .phases { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--soft); }
@@ -314,7 +317,7 @@
 .asha-app .viewer-pic .pic .notice { color: var(--pale); }
 .asha-app .viewer-said { flex: none; padding: 8px 14px 14px; text-align: center; font-size: 14px; color: var(--amber); }
 /* An icon button: 44 px, round, its drawing made of borders in its own colour. On the page (the low-text round's
-   rows of actions, docs/plans/low-text-round.md R3, R11) it takes the page's inks on a sheet; in the viewer, which is
+   rows of actions, docs/plans/archive/low-text-round.md R3, R11) it takes the page's inks on a sheet; in the viewer, which is
    dark under both themes, the stage's (pale, amber, pink; the close plain). */
 .asha-app .icon-btn { position: relative; flex: none; width: 44px; height: 44px; padding: 0; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--soft); transition: background-color 140ms ease, transform 140ms ease; }
 .asha-app .icon-btn:hover:enabled { background: var(--sky); transform: scale(1.08); }
@@ -418,7 +421,7 @@
 @media (max-width: 640px) {
   .asha-app .prog { flex-basis: 100%; max-width: none; }
 }
-/* The low-text round’s shared marks (docs/plans/low-text-round.md, package P0; the owner, 2026-12-06): what the
+/* The low-text round’s shared marks (docs/plans/archive/low-text-round.md, package P0; the owner, 2026-12-06): what the
    Running, Results and New views draw in a sentence's place. Every rule of the round stands here or in one of the
    three regions under it, before the reduced-motion block, which stays the file's last. No address and no markup: an
    icon is borders, gradients and clip-path polygons in currentColor.

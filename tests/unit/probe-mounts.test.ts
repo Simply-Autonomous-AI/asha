@@ -1,4 +1,4 @@
-// E2's first step (docs/plans/model-ladder.md R17, A17), and the coding isolation suite's: tests/agents/mounts.sh reads the
+// E2's first step (docs/plans/archive/model-ladder.md R17, A17), and the coding isolation suite's: tests/agents/mounts.sh reads the
 // VM's mount table, as `colima ssh --profile asha -- mount` prints it, on standard input, and stops the probe — exit 7,
 // naming the line — on any mount of type `virtiofs`, `9p` or `fuse.*`; a table with none passes, exit 0, printing
 // nothing. Each case runs the script with zsh on a fixed table: asha's VM's own lines as the dev Mac's printed them on

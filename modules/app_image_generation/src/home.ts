@@ -1,4 +1,4 @@
-// The New view, Mock B v4's `#home` scoped to images (docs/plans/applications.md, Version 1, "The page", R70): the
+// The New view, Mock B v4's `#home` scoped to images (docs/plans/archive/applications.md, Version 1, "The page", R70): the
 // composer — the kind, New image or Edit an image; for an edit, a past image picked from the grid (always) or an image
 // attached (only with `files.attach`, through attach.ts: the box [attach] [prompt] [Start], a drop target); Start — and
 // the past images, each pressed to open it full screen. How the page works is a sentence of "The plan" (image-generation
@@ -13,18 +13,19 @@
 // edits (presets.ts) under the box, each pressed sending its whole fixed prompt as an edit of the chosen image at once;
 // and the button reads Generate, whichever the kind. An upload, like a past image, is kept while a new image is chosen
 // and shown again on going back to editing: its card is hidden meanwhile, and Generate sends the words alone (review
-// CR-L5 of 5d0635aa3). Once a message has named an upload, `sent` has attach.ts send it again for the next edit.
+// CR-L5 of 5d0635aa3). An upload stays attached after a message has named it, for another edit of the same picture;
+// whether it must be uploaded again first is attach.ts's, which app.ts asks as it sends.
 // The request is the person's own words, sent as typed; an edit of a past image is the team's documented form,
 // `In <name>, <instruction>` (the plan's "The page").
-// Since the low-text round (docs/plans/low-text-round.md R9, R11, R12; the owner, 2026-12-06): the box is [prompt]
+// Since the low-text round (docs/plans/archive/low-text-round.md R9, R11, R12; the owner, 2026-12-06): the box is [prompt]
 // [attach] [shield] [Generate], the small print shown only in the panel the shield opens; the plan's summary reads
 // "The plan" and a dot a stage in its member's colour; and "Past images" is a heading for the outline alone.
 
 import type { ActivityModel, Artifact } from '../../../src/app-kit/activity.js';
 import type { ApplicationHost, Attached } from '../../../src/app-kit/contract.js';
-import { createAttach, ATTACH_WORDS } from './attach.js';
+import { createAttach, ATTACH_WORDS, type AttachControl } from './attach.js';
 import { pastImages, STAGES } from './board.js';
-import { NO_SAY, button, el, iconButton, show, stepHead, type PageContext } from './dom.js';
+import { NO_SAY, button, commandWithCopy, el, iconButton, show, stepHead, type PageContext } from './dom.js';
 import { EDIT_PRESETS } from './presets.js';
 import { pastGrid } from './result.js';
 
@@ -40,6 +41,8 @@ export interface HomeActions {
   readonly host: Pick<ApplicationHost, 'attach' | 'attachMaxBytes' | 'place'>;
   /** The team's state pill, which the page keeps up to date: it stands at the end of the composer's first row. */
   readonly state: HTMLElement;
+  /** The person attached an image or typed in the field: their choice of the New view (R265). */
+  readonly composed: () => void;
 }
 
 export interface HomeView {
@@ -55,8 +58,8 @@ export interface HomeView {
   readonly edit: (image: Artifact) => void;
   /** Puts focus in the composer's field. */
   readonly focus: () => void;
-  /** A request naming `attached` was taken: the upload is spent, so the same file is uploaded again for the next. */
-  readonly sent: (attached: Attached) => void;
+  /** The attached upload, as app.ts sends it: ready to be named, named and taken, or gone and uploaded again. */
+  readonly upload: Pick<AttachControl, 'ready' | 'sent' | 'again'>;
   /** Cancels an upload in flight and revokes its thumbnail's address. */
   readonly destroy: () => void;
 }
@@ -171,8 +174,11 @@ export const SENTENCES = {
    */
   offWebsite:
     'Starting the team from the website is off. On the server run: asha --cloud apps on, or asha --cloud all on for every Cloud Connect feature (or start it there: asha --app image-generation).',
-  offLocal: 'This page may not start the team. Start it on the server.',
+  offLocal: 'This page may not start the team. Open it on the server, whose page may: asha --app image-generation.',
 } as const;
+
+/** The command that lets the website start this server's application teams (`offWebsite`'s first). */
+const APPS_ON_COMMAND = 'asha --cloud apps on';
 
 /** Why the team cannot be started from this page, by where the page is. */
 export function noLaunchWords(place: ApplicationHost['place']): string {
@@ -235,9 +241,10 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
       else if (source.kind === 'upload') source = { kind: 'none' };
       draw();
     },
-    // A file the person attaches makes the request an edit of it; an upload sent again by `sent` leaves the kind.
+    // A file the person attaches makes the request an edit of it; one uploaded again as it is sent leaves the kind.
     picked: () => {
       kind = 'edit';
+      actions.composed();
     },
     shown: () => kind === 'edit',
   });
@@ -245,6 +252,9 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
   const prompt = el(doc, 'textarea');
   prompt.setAttribute('rows', '3');
   prompt.setAttribute('aria-label', 'Describe the image');
+  prompt.addEventListener('input', () => {
+    actions.composed();
+  });
   const startButton = button(doc, 'btn go', SENTENCES.go, () => {
     start(prompt.value.trim(), false);
   });
@@ -289,6 +299,8 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
   // Why Start is off, where the team is down and this page may not start it: said as soon as the page knows it.
   const teamLine = el(doc, 'p', 'cmp-team');
   teamLine.setAttribute('role', 'status');
+  // On the website, the command that turns the switch on, with Copy (R282).
+  const teamCommand = commandWithCopy(doc, APPS_ON_COMMAND);
   const notices = el(doc, 'div', 'cmp-notice');
   notices.setAttribute('role', 'status');
   notices.setAttribute('aria-live', 'polite');
@@ -305,6 +317,7 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
     uploadNote,
     attach.live,
     teamLine,
+    teamCommand,
     notices,
   );
 
@@ -428,6 +441,7 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
     teamLine.textContent = teamWords;
     teamLine.classList.toggle('off', blocked);
     show(teamLine, teamWords !== '');
+    show(teamCommand, blocked && actions.host.place === 'website');
     startButton.disabled = !canSay || blocked || busy || attach.uploading();
     for (const pill of pillButtons) pill.disabled = startButton.disabled;
   }
@@ -460,7 +474,7 @@ export function createHome(ctx: PageContext, actions: HomeActions): HomeView {
     focus: () => {
       prompt.focus();
     },
-    sent: attach.renew,
+    upload: attach,
     destroy: attach.destroy,
   };
 }

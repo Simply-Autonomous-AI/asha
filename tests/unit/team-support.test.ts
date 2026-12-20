@@ -1,4 +1,4 @@
-// The generic suite helpers (tests/agents/team-support.ts; docs/plans/nonneural-3d-modeler-removal.md R3), unit-tested
+// The generic suite helpers (tests/agents/team-support.ts; docs/plans/archive/nonneural-3d-modeler-removal.md R3), unit-tested
 // on fixtures that each break one claim: the file bound R21 gives a suite file, the daemon-log and plugin-call
 // readers, the returned-files reader and the transcript's internal-message reader. Moved from
 // the D1 suites' helper test (at eb86a8c9) with their assertions unchanged.

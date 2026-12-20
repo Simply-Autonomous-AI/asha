@@ -4,7 +4,7 @@
 // compared, so each bound is asserted without waiting it out. The release run for real, against a temporary
 // repository: tests/integration/release.test.ts and tests/integration/release-tap.test.ts.
 
-import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process';
+import { spawn, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,9 +21,15 @@ import {
   runGroupBounded,
   tapTrustRefusal,
   tarballProblem,
+  testApplicationPaths,
 } from '../../tools/release/checks.mjs';
 import type { EngineVerdict } from '../../tools/release/checks.mjs';
+import type { HeldBackPaths } from '../../tools/release/held-back.mjs';
+
 import { present } from '../../src/shared/assert-present.js';
+
+/** What a release holds back, for the tests of the rules that are no held list's: none. */
+const NOTHING_HELD: HeldBackPaths = { held: [], dist: [] };
 
 /** The fake spawnSync's answers, taken in order, and every call it was given. */
 const spawned = vi.hoisted(() => ({
@@ -391,7 +397,7 @@ describe('what the finished tarball holds: tarballProblem (brew-install R2, R12;
   ];
 
   it('passes the folder of exactly the entries ENTRIES names, the portal whole, and no suite path or test-only package', () => {
-    expect(tarballProblem(WHOLE, 'asha-1.2.3')).toBeUndefined();
+    expect(tarballProblem(WHOLE, 'asha-1.2.3', NOTHING_HELD, [])).toBeUndefined();
   });
 
   it("names every entry outside ENTRIES or outside the release's folder, by its first two segments, once each", () => {
@@ -399,6 +405,8 @@ describe('what the finished tarball holds: tarballProblem (brew-install R2, R12;
       tarballProblem(
         [...WHOLE, 'asha-1.2.3/src/index.ts', 'asha-1.2.3/src/other.ts', 'asha-1.2.3/.DS_Store', 'stray.txt'],
         'asha-1.2.3',
+        NOTHING_HELD,
+        [],
       ),
     ).toBe('holds unexpected entries: asha-1.2.3/src, asha-1.2.3/.DS_Store, stray.txt');
   });
@@ -410,7 +418,7 @@ describe('what the finished tarball holds: tarballProblem (brew-install R2, R12;
       'asha-1.2.3/teams/suite-fixture/team.json',
       'asha-1.2.3/recipes/suite-fixture.json',
     ];
-    expect(tarballProblem([...WHOLE, ...suite], 'asha-1.2.3')).toBe(
+    expect(tarballProblem([...WHOLE, ...suite], 'asha-1.2.3', NOTHING_HELD, [])).toBe(
       "holds the agent suite's test-only files: asha-1.2.3/images/suite-fixture/Dockerfile, asha-1.2.3/dist/images/suite-fixture/index.js, asha-1.2.3/teams/suite-fixture/team.json, asha-1.2.3/recipes/suite-fixture.json",
     );
   });
@@ -418,10 +426,12 @@ describe('what the finished tarball holds: tarballProblem (brew-install R2, R12;
   it("names each of the portal's files missing: its page and its compiled modules", () => {
     const without = (...paths: string[]) => WHOLE.filter((entry) => !paths.includes(entry));
     expect([
-      tarballProblem(without('asha-1.2.3/dist/portal-build/src/portal/app.js'), 'asha-1.2.3'),
+      tarballProblem(without('asha-1.2.3/dist/portal-build/src/portal/app.js'), 'asha-1.2.3', NOTHING_HELD, []),
       tarballProblem(
         without('asha-1.2.3/portal/index.html', 'asha-1.2.3/dist/portal-build/src/portal/app.js'),
         'asha-1.2.3',
+        NOTHING_HELD,
+        [],
       ),
     ]).toEqual([
       "lacks the portal's dist/portal-build/src/portal/app.js",
@@ -438,10 +448,130 @@ describe('what the finished tarball holds: tarballProblem (brew-install R2, R12;
           'asha-1.2.3/node_modules/playwright-core/lib/server.js',
         ],
         'asha-1.2.3',
+        NOTHING_HELD,
+        [],
       ),
     ).toBe(
       'holds a test-only package: asha-1.2.3/node_modules/playwright/index.js, asha-1.2.3/node_modules/playwright-core/lib/server.js',
     );
+  });
+});
+
+describe('what the finished tarball holds of a test application (chat P2 T5c; R69, R99, R180)', () => {
+  const NAME = 'asha-1.2.3';
+  /** What a test application's manifest and folder give: its folder, its bundle's slug, its module id and its teams. */
+  const COUNTER = { folder: 'counter', slug: 'suite-counter', id: 'app_suite_counter', teams: ['suite_counter'] };
+  const PATHS = testApplicationPaths([COUNTER]);
+  const SHIPPED = [
+    `${NAME}/`,
+    `${NAME}/dist/apps/image-generation/bundle.json`,
+    `${NAME}/dist/apps/image-generation/ui/app.js`,
+    `${NAME}/dist/apps/shell.json`,
+    `${NAME}/dist/apps-build/modules/app_image_generation/src/app.js`,
+    `${NAME}/dist/portal-build/src/portal/app.js`,
+    `${NAME}/modules/app_image_generation/module.json`,
+    `${NAME}/portal/index.html`,
+    // Near misses of the test application's names, which a release holds: a slug and a module id that only begin with them.
+    `${NAME}/dist/apps/suite-counterpart/bundle.json`,
+    `${NAME}/modules/app_suite_counterpart/module.json`,
+    `${NAME}/teams/suite_counterpart/team.json`,
+  ];
+
+  it('names the places a test application owns in a release: its bundle, its module and each of its teams', () => {
+    expect(
+      testApplicationPaths([
+        COUNTER,
+        { folder: 'second', slug: 'suite-notes', id: 'app_suite_notes', teams: ['suite_notes', 'other'] },
+      ]),
+    ).toEqual([
+      'dist/apps/suite-counter/',
+      'modules/app_suite_counter/',
+      'teams/suite_counter/',
+      'dist/tests/fixtures/apps/counter/',
+      'dist/apps/suite-notes/',
+      'modules/app_suite_notes/',
+      'teams/suite_notes/',
+      'teams/other/',
+      'dist/tests/fixtures/apps/second/',
+    ]);
+    expect(testApplicationPaths([])).toEqual([]);
+  });
+
+  it('passes the listing of a release that holds the shipped application and none of a test one', () => {
+    expect(tarballProblem(SHIPPED, NAME, NOTHING_HELD, PATHS)).toBeUndefined();
+  });
+
+  // A folder of the list is anchored at the release's top: the same words deeper in a path are another file's (the
+  // review of T5c, P6: `includes` for `startsWith` refused a right release).
+  it('takes the same words deeper in a path, which are another file of the release, and names only a path that begins with a folder', () => {
+    const deeper = [
+      `${NAME}/node_modules/x/dist/apps/suite-counter/index.js`,
+      `${NAME}/dist/images/agent/dist/apps/suite-counter/bundle.json`,
+      `${NAME}/modules/tavily/modules/app_suite_counter/module.json`,
+      `${NAME}/teams/demo/teams/suite_counter/team.json`,
+      `${NAME}/dist/images/agent/dist/tests/fixtures/apps/counter/src/app.js`,
+    ];
+    expect(tarballProblem([...SHIPPED, ...deeper], NAME, NOTHING_HELD, PATHS)).toBeUndefined();
+  });
+
+  it('refuses a folder listed as an entry of its own, with no slash: a link or a file named for a test application', () => {
+    const bare = [
+      'dist/apps/suite-counter',
+      'modules/app_suite_counter',
+      'teams/suite_counter',
+      'dist/tests/fixtures/apps/counter',
+    ];
+    bare.forEach((path) => {
+      expect(tarballProblem([...SHIPPED, `${NAME}/${path}`], NAME, NOTHING_HELD, PATHS), path).toBe(
+        `holds a test application's files (R69, R99, R180): ${NAME}/${path}`,
+      );
+    });
+  });
+
+  // `dist/tests/` is a place a build can reach: a type-only import from src/ of a test page makes the compiler emit it there.
+  it("refuses a test application's page compiled into dist/tests/, where a release's build can leave one", () => {
+    const entry = `${NAME}/dist/tests/fixtures/apps/counter/src/app.js`;
+    expect(tarballProblem([...SHIPPED, entry], NAME, NOTHING_HELD, PATHS)).toBe(
+      `holds a test application's files (R69, R99, R180): ${entry}`,
+    );
+  });
+
+  it('needs the list of test applications: a call that leaves it out is refused, not taken for a release that holds none', () => {
+    const listing = [...SHIPPED, `${NAME}/dist/apps/suite-counter/bundle.json`];
+    const withoutTheList = (): string | undefined =>
+      // @ts-expect-error the fourth argument is required: this line fails the type-check if it is optional again
+      tarballProblem(listing, NAME, NOTHING_HELD);
+    expect(withoutTheList).toThrow();
+  });
+
+  it.each([
+    'dist-fixtures/apps/suite-counter/bundle.json',
+    'dist-fixtures/apps/suite-counter/ui/app.js',
+    'dist-fixtures/build/src/app-kit/contract.js',
+    'dist/apps-build/tests/fixtures/apps/counter/src/app.js',
+    'dist/apps/suite-counter/bundle.json',
+    'dist/apps/suite-counter/ui/kit/contract.js',
+    'modules/app_suite_counter/module.json',
+    'teams/suite_counter/team.json',
+    'teams/suite_counter/counter.json',
+  ])('refuses a listing in which %s is planted, naming it', (planted) => {
+    const entry = `${NAME}/${planted}`;
+    expect(tarballProblem([...SHIPPED, entry], NAME, NOTHING_HELD, PATHS)).toBe(
+      `holds a test application's files (R69, R99, R180): ${entry}`,
+    );
+  });
+
+  it('refuses the folder outside dist/ and the compiled pages with no application named, as a release is checked by the bytes it holds', () => {
+    const planted = [
+      `${NAME}/dist-fixtures/apps/suite-counter/bundle.json`,
+      `${NAME}/dist/apps-build/tests/fixtures/apps/x/src/app.js`,
+    ];
+    expect(tarballProblem([...SHIPPED, ...planted], NAME, NOTHING_HELD, [])).toBe(
+      `holds a test application's files (R69, R99, R180): ${planted.join(', ')}`,
+    );
+    expect(
+      tarballProblem([...SHIPPED, `${NAME}/dist/apps/suite-counter/bundle.json`], NAME, NOTHING_HELD, []),
+    ).toBeUndefined();
   });
 });
 
@@ -480,9 +610,48 @@ describe("the release's build, bounded as a whole: runGroupBounded (the 3d-model
     return false;
   };
 
+  /**
+   * The commands of the cases below that wait for a child, which write its pid to `pid` (and the shell's own to `group`).
+   * Each must end only by its own signal: a command that ends when its child does can end by itself, with code 0, in the
+   * moment between the group's signal reaching the child and reaching the shell (seen once under load: `{code: 0, signal:
+   * null, timedOut: true}`), so after `wait` each goes on to something that lasts.
+   */
+  const CHILD_COMMAND = 'sleep 30 & echo $! > pid; wait; sleep 30';
+  const GROUP_AND_CHILD_COMMAND = 'echo $$ > group; sleep 30 & echo $! > pid; wait; sleep 30';
+
+  it.each([
+    ['one that writes the child’s pid', CHILD_COMMAND],
+    ['one that writes its own pid too', GROUP_AND_CHILD_COMMAND],
+  ])(
+    '%s goes on when its child alone is killed: it ends by its own signal and never by itself (the race of the cases below)',
+    async (_label, command) => {
+      const { dir, pid } = folder();
+      const shell = spawn('sh', ['-c', command], { cwd: dir, detached: true, stdio: 'ignore' });
+      const ended = new Promise<void>((resolve) => {
+        shell.on('exit', () => {
+          resolve();
+        });
+      });
+      try {
+        while (!existsSync(join(dir, 'pid')) || readFileSync(join(dir, 'pid'), 'utf8') === '')
+          await new Promise((resolve) => setImmediate(resolve));
+        // The child alone first, as the group's signal may reach it before the shell; then long enough for a shell that
+        // would end by itself to have done so.
+        process.kill(pid(), 'SIGKILL');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([shell.exitCode, shell.signalCode]).toEqual([null, null]);
+      } finally {
+        // The group goes whatever was found, unless the shell ended by itself, which is what a failure here says.
+        if (shell.exitCode === null && shell.signalCode === null)
+          process.kill(-present(shell.pid, 'the shell’s pid'), 'SIGKILL');
+        await ended;
+      }
+    },
+  );
+
   it('kills the whole group at its bound: the command and every process it started, never the command alone', async () => {
     const { dir, pid } = folder();
-    const run = await runGroupBounded('sh', ['-c', 'sleep 30 & echo $! > pid; wait'], dir, 1_000);
+    const run = await runGroupBounded('sh', ['-c', CHILD_COMMAND], dir, 1_000);
     expect([run, await alive(pid())]).toEqual([{ code: null, signal: 'SIGKILL', timedOut: true }, false]);
   });
 
@@ -495,7 +664,7 @@ describe("the release's build, bounded as a whole: runGroupBounded (the 3d-model
   it('passes a SIGINT, SIGTERM or SIGHUP the release gets on to the group while it runs, and listens no longer after', async () => {
     const { dir, pid } = folder();
     const before = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((s) => process.listeners(s));
-    const running = runGroupBounded('sh', ['-c', 'sleep 30 & echo $! > pid; wait'], dir, 10_000);
+    const running = runGroupBounded('sh', ['-c', CHILD_COMMAND], dir, 10_000);
     const added = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((s, i) =>
       process.listeners(s).filter((l) => !(before[i] ?? []).includes(l)),
     );
@@ -549,7 +718,7 @@ describe("the release's build, bounded as a whole: runGroupBounded (the 3d-model
   it('throws any other error the group signal gets: EINVAL from a passed-on SIGTERM reaches the caller', async () => {
     const { dir, pid } = folder();
     const before = process.listeners('SIGTERM');
-    const running = runGroupBounded('sh', ['-c', 'echo $$ > group; sleep 30 & echo $! > pid; wait'], dir, 10_000);
+    const running = runGroupBounded('sh', ['-c', GROUP_AND_CHILD_COMMAND], dir, 10_000);
     const passOn = present(
       process.listeners('SIGTERM').find((l) => !before.includes(l)),
       'the SIGTERM listener',

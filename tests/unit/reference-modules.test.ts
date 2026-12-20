@@ -1,4 +1,4 @@
-// The committed reference modules and the harness's own images (docs/plans/extension-modules.md R24, R27, R37; A37):
+// The committed reference modules and the harness's own images (docs/plans/archive/extension-modules.md R24, R27, R37; A37):
 // plain JavaScript with no npm dependency and no build output, every file's sha256 equal to its module.json entry
 // (recomputed here, never copied), every manifest valid by the same parser the installer uses, and the harness's own
 // images out of reach of `--launch image=`.
@@ -56,22 +56,28 @@ function filesUnder(dir: string, prefix = ''): string[] {
 
 // Every directory in modules/ is a reference module but NOT_MODULES, and the list below is exact, so one without a
 // module.json fails. NOT_MODULES are the retired Non-neural 3D Modeler's checker, which holds no module.json and
-// exactly CHECKER_ONLY_ENTRIES (docs/plans/nonneural-3d-modeler-removal.md R4), and each pack in progress, which holds
+// exactly CHECKER_ONLY_ENTRIES (docs/plans/archive/nonneural-3d-modeler-removal.md R4), and each pack in progress, which holds
 // exactly its PACK_IN_PROGRESS_FILES (tests/helpers/module-folders.ts says which and why).
 const ids = referenceModuleIds(MODULES);
 
 describe('the reference modules in modules/ (A37)', () => {
-  it('are exactly the Image Generation application and team pack, tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
+  it('are exactly the Chat and Image Generation applications and team packs, tavily, bedrock, the aws_cli plugin, the image team pack’s suite variant, the Chat twin, the jobs suite pack, the model training twin, and the coding team pack and its twin, of those the public export ships', () => {
     // The image team pack ships from 0.2.11 (its notice shown by the licence agreement). The pack it leaves out,
     // video_generation, and the film crew's suite variant
-    // suite_video_generation, are tests/unit/reference-modules-tree.test.ts's (docs/plans/oss-release.md R12; the
+    // suite_video_generation, are tests/unit/reference-modules-tree.test.ts's (docs/plans/archive/oss-release.md R12; the
     // owner's answer to oss-0-2-8-film-crew).
+    // Chat's application, team pack and scripted twin ship since its hold was emptied (docs/plans/chat.md T28). An
+    // application the release and the public export hold back is no id here: `shipsPublicly` leaves it out by the list
+    // of what is held back, and the per-module cases below read it whole wherever it is.
     expect(ids.filter((id) => shipsPublicly(`modules/${id}/`))).toEqual([
+      'app_chat',
       'app_image_generation',
       'aws_cli',
       'bedrock',
+      'chat',
       'coding_team',
       'image_generation',
+      'suite_app_chat',
       'suite_app_stage',
       'suite_coding_team',
       'suite_image_generation',
@@ -94,7 +100,7 @@ describe('the reference modules in modules/ (A37)', () => {
       const dir = join(MODULES, id);
       const raw = JSON.parse(readFileSync(join(dir, 'module.json'), 'utf8')) as Record<string, unknown>;
 
-      // An Application parses by the tree's parse, which the installer's refuses (docs/plans/applications.md R54).
+      // An Application parses by the tree's parse, which the installer's refuses (docs/plans/archive/applications.md R54).
       const application = raw['kind'] === 'Application';
 
       it("parses with the installer's parser (an Application with the tree's), its id the directory's, every licence on the allowlist", () => {

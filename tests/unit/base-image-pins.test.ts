@@ -1,4 +1,4 @@
-// One source of truth for each image's base (docs/plans/node-24-upgrade.md, PRINCIPLES §21): a test that needs an image's
+// One source of truth for each image's base (docs/plans/archive/node-24-upgrade.md, PRINCIPLES §21): a test that needs an image's
 // pinned base reads it from that image's Dockerfile through `pinnedBase`, and no test file spells a digest-pinned image
 // reference itself. On 2026-11-30 harness c49547075 moved the coding team's bases to node:24-alpine; a copy of the old pin
 // in image-workspace.test.ts, which reads the Dockerfile as data and so is not selected by `vitest related`, left main red

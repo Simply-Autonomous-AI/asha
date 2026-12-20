@@ -1,4 +1,4 @@
-// The shared module contract suite (docs/plans/extension-modules.md R22, A21): runs a ToolModule's or ModelProvider's
+// The shared module contract suite (docs/plans/archive/extension-modules.md R22, A21): runs a ToolModule's or ModelProvider's
 // own entry through the real module runtime (`handleLine`, the code inside the module container) with `fetch` replaced
 // by a recorded fake, and checks what every module owes the harness, whatever its vendor:
 //
@@ -38,9 +38,13 @@ export interface FetchCall {
   readonly body: string | undefined;
 }
 
-/** The fake's answer to one request: a status and a body (whole, or the chunks of a stream), or a thrown error. */
+/**
+ * The fake's answer to one request: a status and a body (whole, or the chunks of a stream) that may break with
+ * `streamError` once the status is given, as a connection that times out while the body is read does, or a thrown error.
+ */
 export type FakeAnswer =
-  { readonly status: number; readonly body: string | readonly string[] } | { readonly throws: Error };
+  | { readonly status: number; readonly body: string | readonly string[]; readonly streamError?: Error }
+  | { readonly throws: Error };
 
 export interface ContractRun {
   /** Every line the module wrote, parsed. */
@@ -127,7 +131,8 @@ function fakeFetch(
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
-        controller.close();
+        if (picked.streamError === undefined) controller.close();
+        else controller.error(picked.streamError);
       },
     });
     return new Response(stream, { status: picked.status });

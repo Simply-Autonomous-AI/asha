@@ -1,4 +1,4 @@
-// The licence agreement in the page (docs/plans/licence-agreement.md R5). Wherever the page launches — the launch view,
+// The licence agreement in the page (docs/plans/archive/licence-agreement.md R5). Wherever the page launches — the launch view,
 // the watch view's Run demo and Run workflow, the send view (its files too) — the action runs through agreeing: a
 // `licences_not_agreed` refusal shows one dialog listing each outstanding licence with its models and their sources,
 // then each pack's notice in full, then R2's closing sentence. Agree and launch posts the yes to `POST /v1/licences`

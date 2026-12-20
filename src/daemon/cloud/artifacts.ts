@@ -20,7 +20,7 @@
 //
 // It answers a session's `list` and `reupload` from the record, for that session's own files only (R7, R31).
 //
-// The owner's Delete and Rename (docs/plans/files-delete-rename.md R11 to R13), one at a time in arrival order, at
+// The owner's Delete and Rename (docs/plans/archive/files-delete-rename.md R11 to R13), one at a time in arrival order, at
 // most 20 waiting: a delete aborts the record's uploads, asks the daemon to delete its file, and marks deleted every
 // record of a file id the daemon names, so none is listed, found, copied, renamed or recorded again; a rename changes
 // the record's name alone, never the file, after R12's checks. Each is logged `cloud.file_managed` by its operation,
@@ -300,7 +300,8 @@ const NO_BUCKET = 'no relay token has named the stage bucket yet, or the mint na
 
 /**
  * What `cloud.artifact_try_failed` adds to a failed try, named one by one so the log-privacy guard reads each: a fixed
- * sentence of why, or the upload URL's host and the bucket the mint named; never a file's name, user or text.
+ * sentence of why, a failed `PUT`'s own error (S3's status, a connection's or the file route's), or the upload URL's host
+ * and the bucket the mint named; never a file's name, user, text or address.
  */
 interface RetryFields {
   readonly why?: string;
@@ -692,7 +693,16 @@ export class Uploader {
       bucket: result.end.fields?.bucket,
     });
     const delay = RETRY_DELAYS_MS[tried];
-    if (delay === undefined) return this.giveUp(job, wasGranted, 'failed');
+    if (delay === undefined) {
+      // Given up for good: the one record at error that the file never reached the cloud (§11), its last try's reason.
+      const why = result.end.fields?.why;
+      this.deps.logger.error('cloud.artifact_upload_failed', {
+        id: job.ask.id,
+        size: job.ask.size,
+        error: new Error(why === undefined ? result.end.code : `${result.end.code}: ${why}`),
+      });
+      return this.giveUp(job, wasGranted, 'failed');
+    }
     await this.wait(job, delay);
     return this.tries(job, thumb, tried + 1, 0, wasGranted);
   }
@@ -743,7 +753,7 @@ export class Uploader {
       return { kind: 'retry', code: `file_${problem.code}`, fields: { host: problem.host, bucket } };
     const outcome = await this.putBounded(job, file, () => this.deps.read(job.fileId, job.abort.signal), job.ask.size);
     this.aborted(job);
-    if (outcome.kind === 'failed') return { kind: 'retry', code: 'put_failed' };
+    if (outcome.kind === 'failed') return { kind: 'retry', code: 'put_failed', fields: { why: outcome.detail } };
     if (thumb?.target !== null && thumb !== null) await this.sendThumb(job, thumb.target, thumb.bytes, bucket);
     return this.confirm(job, 0);
   }
@@ -809,12 +819,14 @@ export class Uploader {
     };
     const aborted = new Promise<PutOutcome>((resolve) => {
       controller.signal.addEventListener('abort', () => {
-        resolve({ kind: 'failed', detail: 'abandoned' });
+        resolve({ kind: 'failed', detail: abandoned(controller.signal) });
       });
     });
     try {
       const outcome = await Promise.race([this.deps.put.put(target, body, progress, controller.signal), aborted]);
-      return controller.signal.aborted && outcome.kind !== 'ok' ? { kind: 'failed', detail: 'abandoned' } : outcome;
+      return controller.signal.aborted && outcome.kind !== 'ok'
+        ? { kind: 'failed', detail: abandoned(controller.signal) }
+        : outcome;
     } finally {
       cancelLimit();
       cancelStall();
@@ -1105,6 +1117,11 @@ export class Uploader {
     }
     return hash.digest('hex') === record.sha256;
   }
+}
+
+/** Why a `PUT` was abandoned: its bound, its 60 s without progress, or its job's end, each aborted with its own words. */
+function abandoned(signal: AbortSignal): string {
+  return signal.reason instanceof Error ? signal.reason.message : 'abandoned';
 }
 
 function refusal(code: Extract<UploadAnswer, { kind: 'refused' }>['code']): JobEnd {

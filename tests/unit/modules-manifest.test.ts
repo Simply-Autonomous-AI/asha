@@ -1,4 +1,4 @@
-// The module manifest's closed schema (docs/plans/extension-modules.md R2, R10 (b), R11, R20, R28, R31; A2, A6, A10,
+// The module manifest's closed schema (docs/plans/archive/extension-modules.md R2, R10 (b), R11, R20, R28, R31; A2, A6, A10,
 // A11, A20, A26), RFC 8785 (R12), and the visible escapes (R12 (b)).
 
 import { readFileSync } from 'node:fs';
@@ -310,10 +310,10 @@ describe('module manifest (R2)', () => {
   it("gives every reference module's tool and plugin command the public export ships its wire name, <id>__<name>, and refuses a module name holding '-' (R24, R27; finding 1)", () => {
     const MODULES = join(import.meta.dirname, '../../modules');
     // Every directory is a module, and one without a module.json fails here, but NOT_MODULES: the retired
-    // Non-neural 3D Modeler's checker (docs/plans/nonneural-3d-modeler-removal.md R4) and each pack in progress
+    // Non-neural 3D Modeler's checker (docs/plans/archive/nonneural-3d-modeler-removal.md R4) and each pack in progress
     // (tests/helpers/module-folders.ts), no modules, each asserted below to hold its exact contents. Those the public
     // export ships, image_generation among them from 0.2.11; the ones it leaves out, video_generation and its suite variant, are
-    // tests/unit/modules-manifest-tree.test.ts's (docs/plans/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
+    // tests/unit/modules-manifest-tree.test.ts's (docs/plans/archive/oss-release.md R12; the owner's answer to oss-0-2-8-film-crew).
     const wire = moduleWireNames(
       MODULES,
       referenceModuleIds(MODULES).filter((id) => shipsPublicly(`modules/${id}/`)),
@@ -327,6 +327,7 @@ describe('module manifest (R2)', () => {
       'image_generation__crops',
       'suite_app_stage__ok',
       'suite_app_stage__fail',
+      'suite_app_stage__edit',
       'suite_image_generation__generate',
       'suite_image_generation__edit',
       'suite_image_generation__crops',
@@ -357,6 +358,7 @@ describe('module manifest (R2)', () => {
       'suite_model_training__delta',
       'suite_model_training__card',
       'tavily__search',
+      'tavily__extract',
     ]);
     expect(checkerOnlyEntries(MODULES)).toEqual(CHECKER_ONLY_ENTRIES);
     expect(packInProgressFiles(MODULES)).toEqual(PACK_IN_PROGRESS_FILES);
@@ -1213,7 +1215,7 @@ describe('CommandTool extras (R28, R31, R33), every refusal arm', () => {
     });
   });
 
-  // docs/plans/film-crew.md R24b: a list of channel files, read, 1 <= min <= max <= 64.
+  // docs/plans/archive/film-crew.md R24b: a list of channel files, read, 1 <= min <= max <= 64.
   it('a paths argument is a read list of min to max files (1 <= min <= max <= 64), offered as an array of strings with minItems and maxItems', () => {
     const p = pluginManifest();
     const command0 = present(p['commands'] as Record<string, unknown>[], 'commands')[0] as Record<string, unknown>;
@@ -2254,5 +2256,116 @@ describe('job commands and the job argument (docs/plans/archive/resource-schedul
         buildArguments(present(manifest.commands[1], 'fuse'), { sets: value }, new Map(), { forJob: true }),
       ).toEqual({ ok: false, field: 'sets', problem });
     });
+  });
+});
+
+describe('a ToolModule\'s capability (docs/plans/chat.md, "Capabilities")', () => {
+  const SECRET = { kind: 'secret', name: 'SEARCH_KEY', label: 'Search key', help: 'From your account.' };
+  const CAPABILITY = {
+    id: 'web-search',
+    title: 'Web search',
+    enables: 'Search the web.',
+    offWords: 'Web search is off on this server.',
+    settings: [SECRET],
+    test: { tool: 'search', arguments: { word: 'news' }, label: 'Test the key', says: 'One search.' },
+  };
+  const withCapability = (capability: unknown) => cloudToolManifest({ capability });
+
+  it('reads a capability, its fields and its test', () => {
+    const manifest = parseModuleManifest(withCapability(CAPABILITY), 'm');
+    expect(manifest.kind === 'ToolModule' ? manifest.capability : undefined).toEqual({
+      ...CAPABILITY,
+      settings: [SECRET],
+    });
+  });
+
+  it.each([
+    ['an id that is not lower-case words', { ...CAPABILITY, id: 'Web_Search' }, 'capability.id'],
+    [
+      'a field of a secret the module does not declare',
+      { ...CAPABILITY, settings: [{ ...SECRET, name: 'OTHER' }] },
+      'capability.settings[0].name',
+    ],
+    ['no field for a secret it declares', { ...CAPABILITY, settings: [] }, 'capability.settings'],
+    [
+      'a limit on a module with no meter',
+      {
+        ...CAPABILITY,
+        settings: [
+          SECRET,
+          {
+            kind: 'limit',
+            cap: 'day',
+            label: 'Per day',
+            unit: 'search',
+            units: 'searches',
+            min: 0,
+            max: 10,
+            step: 1,
+            default: 5,
+          },
+        ],
+      },
+      'capability.settings[1]',
+    ],
+    [
+      'a test of a tool it does not have',
+      { ...CAPABILITY, test: { ...CAPABILITY.test, tool: 'other' } },
+      'capability.test.tool',
+    ],
+    ['a field of its own', { ...CAPABILITY, colour: 'red' }, 'capability.colour'],
+  ])('refuses %s, naming the field', (_, capability, field) => {
+    expect(refusal(withCapability(capability)).field).toBe(field);
+  });
+
+  /** The tree's Tavily with its capability changed by `change`: a metered module with limits to hold. */
+  const tavilyWith = (change: (capability: Record<string, unknown>) => Record<string, unknown>): unknown => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dirname, '../../modules/tavily/module.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    return { ...raw, capability: change(raw['capability'] as Record<string, unknown>) };
+  };
+  const withMonth = (month: Record<string, unknown>) =>
+    tavilyWith((capability) => ({
+      ...capability,
+      settings: (capability['settings'] as Record<string, unknown>[]).map((field) =>
+        field['cap'] === 'month' ? { ...field, ...month } : field,
+      ),
+    }));
+
+  it.each([
+    [
+      'a limit whose most passes the approved cap at its price (review m3)',
+      withMonth({ max: 3_150 }),
+      'capability.settings[3].max',
+    ],
+    [
+      'a limit whose range is no whole number of steps (review m2)',
+      withMonth({ max: 3_120, step: 25 }),
+      'capability.settings[3].max',
+    ],
+    ['a default between steps', withMonth({ default: 1_010 }), 'capability.settings[3].default'],
+    [
+      'a test whose arguments its tool refuses (review m3)',
+      tavilyWith((capability) => ({ ...capability, test: { ...(capability['test'] as object), arguments: { q: 1 } } })),
+      'capability.test.arguments',
+    ],
+  ])('refuses %s', (_, raw, field) => {
+    expect(refusal(raw, 'tavily').field).toBe(field);
+  });
+
+  it("holds the tree's Tavily to a capability with a field for its key and each of the meter's caps", () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dirname, '../../modules/tavily/module.json'), 'utf8'),
+    ) as unknown;
+    const tavily = parseModuleManifest(raw, 'modules/tavily/module.json', 'tavily');
+    const capability = tavily.kind === 'ToolModule' ? tavily.capability : undefined;
+    expect(capability?.settings.map((f) => (f.kind === 'secret' ? f.name : f.cap))).toEqual([
+      'TAVILY_API_KEY',
+      'conversation',
+      'day',
+      'month',
+    ]);
+    expect(capability?.test?.arguments).toEqual({ query: "today's news headlines", max_results: 5 });
   });
 });

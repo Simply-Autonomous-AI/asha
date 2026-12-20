@@ -1,4 +1,4 @@
-// The intake's steps, the pure half (docs/plans/model-training-team.md R14, R35, R36; its build notes' unit 1, "The
+// The intake's steps, the pure half (docs/plans/archive/model-training-team.md R14, R35, R36; its build notes' unit 1, "The
 // intake's proposal" and the answer forms' `intake`): the listing `inspect` wrote checked, the intake's ask and its
 // answer read, the files fixed code judges by their class, the `intake` event and the places its files fill. The turns
 // (`turns.ts`) do each step. The readings this file makes where the notes are silent are the plan's Answered 70, the

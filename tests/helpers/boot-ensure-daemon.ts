@@ -1,7 +1,7 @@
-// A daemon over the fakes for the boot's tree-module ensure (docs/plans/boot-module-ensure.md): its start on a root
+// A daemon over the fakes for the boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md): its start on a root
 // whose tree ships one ToolModule, and the doubles' record once it has stopped. Shared by
 // tests/unit/boot-module-ensure.test.ts and its internal twin, whose one case lists the repository's image_generation
-// pack's workflow (docs/plans/oss-release.md R12). Each test file doubles the ensure and createModuleServices itself:
+// pack's workflow (docs/plans/archive/oss-release.md R12). Each test file doubles the ensure and createModuleServices itself:
 // a vi.mock holds only in the test file that calls it.
 
 import { mkdtemp, readFile } from 'node:fs/promises';

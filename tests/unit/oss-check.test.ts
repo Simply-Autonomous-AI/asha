@@ -1,4 +1,4 @@
-// The published-tree check's own decisions (docs/plans/oss-release.md R16, R30; A7, A13): model weights and files over
+// The published-tree check's own decisions (docs/plans/archive/oss-release.md R16, R30; A7, A13): model weights and files over
 // 5 MB named, the tarball's missing files named, and the steps run in order until the first that fails, each recorded
 // with its time and detail. The whole check runs for real in step 6 (npm run oss:check), its log kept.
 

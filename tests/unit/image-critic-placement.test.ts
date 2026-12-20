@@ -1,4 +1,4 @@
-// The director marks placement from the critic's box (docs/plans/image-generation.md R48 (j); the lead's decision of
+// The director marks placement from the critic's box (docs/plans/archive/image-generation.md R48 (j); the lead's decision of
 // 2026-12-08 after A71 went red at df20f87f3): each item that says where a thing goes in the whole picture is read from
 // its words (placementOf), the critic's `BOX <k>:` lines are read (boxesOf), the box's centre is checked against the
 // fixed bounds of R48 (i) — left under 400, right over 600, top under 450, bottom over 550 of 1000 (placedAt) — and

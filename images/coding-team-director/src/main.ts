@@ -1,4 +1,4 @@
-// The coding team's scripted director (docs/plans/coding-team.md R13–R17; the lead's call, Answered 38): the SDK
+// The coding team's scripted director (docs/plans/archive/coding-team.md R13–R17; the lead's call, Answered 38): the SDK
 // wiring. The task is the run's one delivery, held from the copy-in to the copy-out (protocol.ts's runDirector, through
 // ports.ts); a gather of one of its consults arrives beside it and settles that consult (whileBusy); any other delivery,
 // while the run goes on or after it, is answered SECOND_TASK, since a launch runs one task (task.ts).
@@ -32,7 +32,8 @@ const MEMBERS: readonly Member[] = ['analyst', 'tester', 'coder', 'code-reviewer
 
 const environment = readAgentEnvironment(process.env);
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
-const harnessFetch = createHarnessFetch(harnessHttpAgent());
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(`${line}\n`), clock: () => new Date() });
+const harnessFetch = createHarnessFetch(harnessHttpAgent(), log);
 const client = new HarnessClient({
   environment,
   chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
@@ -44,7 +45,6 @@ const client = new HarnessClient({
   fetch: harnessFetch,
   telemetry,
 });
-const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(`${line}\n`), clock: () => new Date() });
 const harness = folderTaskHarness({ environment, fetch: harnessFetch, requestTimeoutMs: 10_000 });
 const install = workspaceInstall({ environment, fetch: harnessFetch, requestTimeoutMs: 10_000 });
 const deps: CommandDeps = {

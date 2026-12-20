@@ -1,4 +1,4 @@
-// The twin's variants of the demo repository (docs/plans/coding-team.md R29's runs 1, 6 and 7; the lead's calls under
+// The twin's variants of the demo repository (docs/plans/archive/coding-team.md R29's runs 1, 6 and 7; the lead's calls under
 // the owner's 2026-11-26 instruction, Answered 50 and the A29 entry after it): the files a run's test adds to a fresh
 // demo repository and commits before the task, and what the stand-in (stand-in.ts) reads of them. One copy of each
 // byte, shared by the stand-in, which runs them in the twin, the agent suite (tests/agents/coding-team.test.ts),

@@ -1,4 +1,4 @@
-// The stage and the activity list (docs/plans/applications.md, Version 1, R67, A49), on the apps' fake DOM
+// The stage and the activity list (docs/plans/archive/applications.md, Version 1, R67, A49), on the apps' fake DOM
 // (tests/fixtures/apps/app-dom.ts) with a recording 2D context (tests/helpers/fake-canvas.ts): under reduced motion one
 // animation frame a model change and no particle in what it draws; no frame while off screen or while the page is
 // hidden; the canvas aria-hidden; the pixel ratio capped at 2; the black ground; label pills placed; destroy stopping

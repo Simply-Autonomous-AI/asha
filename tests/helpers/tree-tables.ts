@@ -1,4 +1,4 @@
-// The repository's own tree, walked as a shipped test and its internal twin both read it (docs/plans/oss-release.md
+// The repository's own tree, walked as a shipped test and its internal twin both read it (docs/plans/archive/oss-release.md
 // R12): each shipped test asserts its exact table over the paths the public export ships, and its `*-tree.test.ts`
 // twin, which tools/oss/manifest.json leaves out, the exact table over the paths it leaves out (tests/helpers/
 // oss-tree.ts), so the walk itself lives here, once.
@@ -56,7 +56,7 @@ export function moduleCatalogueFiles(root: string): (readonly [string, string])[
 /**
  * The reference modules in `modules` (the folder): every directory but NOT_MODULES, in code-unit order. NOT_MODULES
  * are the retired Non-neural 3D Modeler's checker, which holds no module.json and exactly CHECKER_ONLY_ENTRIES
- * (docs/plans/nonneural-3d-modeler-removal.md R4), and each pack in progress, which holds exactly its
+ * (docs/plans/archive/nonneural-3d-modeler-removal.md R4), and each pack in progress, which holds exactly its
  * PACK_IN_PROGRESS_FILES (tests/helpers/module-folders.ts says which and why).
  */
 export function referenceModuleIds(modules: string): string[] {
@@ -70,7 +70,7 @@ export function moduleWireNames(modules: string, ids: readonly string[]): string
   return ids.flatMap((id) => {
     const raw: unknown = JSON.parse(readFileSync(join(modules, id, 'module.json'), 'utf8'));
     const manifest = parseAnyModuleManifest(raw, 'module.json', id);
-    // An Application offers no tool (docs/plans/applications.md R54); a provider offers none either: it is used by
+    // An Application offers no tool (docs/plans/archive/applications.md R54); a provider offers none either: it is used by
     // naming its model (R29).
     if (manifest.kind === 'Application') return [];
     return offeredTools(manifest).map((t) => moduleToolWireName(manifest.id, t.name));

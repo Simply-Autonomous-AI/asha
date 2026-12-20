@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { runCli } from '../../src/cli/commands.js';
 import { LockHeld } from '../../src/daemon/process/index.js';
 import { ReadFailed, type MemoryReading, type ProcessSample } from '../../src/daemon/resources/reader.js';
 import { Scheduler } from '../../src/daemon/resources/scheduler.js';
@@ -285,7 +286,6 @@ describe('asha --set-tenant and --unset-tenant (R4)', () => {
   async function cli(args: readonly string[], over: { readonly isAlive?: (pid: number) => boolean } = {}) {
     const out: string[] = [];
     const err: string[] = [];
-    const { runCli } = await import('../../src/cli/commands.js');
     const ctx = {
       env: { ASHA_HOME: home },
       pid: process.pid,

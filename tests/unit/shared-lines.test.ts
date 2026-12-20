@@ -1,5 +1,5 @@
 // The CLI's and the page's shared lines (src/shared/lines.ts), each asserted alone: the licence agreement's text and
-// refusal (docs/plans/licence-agreement.md R5, R6), a refusal's body read as JSON or as text, and the defect each
+// refusal (docs/plans/archive/licence-agreement.md R5, R6), a refusal's body read as JSON or as text, and the defect each
 // printer raises for an event its protocol does not have.
 
 import { describe, expect, it } from 'vitest';
@@ -163,7 +163,7 @@ describe('a refusal’s body', () => {
   });
 });
 
-describe("a tool call's lines (docs/plans/portal-agent-activity.md R5, R6)", () => {
+describe("a tool call's lines (docs/plans/archive/portal-agent-activity.md R5, R6)", () => {
   const start: ToolStartEvent = {
     type: 'tool_start',
     handle: 'director-1',
@@ -263,7 +263,7 @@ describe("a tool call's lines (docs/plans/portal-agent-activity.md R5, R6)", () 
   });
 });
 
-describe("a laddered tool call's estimate and progress (docs/plans/image-generation.md R25; A20)", () => {
+describe("a laddered tool call's estimate and progress (docs/plans/archive/image-generation.md R25; A20)", () => {
   const ids = {
     handle: 'director-1',
     conversation: 'c0123456789abcdef',
@@ -453,7 +453,7 @@ describe('an event a printer’s protocol does not have is a defect, raised nami
   });
 });
 
-describe("the kept results' phase (docs/plans/coding-team.md R21, A21): on stderr, with or without --verbose", () => {
+describe("the kept results' phase (docs/plans/archive/coding-team.md R21, A21): on stderr, with or without --verbose", () => {
   it("prints a launch's kept_results line on stderr, never as progress", () => {
     const sink = collect();
     const printer = new LaunchPrinter(sink, new DeltaPrinter(sink.progress), { team: true, follow: false });
@@ -470,7 +470,7 @@ describe("the kept results' phase (docs/plans/coding-team.md R21, A21): on stder
   });
 });
 
-describe("the model ladder's phase (docs/plans/model-ladder.md R7, A7): on stderr, with or without --verbose", () => {
+describe("the model ladder's phase (docs/plans/archive/model-ladder.md R7, A7): on stderr, with or without --verbose", () => {
   type Sink = ReturnType<typeof collect>;
   const LADDER = 'coding: mid-model (rung 2 of 3, 41 GiB of 83 GiB); skipped big-model (needs 340 GiB)';
   const ladder = { type: 'phase', phase: 'model_ladder', detail: LADDER } as const;

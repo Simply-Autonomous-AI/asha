@@ -1,8 +1,9 @@
 // Cloud Connect 4's uploader built from the daemon's own parts (the web plan cloud-connect-artifacts.md, Harness): the
 // bound cloud's two host routes, the HTTPS `PUT`, the record beside the binding, the five conditions read from the
 // relay token, channels.json and artifacts.json, and a returned file's bytes read through the daemon's own
-// file-serving route on loopback (`GET /v1/channel/files/<id>`, agent-files R12a), with the control credential; the
-// owner's delete of one through its delete there (docs/plans/files-delete-rename.md R11, R14), bounded at 90 s.
+// file-serving route on loopback (`GET /v1/channel/files/<id>`, agent-files R12a), with the relay's own credential
+// (docs/plans/chat.md R4; the composition root gives it as the channels' credential); the
+// owner's delete of one through its delete there (docs/plans/archive/files-delete-rename.md R11, R14), bounded at 90 s.
 //
 // The thumbnail maker is given the daemon's own image and runner (thumbnail-wiring.ts): where it has no image — the
 // notice not agreed, the VM not readied, the image not yet built — a file is uploaded without a thumbnail and the
@@ -140,7 +141,7 @@ export function newUploader(parts: UploaderParts): Uploader {
     records: new ArtifactRecordFile(parts.cloudDir),
     hostId,
     announce: parts.announce,
-    // files-delete-rename R11, R14: the daemon's own delete route on loopback, with the control credential.
+    // files-delete-rename R11, R14: the daemon's own delete route on loopback, with the relay's own credential.
     remove: (fileId) =>
       new LoopbackControl({ port: parts.port, credential: parts.credential, fetch: globalThis.fetch }).removeFile(
         fileId,

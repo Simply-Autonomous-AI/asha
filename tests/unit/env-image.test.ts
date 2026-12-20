@@ -1,4 +1,4 @@
-// A TeamPack `container` environment's image (src/daemon/python/env-image.ts; docs/plans/nonneural-3d-modeler.md R4,
+// A TeamPack `container` environment's image (src/daemon/python/env-image.ts; docs/plans/archive/nonneural-3d-modeler.md R4,
 // R5): the lock read or refused naming its problem, and the installed environment's digest over the lock, its wheels'
 // hashes and checks/ — a pack with no checks/ hashing `''`, and any other failure to read checks/ thrown as it is.
 

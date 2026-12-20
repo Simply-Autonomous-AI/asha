@@ -1,4 +1,4 @@
-// The correction loop's members on the studio with the real model (docs/plans/image-generation.md R29, R30, R37 (c)
+// The correction loop's members on the studio with the real model (docs/plans/archive/image-generation.md R29, R30, R37 (c)
 // as amended 2026-12-07; evals/image-correction/score.ts): the real image_generation team launched, the three previews
 // of the UFO job of 2026-12-07 (evals/image-correction/fixtures/) put at its channel root, and each case of the eval
 // sent to its member as the director's own consult, one message each: the critic on b19 beside b18 and on b19e beside

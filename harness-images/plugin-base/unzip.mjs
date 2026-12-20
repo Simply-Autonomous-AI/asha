@@ -1,4 +1,4 @@
-// Unpacks a ZIP archive (a command plugin's release, docs/plans/extension-modules.md R28) in the plugin base image,
+// Unpacks a ZIP archive (a command plugin's release, docs/plans/archive/extension-modules.md R28) in the plugin base image,
 // which has no unzip and whose build reaches no network: `node unzip.mjs <archive.zip> <into-dir>`. Stored and
 // deflated entries; each file's Unix mode (so an installer stays executable); symbolic links as links. The unpack fails,
 // naming the entry, at an entry whose name is absolute or climbs out with `..`, a link whose target is absolute or

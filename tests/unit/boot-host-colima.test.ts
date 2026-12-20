@@ -1,4 +1,4 @@
-// The boot's host-pack install on a colima that is not running (docs/plans/host-pack-auto-install.md R15; A15): the
+// The boot's host-pack install on a colima that is not running (docs/plans/archive/host-pack-auto-install.md R15; A15): the
 // real ensure and the real install of a host pack whose command has a ladder — so its budget reads the colima VM's
 // memory (image-generation R6) — run under the composed daemon (src/daemon/compose.ts) over a runtime that reports
 // colima stopped, as the owner's studio did on 2026-11-05, and whose VM read fails as `docker --context colima info`
@@ -200,9 +200,9 @@ async function started(runtime: StoppedColima) {
   });
   daemons.push(daemon);
   const { credential } = JSON.parse(await readFile(paths.daemonFile, 'utf8')) as { credential: string };
-  /** A space made ready for greeter on `channel`, as a launch makes it: every event of its answer. */
-  const space = async (channel: string): Promise<unknown[]> => {
-    const response = await fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.channelSpace}`, {
+  /** greeter launched on `channel`: every event of its answer. */
+  const launch = async (channel: string): Promise<unknown[]> => {
+    const response = await fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.agents}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
       body: JSON.stringify({ channel, recipe: 'greeter' }),
@@ -212,7 +212,7 @@ async function started(runtime: StoppedColima) {
       events.push(event);
     return events;
   };
-  return { paths, logger, daemon, space, launchAsked: second, fetches };
+  return { paths, logger, daemon, launch, launchAsked: second, fetches };
 }
 
 /** The log's lines of the install and the runtime, in order: what these tests compare whole. */
@@ -247,13 +247,19 @@ describe("the boot's host-pack install on a colima that is not running (host-pac
     ]);
   });
 
-  it('a space made ready for a launch while the start is held shares it: colima starts once, the pack is installed and the space is ready', async () => {
+  it('a launch while the start is held shares it: colima starts once, the pack is installed and its space and image are ready', async () => {
     const runtime = new StoppedColima();
     let release!: () => void;
     runtime.startGate = new Promise((resolve) => (release = resolve));
     const u = await started(runtime);
     await runtime.startBegun;
-    const space = u.space('main');
+    // Its container gone at its start: what the launch asked of the runtime before it is what this test holds.
+    runtime.onStart = (spec) => {
+      queueMicrotask(() => {
+        runtime.exit(spec.name, 1);
+      });
+    };
+    const launched = u.launch('main');
     // The launch's memory rule has asked for the machine, and so waits on the read the install's start holds.
     await u.launchAsked;
     expect({ calls: runtime.calls, starts: runtime.colimaStarts }).toEqual({
@@ -262,18 +268,14 @@ describe("the boot's host-pack install on a colima that is not running (host-pac
     });
     release();
 
-    expect(await space).toEqual([
+    const events = await launched;
+    expect(events.slice(0, -1)).toEqual([
       { type: 'phase', phase: 'container_runtime', detail: 'ready' },
+      { type: 'phase', phase: 'model', detail: 'tiny-model cached' },
+      { type: 'phase', phase: 'model_server', detail: 'tiny-model serving' },
       { type: 'phase', phase: 'image', detail: 'asha-image-greeter-image built' },
-      {
-        type: 'space_ready',
-        channel: 'main',
-        bytes: 0,
-        entries: 0,
-        cloudAgents: [],
-        bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
-      },
     ]);
+    expect(events.at(-1)).toMatchObject({ type: 'error', reason: 'agent_start' });
     await u.daemon.bootEnsured;
     // One start, the install's; one read, shared; the launch's readiness found colima running.
     expect({ calls: runtime.calls.slice(0, 5), starts: runtime.colimaStarts }).toEqual({

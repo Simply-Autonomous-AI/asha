@@ -1,4 +1,4 @@
-// A re-qualification check's record (docs/plans/model-ladder.md R14a; coding-team R30; the owner's answer (a) to
+// A re-qualification check's record (docs/plans/archive/model-ladder.md R14a; coding-team R30; the owner's answer (a) to
 // `coding-team-requalify-after-change`, 2026-11-29): after a change to the team a rung's eval names under `recipes`
 // or `inputs`, every case of the eval run once, on the rung, written to `<eval>/results/checks/<model>.json` in R14's
 // shape with `repeats` 1 and bound to the three listings of the tree it ran at, whether it passed or not. The ladder's

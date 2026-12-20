@@ -1,5 +1,6 @@
 // Staging an agent's docker build context. The context holds exactly what the
-// image contains — the agent's Dockerfile, its tool manifest (image.json), the compiled JS it runs, and the
+// image contains — the agent's Dockerfile, its tool manifest (image.json), the compiled JS it runs (its own and, for
+// each image its image.json `includes`, that image's compiled folder alone), and the
 // runtime files of the npm packages the agent SDK imports (the OpenTelemetry
 // packages, docs/plans/archive/otel-traces.md R13) — so the source digest over the
 // staged files is a true fingerprint of the image (AGENTS.md §3: a stale label
@@ -211,6 +212,14 @@ export interface StageAgentImageProps {
   readonly read?: FileReader;
   /** The clock each phase is timed on, in ms; `Date.now` by default (a test gives its own). */
   readonly now?: () => number;
+  /**
+   * Aborted when the daemon stops: the staging gives up before its next file is read for the digest, before its next
+   * copy of its own files, before each vendored file is asked for, while one is downloaded or checked, and before it
+   * checks and renames what it copied, throwing the signal's reason and leaving no folder of its own behind, nor a part
+   * of a download in the cache (chat plan, leftover 17; the vendored files, review of the Part 1 fix wave). The copy in
+   * hand, and the agent packages' once begun, are finished first.
+   */
+  readonly signal?: AbortSignal;
 }
 
 const execFileAsync = promisify(execFile);
@@ -240,6 +249,12 @@ export async function stageAgentImage(props: StageAgentImageProps): Promise<Stag
     [join(root, 'dist', 'src', 'shared'), 'app/src/shared'],
     [join(root, 'dist', 'src', 'agent-sdk'), 'app/src/agent-sdk'],
     [join(root, 'dist', 'images', image.name), `app/images/${image.name}`],
+    // The compiled folder, and nothing else, of each image this one includes (image.json's `includes`): its manifest,
+    // Dockerfile and vendored files are not staged, and nor is what it includes itself. Every file of it is in the digest.
+    ...(image.manifest.includes ?? []).map((name): readonly [string, string] => [
+      join(root, 'dist', 'images', name),
+      `app/images/${name}`,
+    ]),
     // The manifest: the agent checks at start that it implements exactly the tools declared (agent-tools R1).
     [join(image.dir, 'image.json'), `app/images/${image.name}/image.json`],
     // An image running its own agent loop ships that loop's managed configuration (docs/plans/archive/coding-agent.md R8).
@@ -267,6 +282,8 @@ export async function stageAgentImage(props: StageAgentImageProps): Promise<Stag
   const hashes = new Map<string, string>();
   let packageBytes = 0;
   for (const file of [...files, ...packages]) {
+    // The stop ends the reading at the next file: the digest of a launch that will not go on is not needed.
+    props.signal?.throwIfAborted();
     const { sha256, bytes } = await hashed(file.from, props.read ?? streamFile);
     hashes.set(file.path, sha256);
     if (file.path.startsWith('app/node_modules/')) packageBytes += bytes;
@@ -351,19 +368,24 @@ async function materialize(
     readonly vendored: readonly VendorFile[];
   },
 ): Promise<void> {
-  const { image, contextDir, sourceDigest } = props;
+  const { image, contextDir, sourceDigest, signal } = props;
   const temp = join(
     props.stagingParent,
     `${TEMP_PREFIX}${image.name}-${String(process.pid)}-${randomBytes(6).toString('hex')}`,
   );
   try {
     await mkdir(temp, { recursive: true });
-    for (const [from, to] of props.copies) await cp(from, join(temp, ...to.split('/')), { recursive: true });
+    for (const [from, to] of props.copies) {
+      signal?.throwIfAborted();
+      await cp(from, join(temp, ...to.split('/')), { recursive: true });
+    }
     await copyAgentPackages(props.packagesRoot, join(temp, 'app'));
     if (props.vendored.length > 0) {
       const vendor = present(props.vendor, 'the vendor staging, checked before the digest');
-      await stageVendorFiles(image.name, props.vendored, temp, vendor, props.read ?? streamFile);
+      await stageVendorFiles(image.name, props.vendored, temp, vendor, props.read ?? streamFile, signal);
     }
+    // Nothing is checked, made immutable or renamed into place once the stop has begun: the whole copy is removed below.
+    signal?.throwIfAborted();
     const actual = await directoryDigest(temp);
     if (actual !== sourceDigest) throw new StagedContextMismatch(image.name, sourceDigest, actual);
     // Its contents first: a folder marked immutable cannot be renamed, so the folder itself is marked once in place.
@@ -466,7 +488,7 @@ async function requireSource(path: string): Promise<void> {
 /** Reads a file as a stream of chunks: what every hash here reads through, so a test can count the reads (A35). */
 export type FileReader = (path: string) => AsyncIterable<Buffer>;
 
-/** The real reader: a stream, never the whole file in memory (docs/plans/extension-modules.md R28, M18). */
+/** The real reader: a stream, never the whole file in memory (docs/plans/archive/extension-modules.md R28, M18). */
 export const streamFile: FileReader = (path) => createReadStream(path, { highWaterMark: 1 << 20 });
 
 /** The sha256 of a file, read once as a stream. */

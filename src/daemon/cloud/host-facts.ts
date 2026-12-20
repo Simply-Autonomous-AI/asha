@@ -2,10 +2,10 @@
 //
 // `ASHA_HOME/cloud/host-facts.json` (R8, R11, R13): what this binding's owner was shown at `asha --login`, by number.
 // `notice` is the hardware notice's number (R7, HARDWARE_NOTICE_NUMBER), stored by the `--login` that printed it;
-// `usageText` is the agreement text whose words name CPU use and GPU use (AGREEMENT_NUMBER, 3 since 2026-12-02),
-// stored when the login turned telemetry on, and `null` otherwise. Written only by `--login`, removed by `--logout`,
-// read by the daemon at each check-in and each sample; it names the host id it was set for, as relay.json does, so an
-// earlier binding's is read as none.
+// `usageText` is the agreement text whose words name CPU use and GPU use (AGREEMENT_NUMBER: 3 since 2026-12-02, and 4
+// since 2026-12-16, which names them too, with 3 still accepted), stored when the login turned telemetry on, and `null`
+// otherwise. Written only by `--login`, removed by `--logout`, read by the daemon at each check-in and each sample; it
+// names the host id it was set for, as relay.json does, so an earlier binding's is read as none.
 //
 // The hardware description (R1 to R4): model, chip, CPU and GPU core counts, total memory, the size of the disk that
 // holds ASHA_HOME and the macOS version, each from one named source, each checked, and each left out and logged when
@@ -22,7 +22,8 @@ import type { Logger } from '../log.js';
 import { writePrivateFile } from '../private-file/index.js';
 import { CommandTimedOut, type CommandRunner } from '../process/index.js';
 import { boundedRun, READ_TIMEOUT_MS, ReadFailed } from '../resources/reader.js';
-import { AGREEMENT_NUMBER, type ChannelFiles } from './channel-settings.js';
+import { agreementAccepted, storedAgreement, type StoredAgreement } from './agreement-number.js';
+import type { ChannelFiles } from './channel-settings.js';
 import { objectOf, shown } from './fields.js';
 import { GPU_ARGS, IOREG } from './host-usage.js';
 import { RelayFileCorrupt } from './relay-settings.js';
@@ -39,7 +40,7 @@ export interface HostFacts {
   /** The hardware notice's number (R7, R9), or null where it was not shown. */
   readonly notice: number | null;
   /** The agreement text naming CPU use and GPU use that telemetry was turned on under (R11), or null. */
-  readonly usageText: number | null;
+  readonly usageText: StoredAgreement | null;
 }
 
 function textNumber(value: unknown): value is number | null {
@@ -58,7 +59,7 @@ function factsOf(file: string, text: string): HostFacts {
     !textNumber(usageText)
   )
     throw new RelayFileCorrupt(file);
-  return { hostId, notice, usageText };
+  return { hostId, notice, usageText: usageText === null ? null : storedAgreement(usageText) };
 }
 
 /** host-facts.json under `ASHA_HOME/cloud`. */
@@ -113,8 +114,8 @@ export class UsageAgreement {
   async agreed(hostId: string): Promise<boolean> {
     try {
       const channels = await this.channels.stored(hostId);
-      if (channels !== undefined) return channels.mode !== 'off' && channels.agreement?.number === AGREEMENT_NUMBER;
-      return (await this.files.stored(hostId))?.usageText === AGREEMENT_NUMBER;
+      if (channels !== undefined) return channels.mode !== 'off' && agreementAccepted(channels.agreement?.number);
+      return agreementAccepted((await this.files.stored(hostId))?.usageText);
     } catch (error) {
       if (!(error instanceof RelayFileCorrupt)) throw error;
       const now = this.clock.elapsed();

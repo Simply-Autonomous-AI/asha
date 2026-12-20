@@ -251,15 +251,15 @@ describe('the four states (R15, R22)', () => {
   const EXPECTED: Record<string, string> = {
     'unbound bound': 'standing_by open_doorbell,checkin',
     'off live_on': 'standing_by open_doorbell,checkin',
-    'off token_refused': 'unbound ',
+    'off token_refused': 'unbound checkin',
     'standing_by ring': 'in_session open_session',
     'standing_by live_off': 'off close_doorbell,checkin',
-    'standing_by token_refused': 'unbound close_doorbell',
+    'standing_by token_refused': 'unbound close_doorbell,checkin',
     'in_session ring': 'in_session open_session',
     'in_session sessions_closed': 'standing_by ',
     'in_session end_all': 'standing_by close_sessions',
     'in_session live_off': 'off close_sessions,close_doorbell,checkin',
-    'in_session token_refused': 'unbound close_sessions,close_doorbell',
+    'in_session token_refused': 'unbound close_sessions,close_doorbell,checkin',
   };
 
   it('cover every (state, event) pair: the table above, and every other pair changes nothing', () => {

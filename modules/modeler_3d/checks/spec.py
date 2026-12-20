@@ -1,4 +1,4 @@
-"""The spec validator and writer (docs/plans/nonneural-3d-modeler.md R13, B8).
+"""The spec validator and writer (docs/plans/archive/nonneural-3d-modeler.md R13, B8).
 
 ``python -I -B spec.py <build_dir> <spec_text>`` — the ``spec_write`` command's
 script: it validates the spec as a closed object

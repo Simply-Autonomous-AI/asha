@@ -1,4 +1,4 @@
-// The coding team director's run, in the build notes' order (docs/plans/coding-team.md R13–R17, R20, R21, R27, R33,
+// The coding team director's run, in the build notes' order (docs/plans/archive/coding-team.md R13–R17, R20, R21, R27, R33,
 // R36; "The protocol, in order"): the allowance sized, the copy-in, the clone, the analyst's profile, the install and
 // its snapshot, the baseline with the base's rule files kept, the tester's tests and the check that they fail, the
 // coder's sessions with its disputes, the review rounds (runRounds), the last full run of every profiled command, the

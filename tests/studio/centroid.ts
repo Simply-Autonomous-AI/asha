@@ -1,4 +1,4 @@
-// Where a picture's red region is (docs/plans/image-generation.md R48, A73): the deterministic check beside the critic's
+// Where a picture's red region is (docs/plans/archive/image-generation.md R48, A73): the deterministic check beside the critic's
 // verdict in the placement scenario — the centroid of the red pixels, as fractions of the picture's width and height
 // from its top-left corner, and their share of the picture. A pixel is red when its red channel is over 120 and over
 // twice each of the other two. Fewer red pixels than RED_SHARE_MIN of the picture is no red region: said, never

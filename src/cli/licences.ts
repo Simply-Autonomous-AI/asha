@@ -1,4 +1,4 @@
-// The licence agreement at the terminal (docs/plans/licence-agreement.md R6). A command that launches — `--launch`,
+// The licence agreement at the terminal (docs/plans/archive/licence-agreement.md R6). A command that launches — `--launch`,
 // `--run-workflow`, a message (its file= too) and each line of `--interactive` — runs its action through
 // withLicences: on a `licences_not_agreed` refusal it shows the agreement on stderr and asks for the typed word `yes`
 // (at a terminal; `--accept-all-licenses` agrees without asking), posts the yes to `POST /v1/licences` and repeats the

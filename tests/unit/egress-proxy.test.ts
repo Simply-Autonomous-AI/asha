@@ -1,4 +1,4 @@
-// The egress proxy's logic (docs/plans/extension-modules.md R6 (b)–(e), A6), on loopback: an allowed CONNECT carried
+// The egress proxy's logic (docs/plans/archive/extension-modules.md R6 (b)–(e), A6), on loopback: an allowed CONNECT carried
 // end to end to a local TLS server (with ranges that leave loopback open — R6 (e)), and every refusal with the
 // production ranges; its bounds with an injected clock; its records; and its entry point, which reads nothing that
 // could change its resolver or ranges.
@@ -979,7 +979,7 @@ describe('the ClientHello parser, on crafted records', () => {
   });
 });
 
-// docs/plans/coding-team.md R37, A34's unit part: a coding team run's fetch network is one more listener of the one
+// docs/plans/archive/coding-team.md R37, A34's unit part: a coding team run's fetch network is one more listener of the one
 // proxy, made by ModuleHost.openFetch with the pack's `hosts` (R35's three registries) under the module name
 // `install-<run>`. Port 443 of a listed host is allowed and nothing else; each refusal is logged `egress.refused`; a
 // second network's listener keeps its own list.

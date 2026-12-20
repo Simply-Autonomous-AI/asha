@@ -1,4 +1,4 @@
-// A sound a model may hear (docs/plans/film-crew.md R35): a RIFF WAVE file whose header agrees with itself, PCM or
+// A sound a model may hear (docs/plans/archive/film-crew.md R35): a RIFF WAVE file whose header agrees with itself, PCM or
 // IEEE float, at most SOUND_MAX_SECONDS long by its own sample rate and block. Pure: the gateway reads the bytes from
 // the channel space and asks this what is wrong with them.
 

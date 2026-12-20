@@ -1,4 +1,4 @@
-// The preparation's public datasets as the director reads them from its ledger (docs/plans/model-training-team.md R20,
+// The preparation's public datasets as the director reads them from its ledger (docs/plans/archive/model-training-team.md R20,
 // R20a, R28 (4), A18's director half and A31's datasets; the plan's Answered 68): where the public part stands, the
 // eval-builder's and the analyst's forms within R28 (4)'s three searches and four datasets, R20a's decision from the
 // two recorded readings, the asks each member is given, and the `prepared` event's datasets and those left out.

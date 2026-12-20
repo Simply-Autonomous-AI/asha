@@ -1,5 +1,5 @@
 // The map between the catalogue's numbers before and after its renumbering of 2026-10-16
-// (docs/plans/demo-scene-refresh.md R9), as the tests that read older records use it.
+// (docs/plans/archive/demo-scene-refresh.md R9), as the tests that read older records use it.
 
 import { describe, expect, it } from 'vitest';
 

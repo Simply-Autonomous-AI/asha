@@ -1,0 +1,17 @@
+{
+  "id": "chat",
+  "image": "suite-app-chat",
+  "description": "TEST-ONLY. The scripted twin of Chat's member (the web repository's plan stage-e2e.md; part 3 tasks, T20): the image suite-app-chat runs Chat's own answering loop, store and API, and answers from a script in place of the model and of the web search, so that it names no model and grants no module and its launch fetches and serves none. It answers a plain prompt a b c; a prompt with the word search, a search that finds two pages and cites them [1] and [2]; with the word fail, a search that fails and says so; with the word slow, a reply that waits a minute after its first piece, for a stop. messageTimeoutMs 300,000: above its longest turn, the slow reply's one minute.",
+  "prompt": "you answer from your image's script — no model call.",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 300000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [],
+  "modules": [],
+  "persist": [
+    "workspace"
+  ],
+  "maxTokens": 8192
+}

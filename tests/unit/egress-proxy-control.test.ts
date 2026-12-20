@@ -1,4 +1,4 @@
-// The egress proxy's control channel (src/egress-proxy/control.ts; docs/plans/extension-modules.md R6 (e); the round-1
+// The egress proxy's control channel (src/egress-proxy/control.ts; docs/plans/archive/extension-modules.md R6 (e); the round-1
 // code review of 2026-11-05, R1-COVERAGE-005): the daemon's orders on stdin and each one's answer on stdout, against
 // streams and a fake proxy. The ready line comes first, and stdin's end ends the process.
 

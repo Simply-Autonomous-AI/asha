@@ -1,4 +1,4 @@
-# The `quantise` block (docs/plans/model-training-team.md R16, R26; its build notes "The blocks" and "What is copied
+# The `quantise` block (docs/plans/archive/model-training-team.md R16, R26; its build notes "The blocks" and "What is copied
 # from the Pico V3 tools"; Answered 46): a fused model's safetensors made the GGUF a run serves. Made from
 # `gguf_convert.py` of the Pico V3 pipeline at its snapshot commit 41155a00, as the Pico V3 tools at their commit
 # 5b885f55 carry it (vendor/pico-v2/v2pipeline/convert/, Apache-2.0): its `convert`'s two steps and their arguments —

@@ -1,4 +1,4 @@
-// The gate runner's real child process and file read (docs/plans/gate-modes.md R12), against short-lived real children:
+// The gate runner's real child process and file read (docs/plans/archive/gate-modes.md R12), against short-lived real children:
 // the exit code, the output, stdin, the process group, the R11 variable and the decisions of kill and readIfPresent.
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

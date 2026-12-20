@@ -1,4 +1,4 @@
-// The studio's memory, before and after a Video Generation run (docs/plans/video-generation.md R22, R23): the video
+// The studio's memory, before and after a Video Generation run (docs/plans/archive/video-generation.md R22, R23): the video
 // pack's host environment needs its `memoryGiB` beside the team's one chat model, and the studio's other tenant — the
 // DeepSeek server, a llama-server not this harness's — can hold most of the machine. So a studio file first records
 // `vm_stat` and every llama-server not its own — its pid, resident size, `--port`, weights' file name and whether it is
@@ -123,7 +123,7 @@ export function preflightProblem(props: {
   const named = (servers: readonly ForeignServer[]): string[] =>
     servers.map((s) => `  pid ${String(s.pid)}, ${String(s.residentGiB)} GiB, ${serverArgsNamed(s)}`);
   const action =
-    'The likely holder is the studio’s DeepSeek tenant: ask the owner to stop it before a video run (docs/plans/video-generation.md R22). This run stops, signals and reconfigures nothing.';
+    'The likely holder is the studio’s DeepSeek tenant: ask the owner to stop it before a video run (docs/plans/archive/video-generation.md R22). This run stops, signals and reconfigures nothing.';
   const blockers = props.foreign.filter((s) => !s.permitted);
   if (blockers.length > 0)
     return [

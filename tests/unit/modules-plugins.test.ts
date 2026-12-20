@@ -1,4 +1,4 @@
-// A command plugin's call (docs/plans/extension-modules.md R30–R33; A28's host-side cases, A29, A30's harness-side
+// A command plugin's call (docs/plans/archive/extension-modules.md R30–R33; A28's host-side cases, A29, A30's harness-side
 // cases): src/daemon/modules/plugins.ts with a fake runtime and fake file spaces, real files on disk for the named
 // roots, and the call's bound on an injected clock. What colima itself does — `docker inspect`'s mounts and limits,
 // a real copy's ownership — is the agent suite's (tests/agents/modules.test.ts).
@@ -160,7 +160,7 @@ const COMMANDS = [
     arguments: { dir: { type: 'path', mode: 'read', recursive: true, description: 'The folder' } },
   },
   {
-    // docs/plans/film-crew.md R24b: a list of channel files after one option, then a write path.
+    // docs/plans/archive/film-crew.md R24b: a list of channel files after one option, then a write path.
     name: 'join',
     description: 'Join files.',
     classes: ['egress'],
@@ -561,7 +561,7 @@ const ARGUMENTS_SHA256: Readonly<Record<string, string>> = {
   [`{"dst":"${PAST_BOUND.dst}","src":"${PAST_BOUND.src}"}`]:
     '372a950b39e3e408236e8f4c05d9035da42faa30bdd6b4fdc65653bef16d3a75',
   '"/etc/hosts"': '185e371791332ed5aaf5e45027ef3ddd22c561d5004e7bd0b93abfdcdaf2d761',
-  // A list of channel files (docs/plans/film-crew.md R24b).
+  // A list of channel files (docs/plans/archive/film-crew.md R24b).
   '{"parts":["/channel/sub/b.mp4","/channel/a.mp4"]}':
     '3553fcb919f9239bcae37f5c42d998f9f59e91b87f458c3c368a8745436b021e',
   '{"parts":["/channel/a.mp4"]}': 'd4c8228d04254f987c2a58aface14282c9c5c748397675e593213c99b7464229',
@@ -626,7 +626,7 @@ describe('buildArguments (R31, A29)', () => {
     });
   });
 
-  // docs/plans/film-crew.md R24b.
+  // docs/plans/archive/film-crew.md R24b.
   it('builds a paths argument as its option repeated before each path, in the order given, each a read path of the call', () => {
     expect(
       buildArguments(command('join'), {
@@ -1044,7 +1044,7 @@ describe('paths (R30, R32, A28)', () => {
     ]);
   });
 
-  // docs/plans/film-crew.md R24b.
+  // docs/plans/archive/film-crew.md R24b.
   it('a list of channel files is copied in file by file, each read by its own copy, and a refused list starts nothing', async () => {
     const w = await world();
     w.space.set('a.mp4', Buffer.concat([tarFile('a.mp4', Buffer.from('AAAA'), 0), END]));
@@ -2433,7 +2433,7 @@ describe('paths (R30, R32, A28)', () => {
       ),
     ]);
   });
-  // docs/plans/film-crew.md R32: the space's own bounds, which an allowance raises, are what a write-back is held to.
+  // docs/plans/archive/film-crew.md R32: the space's own bounds, which an allowance raises, are what a write-back is held to.
   it("holds a write-back to its channel's own bounds: a file past 256,000,000 bytes passes the size check once the space's bytes are raised, and is refused naming the raised bounds one byte past them", async () => {
     const w = await world();
     await writeFile(join(w.project, 'ok.txt'), 'x');

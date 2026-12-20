@@ -1,4 +1,4 @@
-// The gateway's provider path (docs/plans/extension-modules.md R18b, R19): a recipe whose model is a ModelProvider's is
+// The gateway's provider path (docs/plans/archive/extension-modules.md R18b, R19): a recipe whose model is a ModelProvider's is
 // served through the same `/agent/v1/model/chat` and `/embed` contract, by the provider's container, so the agent's code
 // does not change. Never llama.cpp's means — no tool-call prefill, no `return_progress`, no prompt-store request — but
 // the vendor's own: the request names `requireToolCall`, which the provider sends as its forced tool choice. It streams

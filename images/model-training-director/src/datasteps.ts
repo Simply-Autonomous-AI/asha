@@ -1,4 +1,4 @@
-// An iteration's data steps (docs/plans/model-training-team.md R13, R14; its build notes "The director", unit 5's
+// An iteration's data steps (docs/plans/archive/model-training-team.md R13, R14; its build notes "The director", unit 5's
 // **data**, and the answer forms' `data-curator` and `data-reviewer`), read from the ledger: where a data change
 // stands — the change's line screened against the frozen sets, the parent's rows exported to the space `train`, the
 // curator's rows, the reviewer's refusals and a second round when it refused any, then `import-rows`, `review-data`

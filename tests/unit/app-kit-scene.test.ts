@@ -1,4 +1,4 @@
-// The stage's scene, with no canvas (docs/plans/applications.md, Version 1, R66, A48): the A47 model mid-`generate`
+// The stage's scene, with no canvas (docs/plans/archive/applications.md, Version 1, R66, A48): the A47 model mid-`generate`
 // gives one stream from the director's place to the `hidream-i1-fast` dot, that dot lit; after `tool_done`, none; the
 // line between the person and the director has weight 1 after the first message and no more than the bound after 50;
 // a burst a live message and none for one from the history; and every node at the layout's place. The cases over the

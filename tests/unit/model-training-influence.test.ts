@@ -1,4 +1,4 @@
-// The model training pack's `influence` block (docs/plans/model-training-team.md R7, R14; Status mt6x): its refusals
+// The model training pack's `influence` block (docs/plans/archive/model-training-team.md R7, R14; Status mt6x): its refusals
 // before it loads a model — a profile with no stop string, an argument not given, an adapter job with no adapter, a set
 // job with no rows, a positions set that is not a loop-gate set, a base with no folder or no chat template — each
 // refused naming `influence`, under the host's Python; and row_influence.py's draw of rows, kept: a row's target shape,

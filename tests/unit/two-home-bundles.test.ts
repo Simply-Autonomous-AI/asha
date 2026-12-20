@@ -1,4 +1,4 @@
-// One host pack installed into two homes that share a model cache (docs/plans/host-pack-auto-install.md R10; A11's
+// One host pack installed into two homes that share a model cache (docs/plans/archive/host-pack-auto-install.md R10; A11's
 // unit half): the real install — installModule over packRuntime, only the command runner (python's venv, pip, codesign,
 // plutil), the fetch and the interpreter check faked — run for the same pack into two scratch homes, then each home's
 // real PythonServer (src/daemon/python/server.ts) verifying through the real verifyBundle and launching. Each home gets

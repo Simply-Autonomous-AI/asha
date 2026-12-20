@@ -6,6 +6,7 @@
 import { access } from 'node:fs/promises';
 
 import { LockHeld, acquirePidLock } from '../daemon/process/index.js';
+import { HeldUploads } from '../daemon/files/held.js';
 import { StateInsideGitTree, StateStore, nodeStateFs, selectorProblem } from '../daemon/state/index.js';
 import { NOTES_TEAM_ID, TeamNotesStore } from '../daemon/notes/index.js';
 import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../daemon/transcripts/index.js';
@@ -38,6 +39,7 @@ import {
   ErasePrinter,
   listLines,
   narrowed,
+  onlyKeptWorkspaces,
   nothingMatchesLine,
   refusalLine,
   removedLines,
@@ -174,7 +176,7 @@ function parseResetArgs(argv: readonly string[]): ResetArgs | NotesResetArgs | s
  */
 export async function offline<T>(
   ctx: Ctx,
-  use: (store: StateStore, notes: TeamNotesStore) => Promise<T>,
+  use: (store: StateStore, notes: TeamNotesStore, uploads: HeldUploads) => Promise<T>,
   whenNoHome: T,
 ): Promise<T | undefined> {
   const paths = harnessPaths(ctx.env);
@@ -217,7 +219,19 @@ export async function offline<T>(
       transcripts: new TranscriptFolder({ dir: transcriptsDir(paths.logsDir), files: nodeTranscriptFiles }),
       notes,
     });
-    return await use(state, notes);
+    // The files people sent that wait (docs/plans/archive/applications.md R81a), listed and reset as the daemon's are.
+    const uploads = new HeldUploads({
+      dir: paths.uploadsDir,
+      logger,
+      clock: () => new Date(),
+      randomHex: () => {
+        throw new Error('no file is taken with no daemon');
+      },
+      ownSecrets: () => [],
+      free: () => 0,
+    });
+    await uploads.load();
+    return await use(state, notes, uploads);
   } catch (error) {
     if (error instanceof StateInsideGitTree) {
       ctx.stderr(`✗ ${error.message}\n`);
@@ -259,7 +273,11 @@ async function listed(ctx: Ctx): Promise<StateListResponse | undefined> {
     }
     return (await response.json()) as StateListResponse;
   }
-  return offline(ctx, (store) => store.list(), { assets: [], pending: [], totalBytes: 0 });
+  return offline(ctx, async (store, _notes, uploads) => uploads.listedWith(await store.list()), {
+    assets: [],
+    pending: [],
+    totalBytes: 0,
+  });
 }
 
 /** `asha --list-state` (R5): one line per saved asset and per record of unsaved deliveries, then the total; `nothing saved`. */
@@ -326,12 +344,14 @@ async function resetThroughDaemon(
 async function resetOffline(ctx: Ctx, args: ResetArgs, needsConfirmation: boolean): Promise<number> {
   const outcome = await offline<number>(
     ctx,
-    async (store) => {
+    async (store, _notes, uploads) => {
       if (needsConfirmation) {
-        if (!(await confirmMatching(ctx, args, narrowed(await store.list(), args.selector, false)))) return EXIT.failed;
+        const all = uploads.listedWith(await store.list());
+        if (!(await confirmMatching(ctx, args, narrowed(all, args.selector, false)))) return EXIT.failed;
       }
-      const removed = await store.reset(args.selector);
-      if (removed === 'nothing_matches') {
+      const saved = await store.reset(args.selector);
+      const removed = [...(saved === 'nothing_matches' ? [] : saved), ...(await uploads.reset(args.selector))];
+      if (removed.length === 0) {
         ctx.stderr(`${nothingMatchesLine(args.selector)}\n`);
         return EXIT.failed;
       }
@@ -432,6 +452,8 @@ async function confirmEraseSelection(ctx: Ctx, args: ResetArgs, selector: EraseS
   if (all === undefined) return EXIT.failed;
   const matching = narrowed(all, selector, true);
   if (matching.assets.length === 0) {
+    // A kept workspace alone: the daemon says it is kept, with nothing to confirm (ruling R197).
+    if (onlyKeptWorkspaces(all, selector)) return undefined;
     ctx.stderr(`${nothingMatchesLine(selector)}\n`);
     return EXIT.failed;
   }

@@ -1,4 +1,4 @@
-// A message's default addressee (docs/plans/team-default-recipient.md R3–R7): the entry member its team declares in
+// A message's default addressee (docs/plans/archive/team-default-recipient.md R3–R7): the entry member its team declares in
 // team.json, worked out from the agents online on the channel. One function, so the CLI and the portal agree on it.
 // It never guesses (AGENTS.md): it names an agent only when one team is online and declares that agent its entry.
 

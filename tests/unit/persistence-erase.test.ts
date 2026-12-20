@@ -427,6 +427,33 @@ describe('an erase (R16; A16)', () => {
     },
   );
 
+  it("a memory erase's failed check names the entry that broke it, as memory's own log always has (the review of T7, N5)", async () => {
+    const first = await saved();
+    const h = await harness({ root: first.root, home: first.home });
+    h.runtime.onOneShot = () =>
+      Promise.resolve({
+        run: { kind: 'exited' as const, code: 0, stdout: '{"erased":{"files":2,"bytes":25}}\n', overflow: false },
+        memoryAfter: assetTar('memory', { 'bbbb/semantic.json': 'jack likes blue' }),
+      });
+    await erase(h, 'ivy');
+    const failure = present(
+      h.logger.entries.find((e) => e.event === 'state.erase_failed'),
+      'the failure record',
+    );
+    expect((failure.fields['error'] as Error).message).toBe('memory/bbbb/semantic.json changed');
+  });
+
+  it('a memory erase keeps the model ladder rung its pointer names (R8; the review of T7, N4)', async () => {
+    const first = await saved();
+    const h = await harness({ root: first.root, home: first.home });
+    const pointerFile = join(h.state.agentDir(IDENTITY), 'current.json');
+    const ladder = { id: 'suite-ladder', model: 'suite-rung-2' };
+    await writeFile(pointerFile, JSON.stringify({ ...JSON.parse(await readFile(pointerFile, 'utf8')), ladder }));
+    h.runtime.onOneShot = without('aaaa');
+    expect(((await erase(h, 'ivy')) as StateEraseEvent[])[0]).toMatchObject({ type: 'erased' });
+    expect(present(await h.state.readAgentPointer(IDENTITY), "keeper's pointer, after").ladder).toEqual(ladder);
+  });
+
   it("a failed docker rm is logged state.cleanup_failed and does not replace the erase's outcome; a full memory is no longer full after it (the completion review, findings 8 and 9)", async () => {
     const first = await saved();
     const h = await harness({ root: first.root, home: first.home });

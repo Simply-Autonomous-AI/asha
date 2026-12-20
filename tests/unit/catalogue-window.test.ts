@@ -92,6 +92,9 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     'qwen3-8b-q4_k_m': 40_960,
     'qwen3-vl-8b-instruct-q4_k_m': 262_144,
     'qwen3.8-27b-q8_0': 262_144,
+    // Chat's two Qwen candidates (R249), read the same way on 2026-12-17: qwen35moe.context_length and qwen35.context_length.
+    'qwen3.6-35b-a3b-q4_k_m': 262_144,
+    'qwen3.8-27b-q4_k_m': 262_144,
   };
 
   const chatEntries = readdirSync(join(REPO_ROOT, 'catalogue'))
@@ -100,7 +103,7 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     .map((f) => parseCatalogueEntry(JSON.parse(readFileSync(join(REPO_ROOT, 'catalogue', f), 'utf8')), f))
     .filter((e) => e.kind === 'chat');
 
-  it('holds exactly the twelve chat entries whose trained windows were read', () => {
+  it('holds exactly the fourteen chat entries whose trained windows were read', () => {
     expect(chatEntries.map((e) => e.id)).toEqual(Object.keys(TRAINED).sort(byCodeUnit));
   });
 
@@ -112,14 +115,17 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
   // its own by the owner's records model-ladder-windows and model-ladder-window-per-machine (a).
   const CODING_WINDOWS = ['deepseek-v4.1-flash-1017-ud-q4_k_xl', 'gemma-4-12b-it-q8_0', 'gpt-oss-120b-mxfp4'];
 
-  it('serves every entry off the coding ladder at 8,192, below its trained window, its reason the owner record model-server-memory', () => {
-    for (const e of chatEntries.filter((c) => !CODING_WINDOWS.includes(c.id))) {
+  // Chat's two Qwen candidates (R249), each served at Chat's least window (the case below).
+  const CHAT_WINDOWS = ['qwen3.6-35b-a3b-q4_k_m', 'qwen3.8-27b-q4_k_m'];
+
+  it('serves every entry off the coding ladder and off Chat at 8,192, below its trained window, its reason the owner record model-server-memory', () => {
+    for (const e of chatEntries.filter((c) => !CODING_WINDOWS.includes(c.id) && !CHAT_WINDOWS.includes(c.id))) {
       expect(e.serve.contextSize).toBe(8192);
       expect(e.serve.contextReason).toMatch(/\bmodel-server-memory\b/);
     }
   });
 
-  // docs/plans/model-ladder.md R15's second commit, amended, and R24: the store search (Answered 26, 27) chose 114,688 a
+  // docs/plans/archive/model-ladder.md R15's second commit, amended, and R24: the store search (Answered 26, 27) chose 114,688 a
   // slot with the prompt store filled, its four-slot peak 35 GiB (evals/probes/model-ladder-2026-11-26/windows/records-store/),
   // by the owner's records model-ladder-windows and model-ladder-window-per-machine (a).
   it("serves gemma-4-12b-it-q8_0 at the store search's 114,688, its peak 35 GiB, its reason R24's rule and the owner's two records", () => {
@@ -133,7 +139,7 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     expect(gemma?.serve.contextReason).toContain('model-ladder-window-per-machine (a)');
   });
 
-  // docs/plans/model-ladder.md R21, R24 and Answered 34: GPT-OSS's store search at its trained 131,072 measured 84 GiB and
+  // docs/plans/archive/model-ladder.md R21, R24 and Answered 34: GPT-OSS's store search at its trained 131,072 measured 84 GiB and
   // logged no `making room` line, so its recorded peak is 92 GiB, the store's whole 8 GiB cap added, under the 128 GiB
   // machine's 115.0 (evals/probes/model-ladder-candidates-2026-11-27/records/gpt-oss-120b-mxfp4/records-store/).
   it("serves gpt-oss-120b-mxfp4 at its trained 131,072, its peak 92 GiB, its reason R24's rule, Answered 34 and the owner's two records", () => {
@@ -145,6 +151,54 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     expect(e?.serve.contextReason).toContain('model-ladder R24');
     expect(e?.serve.contextReason).toContain('Answered 34');
     expect(e?.serve.contextReason).toContain('model-ladder-window-per-machine (a)');
+  });
+
+  // R249: Chat's two Qwen candidates at Chat's least window, maxTokens 8,192 and WINDOW_RESERVE_TOKENS 90,112
+  // (Chat's answering loop), their four-slot peaks there by the store search's method without Docker, the store's whole
+  // 8 GiB cap added (evals/probes/chat-qwen-windows-2026-12-17/), each over the 48 GiB machine's 35.0 GiB budget.
+  const P35_GIB = 43; // 33.10 GiB the largest sample at 98,304, rounded up and 1 added: 35; the store's 8 more
+  it.each([['qwen3.6-35b-a3b-q4_k_m', 'a483e9e6cbd595906af30beda3187c2663a1118c', 22_134_528_992, P35_GIB]])(
+    "serves %s (%s) at Chat's least window, 98,304, its %i bytes of weights measured at a peak of %i GiB, over 35.0",
+    (id, revision, bytes, peak) => {
+      const e = chatEntries.find((c) => c.id === id);
+      expect(e?.revision).toBe(revision);
+      expect(e?.files.map((f) => f.path)).toEqual([e?.weights, 'README.md']);
+      expect(e?.files.find((f) => f.path === e.weights)?.size).toBe(bytes);
+      expect(e?.serve.contextSize).toBe(98_304);
+      expect(e?.serve.residentPeakGiB).toBe(peak);
+      expect(peak).toBeGreaterThan(35);
+      expect(e?.serve.contextReason).toContain('WINDOW_RESERVE_TOKENS');
+      expect(e?.serve.contextReason).toContain(`chat-qwen-windows-2026-12-17/records/${id}/`);
+      expect(e?.serve.contextReason).toContain('over the 48 GiB machine');
+      expect(e?.license).toEqual({
+        id: 'apache-2.0',
+        source: `https://huggingface.co/${e?.repo ?? ''}/blob/${revision}/README.md`,
+        verified: '2026-12-17',
+      });
+      expect([e?.toolCallStart, e?.toolParameters]).toEqual(['<tool_call>\n', 'flat']);
+      expect(e?.chat).toEqual({ temperature: 0, chat_template_kwargs: { enable_thinking: false } });
+    },
+  );
+
+  // R261: the 27B at Chat's least window on one slot, its peak there 30 GiB with the store filled (28.97 GiB the largest
+  // sample, rounded up and 1 added), inside the 48 GiB machine's 35.0; two slots measured 40 (38.11 GiB) and four 50
+  // (48.98 GiB), both over (evals/probes/chat-qwen-windows-2026-12-17/records/qwen3.8-27b-q4_k_m/).
+  const P27_ONE_SLOT_GIB = 30;
+  const BUDGET_48_GIB = 35;
+  it('serves qwen3.8-27b-q4_k_m at 98,304 on one slot, its peak 30 GiB there, inside 35.0 (R261)', () => {
+    const e = chatEntries.find((c) => c.id === 'qwen3.8-27b-q4_k_m');
+    expect(e?.revision).toBe('4af51b3542f775b0a8e4b310bfb3f17e01c306c9');
+    expect(e?.files.find((f) => f.path === e.weights)?.size).toBe(16_564_259_744);
+    expect(e?.serve.contextSize).toBe(98_304);
+    expect(e?.serve.slots).toBe(1);
+    expect(e?.serve.residentPeakGiB).toBe(P27_ONE_SLOT_GIB);
+    expect(P27_ONE_SLOT_GIB).toBeLessThanOrEqual(BUDGET_48_GIB);
+    expect(e?.serve.contextReason).toContain('WINDOW_RESERVE_TOKENS');
+    expect(e?.serve.contextReason).toContain('R261');
+    expect(e?.serve.contextReason).toContain('records/qwen3.8-27b-q4_k_m/records-98304-slots-1/');
+    expect(e?.serve.contextReason).toContain('fits the 48 GiB machine');
+    expect([e?.toolCallStart, e?.toolParameters]).toEqual(['<tool_call>\n', 'flat']);
+    expect(e?.chat).toEqual({ temperature: 0, chat_template_kwargs: { enable_thinking: false } });
   });
 
   // docs/plans/archive/model-builds.md R20: the build notes' 262,144 a slot, below its trained 1,048,576, its peak 294.5 GiB at
@@ -169,7 +223,7 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     expect(e?.serve.contextReason).toContain('model-ladder-window-per-machine (a)');
   });
 
-  // docs/plans/model-ladder.md R28, A26 and Answered 39: the coding ladder's first-version rung carries its output
+  // docs/plans/archive/model-ladder.md R28, A26 and Answered 39: the coding ladder's first-version rung carries its output
   // figure. The card at the pin states `max_tokens` "≥ 256K", a lower bound and no maximum, so `stated` is null and
   // R28 takes `trainedContext`, 1,048,576; the figure is the smaller of that and the 262,144 slot less one. The owner's
   // 384,000 (model-ladder-windows) is above what one slot holds, so 262,143 is the nearest a slot allows.
@@ -184,7 +238,7 @@ describe('the shipped catalogue (coding-agent R1, A1)', () => {
     expect([e?.serve.contextSize, e?.serve.residentPeakGiB]).toEqual([262_144, DEEPSEEK_PEAK_GIB]);
   });
 
-  // docs/plans/model-ladder.md R21, R27 and Answered 30: the two candidates' pins, read at the source on 2026-11-27;
+  // docs/plans/archive/model-ladder.md R21, R27 and Answered 30: the two candidates' pins, read at the source on 2026-11-27;
   // each resident peak is its weights rounded up to a whole GiB and 8 more, an upper bound until its probe measures it.
   it.each([
     [

@@ -1,4 +1,4 @@
-// npm run oss:export -- <commit> <out> [--co-author "Name <email>"]… (docs/plans/oss-release.md R1–R3, R39): exports
+// npm run oss:export -- <commit> <out> [--co-author "Name <email>"]… (docs/plans/archive/oss-release.md R1–R3, R39): exports
 // one internal commit into the export repository (tools/oss/export.mts). Prints the release's commit and tag; exits 1
 // on a refusal, naming it, and 2 for a usage error.
 //

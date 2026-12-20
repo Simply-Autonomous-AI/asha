@@ -1,4 +1,4 @@
-// The director's job-calling half (docs/plans/model-training-team.md R3, R3b, R4, R5, R6, R7; its build notes "The
+// The director's job-calling half (docs/plans/archive/model-training-team.md R3, R3b, R4, R5, R6, R7; its build notes "The
 // director"): one block's job from its start to its terminal state, the director's own bound on it, the restarts R4 and
 // R6 allow, and what of a job's result may count. It is coded against the answers of resource-scheduler's jobs routes
 // (that plan's R16, R24, R25, R29, R30 and its Routes table), behind `JobClient`, so that the agent SDK's

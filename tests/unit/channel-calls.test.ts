@@ -60,7 +60,7 @@ function setup(options: { readonly logger?: Logger; readonly maxPosts?: number; 
     tracer,
   });
   const inbox = new Map<string, Delivery[]>();
-  /** A member joined under `base`; `singleConsult` as its recipe's flag sets it (docs/plans/nonneural-3d-modeler.md R15a). */
+  /** A member joined under `base`; `singleConsult` as its recipe's flag sets it (docs/plans/archive/nonneural-3d-modeler.md R15a). */
   const join = (base: string, deliveryTimeoutMs = 60_000, singleConsult = false): string => {
     const box: Delivery[] = [];
     const handle = channel.join(base, {
@@ -1345,7 +1345,7 @@ describe("a gathered call's asha.call reason is its first failing outcome's, in 
   });
 });
 
-describe("a singleConsult caller's gathers carry its earlier consults (docs/plans/nonneural-3d-modeler.md R15a)", () => {
+describe("a singleConsult caller's gathers carry its earlier consults (docs/plans/archive/nonneural-3d-modeler.md R15a)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(T0);

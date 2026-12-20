@@ -6,7 +6,7 @@
 # WORKDIR and the /app/package.json line are images/default-image/Dockerfile's, exactly (the lead's implementation
 # call, 2026-11-26); the rest is the plan's build notes ("The image").
 #
-# Base pinned by digest (node:24-alpine, read from Docker Hub 2026-11-30 by docs/plans/node-24-upgrade.md step 6).
+# Base pinned by digest (node:24-alpine, read from Docker Hub 2026-11-30 by docs/plans/archive/node-24-upgrade.md step 6).
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > /app/package.json && mkdir -p /workspace && chown node:node /workspace

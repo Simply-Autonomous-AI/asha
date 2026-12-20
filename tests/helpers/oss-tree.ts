@@ -1,5 +1,5 @@
 // Which tracked paths stay in the internal repository, by the public export's manifest (tools/oss/manifest.json;
-// docs/plans/oss-release.md R2, R12). A shipped test that walks the whole tree — every module, every team, every
+// docs/plans/archive/oss-release.md R2, R12). A shipped test that walks the whole tree — every module, every team, every
 // Dockerfile — asserts its exact table over the paths the export ships, and its internal twin (a `*-tree.test.ts`
 // file the manifest excludes) asserts the exact table over the paths it leaves out, so that the published clone runs
 // the shipped half on its own tree and this repository runs both: the union of the two is the one table they split.

@@ -1,4 +1,4 @@
-// The gate runner (docs/plans/gate-modes.md): runs the steps of steps.mts, keeps each one's whole output in a log, prints as
+// The gate runner (docs/plans/archive/gate-modes.md): runs the steps of steps.mts, keeps each one's whole output in a log, prints as
 // much of it as the mode asks, keeps a live HTML page and a history of step times. Every decision is a plain exported
 // function below; `runGate` is the orchestration, and every effect it has — processes, clock, timers, files, output,
 // signals, `open`, git — is in GateDeps, wired to the real ones in run.mts only.

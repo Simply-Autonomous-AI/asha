@@ -1,4 +1,4 @@
-# The checks that do not depend on the machine (docs/plans/oss-release.md R26): the linter, the unused-code check, the
+# The checks that do not depend on the machine (docs/plans/archive/oss-release.md R26): the linter, the unused-code check, the
 # format check, the typecheck and the secret scan, on macOS on Apple silicon. They run only in a public repository,
 # where GitHub's standard runners cost nothing. The unit, integration, agent and eval suites do not run here: their
 # timings, memory figures, home folders and installed tools are those of the machine, and GitHub's runner (3 CPUs, 7 GiB)

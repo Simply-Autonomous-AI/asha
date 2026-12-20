@@ -1,4 +1,4 @@
-// The allowance the film crew's team will declare (docs/plans/film-crew.md R32, Appendix A), as a fixture: the worst
+// The allowance the film crew's team will declare (docs/plans/archive/film-crew.md R32, Appendix A), as a fixture: the worst
 // per-unit figures of phase 1, as evals/probes/film-crew-plan-2026-11-16/units.py's `unit_table(1)` gives them, and the
 // worst counts of a 1-minute film, as its `film(60, 2, 2, 0, phase=1)` does. The daemon knows no unit's name: these are
 // a team's own, used here so the tests of `size` assert the plan's own worked example.

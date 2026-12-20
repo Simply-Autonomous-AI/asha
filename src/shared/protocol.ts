@@ -38,7 +38,7 @@ export const Routes = {
   agentCallAnswer: '/agent/v1/channel/calls/answer',
   agentChat: '/agent/v1/model/chat',
   agentEmbed: '/agent/v1/model/embed',
-  /** OpenAI's chat completion, a strict subset, onto agentChat's core (docs/plans/openai-compatible-endpoint.md R1). */
+  /** OpenAI's chat completion, a strict subset, onto agentChat's core (docs/plans/archive/openai-compatible-endpoint.md R1). */
   agentChatCompletions: '/agent/v1/chat/completions',
   /** OpenAI's model list: the calling agent's chat model alone (R15). */
   agentModels: '/agent/v1/models',
@@ -51,16 +51,37 @@ export const Routes = {
   agentRepoCopyOut: '/agent/v1/repo/copy-out',
   /**
    * POST InstallRequest `{manager, inputs, timeoutMs}`: a workspace team's folder member's install, once a run, in the
-   * daemon's two containers (docs/plans/coding-team.md R36). JSON once both stages end: InstallAnswer, or a RepoRefusal
+   * daemon's two containers (docs/plans/archive/coding-team.md R36). JSON once both stages end: InstallAnswer, or a RepoRefusal
    * at 200.
    */
   agentWorkspaceInstall: '/agent/v1/workspace/install',
   agentRoster: '/agent/v1/channel/agents',
-  /** A production sizes its allowance from the units it still has to make (docs/plans/film-crew.md R32). */
+  /**
+   * POST `<this>/<id>` ApiAnswerRequest: the answer to the `api_call` the agent was given this id for; POST
+   * `<this>/<id>/events` ApiEventsRequest: a batch of a stream's events, and the one that ends it (docs/plans/chat.md,
+   * design 5.6). Agent token only; the daemon accepts an answer only from the agent that was given the id, once.
+   */
+  agentApi: '/agent/v1/api',
+  /**
+   * POST `{}`: a persisted agent asks the daemon to save its persisted folders as it does after a message, and is answered
+   * once a checkpoint that began after its request is promoted (docs/plans/chat.md, step 11; design 5.12; R51). 200
+   * `{ok: true}`; 503 `{error, reason, retryable}` when the save failed or the agent is stopping or has left; 400 for an
+   * agent that persists nothing. Agent token only.
+   */
+  agentStateSave: '/agent/v1/state/save',
+  /**
+   * POST `{user, thread}`: the agent erases one user's one thread from its own channel's transcripts, the thread's open
+   * conversations included (docs/plans/chat.md, step 11; design 5.13; R14, R53, R54, R55). `thread` is a send's label
+   * ({@link SEND_LABEL}). 200 `{ok: true, lines, bytes}`; 403 unless the agent holds a call or a delivery of that user, and
+   * nothing is read; 500 `{error, reason: 'erase_failed'}` when a file could not be erased, the others being so. Agent
+   * token only.
+   */
+  agentEraseThread: '/agent/v1/channel/erase-thread',
+  /** A production sizes its allowance from the units it still has to make (docs/plans/archive/film-crew.md R32). */
   agentAllowance: '/agent/v1/channel/allowance',
   /** What the listing of the caller's channel space finds, and colima's disk (R32, R32b). */
   agentSpace: '/agent/v1/channel/space',
-  /** A team's entry member says whether a relaunch resumes it (docs/plans/film-crew.md R29a). */
+  /** A team's entry member says whether a relaunch resumes it (docs/plans/archive/film-crew.md R29a). */
   agentResume: '/agent/v1/channel/resume',
   /** OTLP/HTTP JSON spans from an agent (docs/plans/archive/otel-traces.md R9). */
   agentTraces: '/agent/v1/traces',
@@ -73,7 +94,7 @@ export const Routes = {
   agentNotesRead: '/agent/v1/notes/read',
   /** POST NotesWriteRequest: a declared writer adds one note (team-notes R6, R7): NotesWriteResponse, or a NotesRefused. */
   agentNotesWrite: '/agent/v1/notes/write',
-  /** A granted module tool's call (docs/plans/extension-modules.md R8): one JSON answer, never a stream. */
+  /** A granted module tool's call (docs/plans/archive/extension-modules.md R8): one JSON answer, never a stream. */
   agentModuleCall: '/agent/v1/modules/call',
   /**
    * POST `<this>`: a job started; GET `<this>/<id>[?waitMs=]`: a job of the caller's channel; POST `<this>/<id>/cancel`,
@@ -82,21 +103,21 @@ export const Routes = {
   agentJobs: '/agent/v1/jobs',
   /**
    * POST `{job, path, sha256, size, base, peakGiB, chatTemplateSha256}`: a file of the caller's channel's own succeeded
-   * job served as a run model; DELETE `{model}`: it stopped and removed (docs/plans/model-training-team.md R33). Agent
+   * job served as a run model; DELETE `{model}`: it stopped and removed (docs/plans/archive/model-training-team.md R33). Agent
    * token only; only the member its pack's `runModels` names. JSON at 200: `{ok: true, model, server}`, `{ok: true}`,
    * or a refusal `{ok: false, reason, ...}`.
    */
   agentRunModels: '/agent/v1/run-models',
   /**
    * POST `{repo, measure}`: a public dataset's current revision staged into the caller's team's data folder, at
-   * `run/datasets/<owner>--<name>@<12 of the revision>/` (docs/plans/model-training-team.md R20). Agent token only; only a
+   * `run/datasets/<owner>--<name>@<12 of the revision>/` (docs/plans/archive/model-training-team.md R20). Agent token only; only a
    * scripted member whose recipe says `datasets: true`. JSON at 200: `{ok: true, entry, repo, revision, files}`, or a
    * refusal or failure `{ok: false, reason, field?, detail}`.
    */
   agentDatasetsStage: '/agent/v1/datasets/stage',
   /**
    * POST `{query}`: at most 10 repositories of the dataset host, from one request bounded at 30,000 ms
-   * (docs/plans/model-training-team.md R20). Agent token only; only a scripted member whose recipe says `datasets: true`.
+   * (docs/plans/archive/model-training-team.md R20). Agent token only; only a scripted member whose recipe says `datasets: true`.
    * JSON at 200: `{ok: true, results: [{id, licences, size, downloads}]}`, or a refusal or failure
    * `{ok: false, reason, field?, detail}`.
    */
@@ -117,8 +138,21 @@ export const Routes = {
   /** A metered module's opt-in (R18b, R36). Control credential. */
   modulesEnable: '/v1/modules/enable',
   /**
+   * An application's capabilities (docs/plans/chat.md, "Capabilities"), its application named as `?app=<slug>`: GET their
+   * state (any key of the application; a shared person's is told id, module, title and state alone); POST
+   * `{capability: <module>, values: {<secret name>: string, <cap>: number}}`, the owner's settings, stored as
+   * `asha --set-secret` and `asha --enable-module` store them. The main key, a local application key and a website session
+   * key; a shared person's key is 403 on the POST before its body is read.
+   */
+  modulesSetup: '/v1/modules/setup',
+  /** POST `{capability: <module>}?app=<slug>`: the owner's one run of a capability's test, as `modulesSetup`. */
+  modulesTest: '/v1/modules/test',
+  /**
    * POST `{how, agreement}`: the user's yes to a launch's `licences_not_agreed` refusal, appended to the home's licence
-   * agreement (docs/plans/licence-agreement.md R4). Control credential only.
+   * agreement (docs/plans/archive/licence-agreement.md R4). The control credential, a local application key for what its
+   * own start showed it, and since 0.2.14 the owner's website session key for what its own start showed it, recorded
+   * `how: website` (docs/plans/chat.md, "First run on the website"); a shared person's key is 403 `forbidden`. Over the
+   * relay the page names its application as `?app=<slug>` (the body is closed); a key that names another is 403.
    */
   licences: '/v1/licences',
   // Control API — launching an agent without posting a message.
@@ -150,7 +184,7 @@ export const Routes = {
   workflows: '/v1/workflows',
   /**
    * GET: the applications the daemon serves, the contract and the local host's capabilities, an AppsResponse
-   * (docs/plans/applications.md, Version 1, R58). Control credential.
+   * (docs/plans/archive/applications.md, Version 1, R58). Control credential.
    */
   apps: '/v1/apps',
   /**
@@ -158,12 +192,32 @@ export const Routes = {
    * `{app}`: its team started on its channel, an SSE stream of AppRunEvent (R60). Control credential.
    */
   appsRun: '/v1/apps/run',
+  /**
+   * POST `{app, user?}` with the main key or the relay's: a one-time opening code for the application and user, an
+   * AppOpenResponse; `user` absent is this Mac's account (docs/plans/chat.md, design 5.5, R3). 404 `unknown_app`.
+   */
+  appsOpen: '/v1/apps/open',
+  /**
+   * POST with an opening code as the bearer and no body: the application key it trades for, once, an AppKeyResponse
+   * (R3). Only a code reaches it; a code anywhere else is refused and not spent.
+   */
+  appsKey: '/v1/apps/key',
+  /**
+   * POST `{proof, challenge}` with no credential, from the website's own origin or with no `Origin`: a DirectProofAnswer,
+   * the proof that this is the server the page's session named (docs/plans/chat.md, design 5.8a; chat part 2, T10). 429
+   * with `retry-after` past 60 asks a minute, counted for each proof held and once for all that name none, so that a
+   * 429 for one proof and an answer for another says which of them is still held (a proof is a public id; R131). Served
+   * only while the server's binding names a website origin; otherwise it is no route.
+   */
+  appsProof: '/v1/apps/proof',
 } as const;
 
 /** Environment variables the harness sets on every agent container. */
 export const AgentEnv = {
   harnessUrl: 'ASHA_URL',
   agentToken: 'ASHA_AGENT_TOKEN',
+  /** The host's IANA time zone, or UTC when the host names none the daemon knows (src/daemon/agents/time-zone.ts). */
+  timeZone: 'TZ',
 } as const;
 
 /**
@@ -231,7 +285,7 @@ export const RESTART_EXIT_WAIT_MS = 2_000;
 /**
  * A persisted agent's stop (docs/plans/archive/agent-persistence.md R10). The daemon waits, without signalling the
  * container, for the ack of its delivery in flight — until STATE_FULL_ACK_MS into a full stop, and until
- * STATE_BOUNDED_ACK_MS into the bounded stop (docs/plans/persistent-macos.md R20, whose abandon is at 35 s) —
+ * STATE_BOUNDED_ACK_MS into the bounded stop (docs/plans/archive/persistent-macos.md R20, whose abandon is at 35 s) —
  * then checkpoints it, each checkpoint bounded by STATE_STOP_CHECKPOINT_MS (about five times the slowest snapshot
  * measured, 944 ms p95 for 256 MB of channel files, probe E2d), then stops the container with `drain` and the
  * whole seconds left until the stop's container deadline (STATE_FULL_GRACE_MS into a full stop), never fewer than
@@ -242,7 +296,7 @@ export const RESTART_EXIT_WAIT_MS = 2_000;
  * for it (`fullStopDeadlines`), 5 s, then the reclaim and the model servers: 2,246 s.
  *
  * The full stop's two waits were AGENT_DRAIN_MS and AGENT_STOP_GRACE_MS until those were raised with the model-call
- * bound (2026-11-18, docs/plans/film-crew.md decision 86); they keep their 65 and 70 s (agent-persistence R10, A8a): a
+ * bound (2026-11-18, docs/plans/archive/film-crew.md decision 86); they keep their 65 and 70 s (agent-persistence R10, A8a): a
  * persisted agent's stop saves its state rather than finishing its call, and a call still running at 65 s is lost there
  * as it was before (debt D205).
  */
@@ -251,6 +305,28 @@ export const STATE_FULL_GRACE_MS = 70_000;
 export const STATE_BOUNDED_ACK_MS = 30_000;
 export const STATE_STOP_CHECKPOINT_MS = 5_000;
 export const STATE_STOP_MIN_GRACE_MS = 3_000;
+
+/**
+ * `saveState`'s window (docs/plans/chat.md, step 11; design 5.12; R51), in ms: a request with no checkpoint of its own begun
+ * in the last this long starts one at once; every request that comes while one runs, or within this long of its
+ * beginning, shares the next one, which begins this long after the last began.
+ */
+export const STATE_SAVE_COALESCE_MS = 2_000;
+
+/**
+ * The longest `saveState` may wait for its answer, in ms, before the SDK gives up: a checkpoint already running (its own bound
+ * is a minute), the window, the checkpoint that answers it (a minute), and 8 s over for the writes between them. The
+ * daemon's own bounds are each of those; this is only what the agent holds to, so a handler's wait has an end.
+ */
+export const STATE_SAVE_MAX_MS = 130_000;
+
+/**
+ * The longest `eraseThread` may wait for its answer, in ms (chat step 11, R54): a channel keeps at most 15 day files of at
+ * most 128 MiB each, and one is read, filtered and replaced in about a second at worst (0.9 s measured, a file of 300-byte
+ * lines each naming the thread), the loop being given its turn between them. The daemon's own bound is the wait of an
+ * erase for the erases of its channel before it, which is this long too (R63): one that waited so long is told it failed.
+ */
+export const THREAD_ERASE_MAX_MS = 60_000;
 
 /** What a recipe may persist for its agent (R1): its memory tiers and its /workspace. */
 export const AGENT_ASSETS = ['memory', 'workspace'] as const;
@@ -279,6 +355,48 @@ export const DEFAULT_CHANNEL = 'main';
 
 /** Channel names, and the base names agents choose for themselves. */
 export const NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * A send's `thread` and `key` (docs/plans/chat.md step 9, R42): one label each, 1 to 64 of `A-Z a-z 0-9 _ -`, the one rule
+ * the page's contract (`SEND_LABEL` in src/app-kit/contract.ts, which imports nothing and so holds its own copy, equal to
+ * this by tests/unit/app-shell-local-host.dom.test.ts), the daemon's route and the pending record all check by.
+ * Accepts "week-42" and "send_7"; rejects "week 42", "é", "" and a label of 65 characters.
+ */
+export const SEND_LABEL = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** What a send's `thread` or `key` is refused with, naming the place and never the value. */
+export function sendLabelProblem(place: string): string {
+  return `${place} must be 1 to 64 of A-Z a-z 0-9 _ -`;
+}
+
+/**
+ * Why a prompt sent with `start: true` was not sent (docs/plans/chat.md step 10, R48), as the stream of `POST
+ * /v1/conversations` and a run's `prompts` give it:
+ * - `switch_off`: the website's switch is off (declared; nothing gives it before step 14);
+ * - `licences`: a licence is not agreed (`licences_not_agreed`), whose agreement the start's events carry;
+ * - `module_off`: a module the team grants is refused or cannot be made ready (`module_refused`, `module_unavailable`);
+ * - `no_memory`: not enough memory (`insufficient_resources`);
+ * - `too_many`: the person already has 5 prompts held, over every application;
+ * - `partly_up`: only some of the team is running, so nothing was started and nothing can be given;
+ * - `stopped`: the start was cancelled, the channel was stopped or the daemon is stopping;
+ * - `timeout`: 15 minutes passed since the prompt, the start itself going on;
+ * - `failed`: any other failure, its detail the launch's own.
+ *
+ * The page's contract holds the same list (`NOT_SENT` in src/app-kit/contract.ts, which cannot import this file), and a test
+ * holds the two equal.
+ */
+export const NOT_SENT_REASONS = [
+  'switch_off',
+  'licences',
+  'module_off',
+  'no_memory',
+  'too_many',
+  'partly_up',
+  'stopped',
+  'timeout',
+  'failed',
+] as const;
+export type NotSent = (typeof NOT_SENT_REASONS)[number];
 
 // ------------------------------------------------------------------ channel
 
@@ -395,7 +513,7 @@ export const CALL_MAX_ADDRESSEES = 10;
 export const CALL_MAX_ANSWER_CHARS = 1_000;
 /**
  * The most tokens one model call may ask to generate (`maxTokens`), for an agent whose recipe names no `maxTokens`
- * (docs/architecture/recipes.md; docs/plans/nonneural-3d-modeler.md R26(e)).
+ * (docs/architecture/recipes.md; docs/plans/archive/nonneural-3d-modeler.md R26(e)).
  */
 export const DEFAULT_MAX_TOKENS = 4_096;
 /** The most a recipe's `maxTokens` may name: a thinking model's thinking, then its answer (R26(e)). */
@@ -445,7 +563,7 @@ export type CallMark =
       readonly answers: readonly GatherAnswer[];
       /**
        * A singleConsult caller's earlier calls in this conversation, in order, each by its requests (each text cut to
-       * GATHER_EARLIER_ASKED_CHARS) and its answers (docs/plans/nonneural-3d-modeler.md R15a): each turn is context-free, so
+       * GATHER_EARLIER_ASKED_CHARS) and its answers (docs/plans/archive/nonneural-3d-modeler.md R15a): each turn is context-free, so
        * without them a caller consulting its members one at a time cannot see which it has already consulted, what
        * it asked each and what each answered. At most the conversation's last GATHER_EARLIER_MAX calls; absent on a
        * first gather and on every gather to any other caller.
@@ -471,7 +589,7 @@ export type CallMark =
 export const CALL_MAX_DEPTH = 2;
 
 /**
- * The most earlier calls a conversation keeps for its singleConsult callers' gathers (docs/plans/nonneural-3d-modeler.md
+ * The most earlier calls a conversation keeps for its singleConsult callers' gathers (docs/plans/archive/nonneural-3d-modeler.md
  * R15a): its last 12, each by its answers (at most 10 of 1,000 characters), so a gather's `earlier` stays bounded.
  */
 export const GATHER_EARLIER_MAX = 12;
@@ -516,17 +634,17 @@ export const consultCapText = (callee: string, limit: number, exchange: readonly
   ].join('\n');
 
 /**
- * How much of each request text an earlier call keeps (docs/plans/nonneural-3d-modeler.md R15a, amended 2026-10-27): enough
+ * How much of each request text an earlier call keeps (docs/plans/archive/nonneural-3d-modeler.md R15a, amended 2026-10-27): enough
  * for a designer's `review build-<n> round <r>`, so its context-free turn can read the round it asked for last; a
  * longer text is cut, so a conversation's kept requests stay bounded.
  */
 export const GATHER_EARLIER_ASKED_CHARS = 200;
 
-/** The most images one model call, and one turn's `look_at` calls together, may carry (docs/plans/nonneural-3d-modeler.md R10). */
+/** The most images one model call, and one turn's `look_at` calls together, may carry (docs/plans/archive/nonneural-3d-modeler.md R10). */
 export const MAX_CHAT_IMAGES = 12;
 
 /**
- * The most sounds one model call, and one turn's `listen_to` calls together, may carry (docs/plans/film-crew.md R35):
+ * The most sounds one model call, and one turn's `listen_to` calls together, may carry (docs/plans/archive/film-crew.md R35):
  * R44's reel consult hears up to four listening pieces.
  */
 export const MAX_CHAT_AUDIO = 4;
@@ -615,6 +733,18 @@ export interface ConversationMessage extends MessageBase {
   /** The id of the `input` message this conversation started with. */
   readonly conversation: string;
   /**
+   * The label the application that sent the conversation's input chose for it (chat step 9, R17), given back on every message
+   * of the conversation and on the events of its calls, with no meaning of the harness's own. Set by the channel alone, from
+   * the input's `thread`; absent where none was sent.
+   */
+  readonly thread?: string;
+  /**
+   * On the user's input an agent is given, only (chat step 9, R17): the `key` its sender gave it, so an application can
+   * recognise a repeat that arrives after a restart. Never on a message the watchers, the transcript or the relay are told,
+   * nor on a message the channel returns to its caller.
+   */
+  readonly key?: string;
+  /**
    * The user the conversation belongs to: the one who started it. The channel
    * sets it on the input and on every message after it — agents' messages to
    * each other, statuses, replies — and nobody else can. It is how an agent
@@ -629,7 +759,7 @@ export interface ConversationMessage extends MessageBase {
   readonly redelivered?: Redelivered;
   /**
    * Set by the channel alone on asha's message giving an agent the result of a call the user approved
-   * (docs/plans/extension-modules.md R12 (d)): the agent's turn is framed from this field alone, never from the text.
+   * (docs/plans/archive/extension-modules.md R12 (d)): the agent's turn is framed from this field alone, never from the text.
    * A field, not a kind: an older CLI prints the message as any internal one.
    */
   readonly approved?: ApprovedCall;
@@ -684,7 +814,7 @@ export interface PresenceMessage extends MessageBase {
   readonly conversation: null;
   /**
    * Set by the harness alone: the agent is down — online, it went offline without a stop being begun, its container
-   * exited or its channel stream closed (AGENT_FAILURE_STATUS, docs/plans/demo-scene-refresh.md R6) — or its restart
+   * exited or its channel stream closed (AGENT_FAILURE_STATUS, docs/plans/archive/demo-scene-refresh.md R6) — or its restart
    * is under way, failed, or reached its limit (restartingStatus, restartFailedStatus, restartLimitStatus, R16).
    */
   readonly failure?: true;
@@ -774,7 +904,7 @@ export interface Delivery {
  * them in its system prompt on every turn. All travel here, never in the
  * container's environment.
  */
-/** A team space mounted in an agent's container, as its welcome names it (docs/plans/model-training-team.md R29). */
+/** A team space mounted in an agent's container, as its welcome names it (docs/plans/archive/model-training-team.md R29). */
 export interface WelcomeSpace {
   readonly name: string;
   readonly bytes: number;
@@ -787,7 +917,7 @@ export type AgentStreamEvent =
       readonly handle: string;
       readonly channel: string;
       /**
-       * The daemon's run id (docs/plans/film-crew.md R4a): 8 hex characters drawn at each daemon start, the one its
+       * The daemon's run id (docs/plans/archive/film-crew.md R4a): 8 hex characters drawn at each daemon start, the one its
        * `daemon.started` line and every transcript line carry. An agent that keeps a record across a restart tells by it
        * whether the daemon that wrote the record is the one it now runs under.
        */
@@ -803,7 +933,7 @@ export type AgentStreamEvent =
       /** Present only when the agent resumed saved state (R8): when it was saved, and the handle it had then. */
       readonly resumed?: ResumedFrom;
       /**
-       * The module tools its recipe grants (docs/plans/extension-modules.md R10), in the recipe's `modules` order: each
+       * The module tools its recipe grants (docs/plans/archive/extension-modules.md R10), in the recipe's `modules` order: each
        * one's wire name, description, argument schema and bound; [] for none. The agent offers them after its selected
        * tools and runs each through the module-call route. An older SDK ignores the field.
        */
@@ -816,12 +946,12 @@ export type AgentStreamEvent =
       /** Present only for a recipe that names `nestedCalls: true` (R33): its call turns may consult other agents first. */
       readonly nestedCalls?: true;
       /**
-       * Present only for a recipe that names `singleConsult: true` (docs/plans/nonneural-3d-modeler.md R15a): its consult
+       * Present only for a recipe that names `singleConsult: true` (docs/plans/archive/nonneural-3d-modeler.md R15a): its consult
        * takes one member per call — the schema says so, and a call naming more is refused, a correction.
        */
       readonly singleConsult?: true;
       /**
-       * Present only for a recipe that names `answerSchema` (docs/plans/image-generation.md R34): its reply tool takes
+       * Present only for a recipe that names `answerSchema` (docs/plans/archive/image-generation.md R34): its reply tool takes
        * these fields in place of `text`, and the SDK writes them as one `KEY: value` line each.
        */
       readonly answerSchema?: AnswerSchema;
@@ -832,7 +962,7 @@ export type AgentStreamEvent =
        */
       readonly noPass?: true;
       /**
-       * Present only for a recipe that names `maxTokens` (docs/plans/nonneural-3d-modeler.md R26(e)): the most tokens
+       * Present only for a recipe that names `maxTokens` (docs/plans/archive/nonneural-3d-modeler.md R26(e)): the most tokens
        * one of its model calls may ask for, up to RECIPE_MAX_TOKENS_LIMIT; absent, DEFAULT_MAX_TOKENS.
        */
       readonly maxTokens?: number;
@@ -856,18 +986,18 @@ export type AgentStreamEvent =
       /** Present only for a recipe that names `folderTask` (docs/plans/archive/coding-agent.md R14): its task's bounds. */
       readonly folderTask?: FolderTask;
       /**
-       * Present only for a recipe that names `memberTask` (docs/plans/coding-team.md R34): a coding team member's
+       * Present only for a recipe that names `memberTask` (docs/plans/archive/coding-team.md R34): a coding team member's
        * session bounds, `folderTask`'s four keys.
        */
       readonly memberTask?: FolderTask;
       /**
-       * Its channel file space's bounds as it joins (docs/plans/film-crew.md R32): its file tools enforce the bytes and
+       * Its channel file space's bounds as it joins (docs/plans/archive/film-crew.md R32): its file tools enforce the bytes and
        * entries, and its post with files is bounded at `returnMs` + RETURN_MARGIN_MS. Absent from an older daemon: the
        * defaults (DEFAULT_SPACE_BOUNDS).
        */
       readonly bounds?: SpaceBounds;
       /**
-       * Present only for a member of its team's private spaces (docs/plans/model-training-team.md R29): each space
+       * Present only for a member of its team's private spaces (docs/plans/archive/model-training-team.md R29): each space
        * mounted in its container at `/spaces/<name>`, with the bytes and entries its file tools hold it within.
        */
       readonly spaces?: readonly WelcomeSpace[];
@@ -880,10 +1010,69 @@ export type AgentStreamEvent =
   | { readonly type: 'delivery'; readonly delivery: Delivery }
   /** The channel file space's bounds after a `size` call raised them (R32): the latest replaces what the agent held. */
   | ({ readonly type: 'bounds' } & SpaceBounds)
+  | ApiCallEvent
+  | ApiCancelEvent
   | { readonly type: 'heartbeat' };
 
 /**
- * A channel file space's bounds as everything outside the daemon is told them (docs/plans/film-crew.md R32): its bytes
+ * A call to the agent's API (docs/plans/chat.md, design 5.6), sent only to the member an application's `api` names:
+ * the agent answers it with POST `Routes.agentApi/<id>`, or, for a stream, with POST `Routes.agentApi/<id>/events`.
+ * `operation` is an `operationId` of the agent's own document, or the reserved `openapi`. `user` is the one the daemon
+ * authenticated: nothing a page sends can state it. `params` and `query` are the text the request carried. `after` is
+ * the position a stream resumes from. `deadlineMs` is how long the daemon waits for the answer.
+ */
+export interface ApiCallEvent {
+  readonly type: 'api_call';
+  readonly id: string;
+  readonly operation: string;
+  readonly user: string;
+  readonly params: Readonly<Record<string, string>>;
+  readonly query: Readonly<Record<string, string>>;
+  readonly body?: unknown;
+  readonly after?: string;
+  readonly deadlineMs: number;
+}
+
+/** The daemon has given up on call `id` (the page hung up, the deadline passed, or the stream ended): the agent stops it. */
+export interface ApiCancelEvent {
+  readonly type: 'api_cancel';
+  readonly id: string;
+}
+
+/** The body of POST `Routes.agentApi/<id>`: the status and the whole JSON body the page is answered with. */
+export interface ApiAnswerRequest {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+/** One line of a stream: an event at its position, or `reset`, at the position the stream goes on from. */
+export type ApiEventLine =
+  { readonly at: string; readonly event: unknown } | { readonly at: string; readonly reset: true };
+
+/** The body of POST `Routes.agentApi/<id>/events`: a batch of lines, or `end` (alone, with no lines) when the stream is over. */
+export interface ApiEventsRequest {
+  readonly events: readonly ApiEventLine[];
+  readonly end?: true;
+}
+
+/** The most bytes an API answer's body may hold (docs/plans/chat.md, design 5.9), in the agent and again in the daemon. */
+export const API_ANSWER_MAX_BYTES = 65_536;
+
+/** The most bytes one stream event may hold (design 5.9), in the agent and again in the daemon. */
+export const API_EVENT_MAX_BYTES = 16_384;
+
+/** The longest an API call may take, in ms (design 5.9), in the agent and again in the daemon: a longer `deadlineMs` is held to it. */
+export const API_CALL_MAX_MS = 15_000;
+
+/**
+ * The longest wait between two tries that a failure's `retryAfterMs` may ask for, in ms (chat step 9, R44): the daemon
+ * hands on a container's longer one as this, and the page's host holds to it again, so no container can set a page's timer
+ * to a time of its own choosing.
+ */
+export const API_RETRY_AFTER_MAX_MS = 60_000;
+
+/**
+ * A channel file space's bounds as everything outside the daemon is told them (docs/plans/archive/film-crew.md R32): its bytes
  * and entries, the largest file a reply may return, and the daemon's bound on answering a return. In `welcome` and each
  * `bounds` event of an agent's stream, and in `space_ready`; their defaults and arithmetic are in allowance.ts.
  */
@@ -923,7 +1112,7 @@ export interface AgentLaunchResponse {
 
 /**
  * Its 409 reasons (R30); 503 is `stopping`. `licences_not_agreed`: the launch would use a model licence or pack notice
- * the user has not agreed to (docs/plans/licence-agreement.md R3), which only a launch from the portal or a terminal asks.
+ * the user has not agreed to (docs/plans/archive/licence-agreement.md R3), which only a launch from the portal or a terminal asks.
  */
 export const LAUNCH_REFUSAL_REASONS = [
   'not_holding_delivery',
@@ -942,7 +1131,7 @@ export interface ModuleToolOffer {
   /** Its arguments as JSON Schema (the ToolParameters subset). */
   readonly parameters: Readonly<Record<string, unknown>>;
   readonly timeoutMs: number;
-  /** A pack command's ladder, with what fits this launch (docs/plans/image-generation.md R4); absent without one. */
+  /** A pack command's ladder, with what fits this launch (docs/plans/archive/image-generation.md R4); absent without one. */
   readonly ladder?: OfferedLadder;
 }
 
@@ -1034,7 +1223,7 @@ export interface AckRequest {
 }
 
 /**
- * `POST /agent/v1/channel/resume` (docs/plans/film-crew.md R29a): the entry member of a team whose `team.json`
+ * `POST /agent/v1/channel/resume` (docs/plans/archive/film-crew.md R29a): the entry member of a team whose `team.json`
  * declares `resume`, in a conversation in which it holds a delivery, says whether a relaunch resumes it. 200 `{ok}`;
  * anything else is refused 400 naming the rule.
  */
@@ -1063,7 +1252,7 @@ export type ChatMessage =
 
 /** A function the model may call, in the OpenAI tool shape. */
 /**
- * A reply's named fields (docs/plans/image-generation.md R34): one object variant per shape the answer may take, every
+ * A reply's named fields (docs/plans/archive/image-generation.md R34): one object variant per shape the answer may take, every
  * property a string, as a tool's JSON Schema parameters. The model's server turns it into its forced call's grammar.
  */
 export interface AnswerSchema {
@@ -1127,17 +1316,17 @@ export interface ChatRequest {
    */
   readonly requireToolCall?: boolean;
   /**
-   * The channel files to show the model with this call (docs/plans/nonneural-3d-modeler.md R10), from `look_at`: 1 to 12
+   * The channel files to show the model with this call (docs/plans/archive/nonneural-3d-modeler.md R10), from `look_at`: 1 to 12
    * `/channel/…` paths. The agent never sends image bytes; the gateway reads them from the channel space.
    */
   readonly images?: readonly string[];
   /**
-   * The channel WAV files to let the model hear with this call (docs/plans/film-crew.md R35), from `listen_to`: 1 to 4
+   * The channel WAV files to let the model hear with this call (docs/plans/archive/film-crew.md R35), from `listen_to`: 1 to 4
    * `/channel/…` paths. The agent never sends sound bytes; the gateway reads them from the channel space.
    */
   readonly audio?: readonly string[];
   /**
-   * A run model's name, `job <id>/<path>` (docs/plans/model-training-team.md R33, R37): a measurement call to it, taken
+   * A run model's name, `job <id>/<path>` (docs/plans/archive/model-training-team.md R33, R37): a measurement call to it, taken
    * on `/agent/v1/model/chat` alone and from its pack's `runModels` member alone, with `messages`, `maxTokens` and
    * `tools` and no other field. Absent: the recipe's own model.
    */
@@ -1154,12 +1343,12 @@ export const MODEL_FAILURE_REASONS = [
   'upstream_error', // the model server answered non-2xx
   'bad_response', // the model server answered 2xx with an unusable body
   'truncated', // a required tool call never came: the output reached the token limit first
-  // docs/plans/extension-modules.md R18b, R19: a metered provider's call refused before the vendor is called.
+  // docs/plans/archive/extension-modules.md R18b, R19: a metered provider's call refused before the vendor is called.
   'budget_exceeded', // the call's reservation would pass a cap
   'budget_meter_unavailable', // metering.json does not parse: never a reset to zero
-  // docs/plans/nonneural-3d-modeler.md R10: a request with images for a model whose catalogue entry pins no mmproj.
+  // docs/plans/archive/nonneural-3d-modeler.md R10: a request with images for a model whose catalogue entry pins no mmproj.
   'images_unsupported', // the model cannot see images
-  // docs/plans/film-crew.md R35: a request with sound for a model whose catalogue entry has no serve.audio.
+  // docs/plans/archive/film-crew.md R35: a request with sound for a model whose catalogue entry has no serve.audio.
   'audio_unsupported', // the model cannot hear
   'invalid_arguments', // an image or a sound over its byte bound, of the wrong format, too long, or a link
   // docs/plans/archive/resource-scheduler.md R10: the model was not served and the scheduler refused its start.
@@ -1191,7 +1380,7 @@ export type ChatResponse =
       readonly text: string;
       readonly toolCalls: readonly ToolCall[];
       /**
-       * A measurement call's answer (docs/plans/model-training-team.md R37): the server's own finish reason, the
+       * A measurement call's answer (docs/plans/archive/model-training-team.md R37): the server's own finish reason, the
        * stream's token counts and the server start that answered. `text` is then the reply's whole content, unparsed,
        * and `toolCalls` empty. Absent for every other call.
        */
@@ -1199,7 +1388,7 @@ export type ChatResponse =
     }
   | { readonly ok: false; readonly reason: ModelFailureReason; readonly detail: string };
 
-/** What a measurement call's answer says of its reading (docs/plans/model-training-team.md R37). */
+/** What a measurement call's answer says of its reading (docs/plans/archive/model-training-team.md R37). */
 interface RunModelMeasurement {
   readonly finishReason: string;
   readonly promptTokens: number;
@@ -1224,7 +1413,7 @@ export type LaunchRequest = (
    */
   readonly followResent?: true;
   /**
-   * The rung each named model ladder takes (docs/plans/model-ladder.md R9): ladder id to catalogue id, from `rung=`
+   * The rung each named model ladder takes (docs/plans/archive/model-ladder.md R9): ladder id to catalogue id, from `rung=`
    * on the command line; the portal sends none. A daemon of an older build refuses the key (its closed body: 400).
    */
   readonly rungs?: LaunchRungs;
@@ -1357,10 +1546,31 @@ export interface ConversationRequest {
    */
   readonly budget?: ConversationBudgetRequest;
   /**
-   * The rung each named model ladder takes (docs/plans/model-ladder.md R9): ladder id to catalogue id, from `rung=`
+   * The rung each named model ladder takes (docs/plans/archive/model-ladder.md R9): ladder id to catalogue id, from `rung=`
    * on the command line; the portal sends none. A daemon of an older build refuses the key (its closed body: 400).
    */
   readonly rungs?: LaunchRungs;
+  /**
+   * An application's label for the conversation (chat step 9, R17), {@link SEND_LABEL}: kept on the conversation and given
+   * back on its messages and events, with no meaning of the harness's own. A daemon of an older build refuses the key (its
+   * closed body: 400). Not with `conversation`, an answer's body being closed to channel, user, message and conversation.
+   */
+  readonly thread?: string;
+  /**
+   * What makes a repeat of this send harmless (chat step 9, R17, R42), {@link SEND_LABEL}, scoped to `user` on `channel`: a
+   * repeat of a posted message with the same text is answered with that message and posts nothing, one still being sent waits
+   * for it, a send that failed is forgotten, and the same key with other text is 409 `key_reused`. Needs `user`. The agent is
+   * given it with the input. A daemon of an older build refuses the key (its closed body: 400).
+   */
+  readonly key?: string;
+  /**
+   * `true` (chat step 10, R45; design 5.16): the application's team is started if it is not running, and the prompt is
+   * held by the daemon and posted once every member is online, whether or not this request's page stays. Only on an
+   * application's own channel (`app-<slug>`), with `key` and `user`, and with no `recipe`, `rungs`, `to`, `topic`,
+   * `budget` or `conversation`: the prompt goes to the team's entry. The stream is then {@link StartedConversationEvent}'s.
+   * A daemon of an older build refuses the key (its closed body: 400).
+   */
+  readonly start?: true;
 }
 
 /** A message's budget (R15): a closed object, at least one key. */
@@ -1422,7 +1632,7 @@ export interface SpaceRequest {
   readonly channel: string;
   readonly recipe?: string;
   /**
-   * The rung each named model ladder takes (docs/plans/model-ladder.md R9): ladder id to catalogue id, from `rung=`
+   * The rung each named model ladder takes (docs/plans/archive/model-ladder.md R9): ladder id to catalogue id, from `rung=`
    * on the command line; the portal sends none. A daemon of an older build refuses the key (its closed body: 400).
    */
   readonly rungs?: LaunchRungs;
@@ -1442,7 +1652,7 @@ export type SpaceEvent =
       readonly entries: number;
       readonly cloudAgents: readonly string[];
       /**
-       * The space's own ceilings (docs/plans/film-crew.md R32), which an allowance raises: what a file is checked
+       * The space's own ceilings (docs/plans/archive/film-crew.md R32), which an allowance raises: what a file is checked
        * against before it is uploaded. Absent from an older daemon: the defaults (DEFAULT_SPACE_BOUNDS).
        */
       readonly bounds?: SpaceBounds;
@@ -1458,7 +1668,7 @@ export interface UploadManifestEntry {
 }
 
 /**
- * 200 to `DELETE /v1/channel/files/<id>` (docs/plans/files-delete-rename.md R14): every returned id of the same file
+ * 200 to `DELETE /v1/channel/files/<id>` (docs/plans/archive/files-delete-rename.md R14): every returned id of the same file
  * that is now gone, and what became of its bytes — `removed` from the space, `kept` there because the file was written
  * again since, or `saved`: only the channel's saved state holds them, until the team's next launch and save.
  */
@@ -1467,15 +1677,13 @@ export interface FileDeleteResponse {
   readonly bytes: 'removed' | 'kept' | 'saved';
 }
 
-/** 200 to an upload (R3a): its id, and where each file now lies. */
+/**
+ * 200 to an upload (R3a): its id, which a message names, and each file as it was taken. Where a file lies in the channel's
+ * space is the message's to say (`attachments`), since it is copied there with it (applications R81a).
+ */
 export interface UploadResponse {
   readonly upload: string;
-  readonly files: readonly {
-    readonly name: string;
-    readonly path: string;
-    readonly size: number;
-    readonly sha256: string;
-  }[];
+  readonly files: readonly UploadManifestEntry[];
 }
 
 /**
@@ -1510,7 +1718,7 @@ export const UPLOAD_REFUSALS = {
   holds_asha_secret: 400,
   /**
    * The channel is under an allowance and its file table holds its `returned` figure of records, none of which is
-   * dropped (docs/plans/film-crew.md R32a): the production's next `size` call raises the figure.
+   * dropped (docs/plans/archive/film-crew.md R32a): the production's next `size` call raises the figure.
    */
   returned_full: 413,
 } as const;
@@ -1522,12 +1730,12 @@ export type UploadRefusal = keyof typeof UPLOAD_REFUSALS;
 export type OnlinePhase =
   | 'container_runtime' // colima installed and running
   | 'modules' // the start's tree-module ensure, its lines while a launch waits for it (boot-module-ensure R2)
-  | 'model_ladder' // a model ladder's rung chosen, printed with or without --verbose (docs/plans/model-ladder.md R7)
+  | 'model_ladder' // a model ladder's rung chosen, printed with or without --verbose (docs/plans/archive/model-ladder.md R7)
   | 'model' // model files present and verified in the cache
   | 'engine' // the model's llama.cpp build found, or built, on this machine (docs/plans/archive/model-builds.md R13)
   | 'model_server' // llama-server serving the model
   | 'image' // agent image current
-  | 'restoring' // a persisted channel's files copied back in, `<i>/<n>` archives (docs/plans/film-crew.md R34)
+  | 'restoring' // a persisted channel's files copied back in, `<i>/<n>` archives (docs/plans/archive/film-crew.md R34)
   | 'kept_results' // a workspace team's records holding result.bundle, counted and sized, always printed (coding-team R21)
   | 'agent'; // an agent already online on the channel is reused
 
@@ -1545,6 +1753,7 @@ export type ConversationErrorReason =
   | 'image_build' // docker build failed
   | 'agent_start' // the agent did not connect to the channel in time
   | 'unknown_handle' // `to` names no agent on the channel
+  | 'attachment_failed' // its file could not be given to the channel's agents, or nobody is on it: nothing was posted (applications R81a)
   | 'slow_reader' // the stream's reader fell more than SSE_MAX_UNWRITTEN_BYTES behind: the daemon ended that stream
   // docs/plans/archive/agent-persistence.md:
   | 'pending_full' // a persisted recipient's record of unsaved deliveries is full (R9 (a)): nothing was posted
@@ -1556,7 +1765,7 @@ export type ConversationErrorReason =
   | 'state_inside_git_tree' // ASHA_HOME/state is inside a git tree (R2)
   // docs/plans/archive/agent-files.md:
   | 'files_space_in_use' // a persisted team's saved files onto a channel whose space already holds entries (R15)
-  // docs/plans/extension-modules.md (M10):
+  // docs/plans/archive/extension-modules.md (M10):
   | 'module_refused' // a launch's module grants, roots, bounds or approvals are refused, before any container starts (R18c, R25, R29, R30, R34)
   | 'module_unavailable' // a granted module could not be made ready: an old engine, a missing secret, its container (R6 (a), R7, R34)
   // docs/plans/archive/resource-scheduler.md R9: the memory free cannot hold what the launch would newly hold, or a model
@@ -1567,6 +1776,9 @@ export type ConversationErrorReason =
   | 'restart_limit' // an agent working on it exited more often than its recipe's restart allows (R13)
   | 'unknown_topic' // a message to a topic no online member of the channel subscribes to: nothing was posted (R22)
   | 'not_awaiting' // an answer to a conversation that is not waiting for this user's answer: nothing was posted (R25)
+  // docs/plans/chat.md R6: the agent an application's manifest names to serve its API does not describe it as it must.
+  | 'api_invalid' // its API document is missing, or is not in the subset (design 5.3, 5.4); the detail names the place and the rule
+  | 'api_version' // its API document is of another major version than the manifest names; the detail names both majors
   | 'internal'; // a harness defect — a bug, not an expected failure
 
 /**
@@ -1579,6 +1791,8 @@ export type ModelDeltaEvent = {
   readonly type: 'model_delta';
   readonly handle: string;
   readonly conversation: string;
+  /** The conversation's `thread` (chat step 9, R17), when its input had one. */
+  readonly thread?: string;
   readonly call: string;
   readonly seq: number;
   readonly text: string;
@@ -1587,7 +1801,7 @@ export type ModelDeltaEvent = {
 );
 
 /**
- * A model call begun (docs/plans/applications.md R125, the lead, 2026-12-06): once per call, before its first delta, to
+ * A model call begun (docs/plans/archive/applications.md R125, the lead, 2026-12-06): once per call, before its first delta, to
  * the channel's watchers only. It says who called and the call's id, never a word of what the model writes, so a
  * watcher that is sent no piece of a call (the website's relay sends none of a consequential tool's arguments, web
  * cloud-connect-live-channels R29) still knows the call is running; its `model_done` follows whatever the outcome.
@@ -1596,9 +1810,11 @@ export interface ModelStartEvent {
   readonly type: 'model_start';
   readonly handle: string;
   readonly conversation: string;
+  /** The conversation's `thread` (chat step 9, R17), when its input had one. */
+  readonly thread?: string;
   readonly call: string;
   /**
-   * The id of the model the call runs on (docs/plans/image-generation.md R45, the owner, 2026-12-06): the agent's chat
+   * The id of the model the call runs on (docs/plans/archive/image-generation.md R45, the owner, 2026-12-06): the agent's chat
    * model's, or the run model a measurement call names. An id alone, never a word of the call's content, so the
    * website's relay carries it, and a page draws the call to the model the server named rather than guessing.
    */
@@ -1610,19 +1826,21 @@ export interface ModelDoneEvent {
   readonly type: 'model_done';
   readonly handle: string;
   readonly conversation: string;
+  /** The conversation's `thread` (chat step 9, R17), when its input had one. */
+  readonly thread?: string;
   readonly call: string;
   readonly outcome: 'ok' | ModelFailureReason;
   readonly model: string;
 }
 
-/** The most characters a tool call's `summary` holds (docs/plans/portal-agent-activity.md R4). */
+/** The most characters a tool call's `summary` holds (docs/plans/archive/portal-agent-activity.md R4). */
 export const TOOL_SUMMARY_MAX = 200;
 
 /**
- * A module tool call or plugin command the daemon makes for an agent, begun (docs/plans/portal-agent-activity.md R3):
+ * A module tool call or plugin command the daemon makes for an agent, begun (docs/plans/archive/portal-agent-activity.md R3):
  * `call` (16 hex) pairs it with its `tool_done`; `summary` is a short, safe summary of its arguments (R4), empty for a
  * consequential call; `at` is when the daemon began it; `estimateSeconds`, a laddered command's only, is the chosen
- * rung's estimate on this host, the median of its last ok calls here (docs/plans/image-generation.md R25, R26), and
+ * rung's estimate on this host, the median of its last ok calls here (docs/plans/archive/image-generation.md R25, R26), and
  * `firstRunHere` says, in its stead, that the rung has no time here yet — never the studio's benchmark. To the
  * conversation's watchers and the channel's, never to an agent, never logged.
  */
@@ -1630,6 +1848,8 @@ export interface ToolStartEvent {
   readonly type: 'tool_start';
   readonly handle: string;
   readonly conversation: string;
+  /** The conversation's `thread` (chat step 9, R17), when its input had one. */
+  readonly thread?: string;
   readonly call: string;
   readonly module: string;
   readonly tool: string;
@@ -1638,7 +1858,7 @@ export interface ToolStartEvent {
   readonly estimateSeconds?: number;
   readonly firstRunHere?: true;
   /**
-   * A laddered command's rung, the model the call runs on (docs/plans/image-generation.md R39, the owner, 2026-12-06):
+   * A laddered command's rung, the model the call runs on (docs/plans/archive/image-generation.md R39, the owner, 2026-12-06):
    * the rung its ladder's argument names, whole, as the summary may cut it off; absent for a command with no ladder and
    * for a consequential call, whose arguments stay off the channel.
    */
@@ -1646,7 +1866,7 @@ export interface ToolStartEvent {
 }
 
 /**
- * A tool call's progress, between its `tool_start` and its `tool_done` (docs/plans/image-generation.md R25): its host
+ * A tool call's progress, between its `tool_start` and its `tool_done` (docs/plans/archive/image-generation.md R25): its host
  * server's step line `<env> server: step <step>/<total> call <tag>`, at most one a second per call; `elapsedMs` is how
  * long the call had run when the line came, `at` when that was, and `leftMs` about how long it has left then — by the
  * steps' rate since the call's first step, or at that first step the rung's estimate's share of the steps left — absent
@@ -1656,6 +1876,8 @@ export interface ToolProgressEvent {
   readonly type: 'tool_progress';
   readonly handle: string;
   readonly conversation: string;
+  /** The conversation's `thread` (chat step 9, R17), when its input had one. */
+  readonly thread?: string;
   readonly call: string;
   readonly module: string;
   readonly tool: string;
@@ -1674,6 +1896,8 @@ export interface ToolDoneEvent {
   readonly type: 'tool_done';
   readonly handle: string;
   readonly conversation: string;
+  /** The conversation's `thread` (chat step 9, R17), when its input had one. */
+  readonly thread?: string;
   readonly call: string;
   readonly module: string;
   readonly tool: string;
@@ -1721,6 +1945,17 @@ export type ConversationEvent =
   | LicencesNotAgreedEvent;
 
 /**
+ * One event of the SSE stream `POST /v1/conversations` responds with when it was sent with `start: true` (chat step 10,
+ * R45): each event of the team's start first, as `POST /v1/apps/run` streams it and wrapped in `start`; then `posted` and
+ * the conversation's own events, or one `not_sent` with its reason and the stream's end. A refusal of the start that is a
+ * licence's carries its agreement in its `start` event, as the launch streams give it.
+ */
+export type StartedConversationEvent =
+  | ConversationEvent
+  | { readonly type: 'start'; readonly event: AppRunEvent }
+  | { readonly type: 'not_sent'; readonly reason: NotSent; readonly detail: string };
+
+/**
  * One event of the SSE stream `GET /v1/channel` responds with (R5): everything
  * that happens on the channel, across every conversation — the models' output
  * included — until the watcher hangs up, or the daemon ends it with `error`.
@@ -1751,8 +1986,12 @@ export interface AgentSummary {
   readonly cloud?: readonly string[];
 }
 
-/** How a user agreed to a licence agreement, as the client asserted it (docs/plans/licence-agreement.md R1). */
-export const AGREEMENT_HOWS = ['portal', 'terminal', 'flag'] as const;
+/**
+ * How a user agreed to a licence agreement, as the client asserted it (docs/plans/archive/licence-agreement.md R1);
+ * `website` is the owner's yes on the website's page of an application, which the daemon records as such whatever the
+ * page sent (docs/plans/chat.md, "First run on the website").
+ */
+export const AGREEMENT_HOWS = ['portal', 'terminal', 'flag', 'website'] as const;
 export type AgreementHow = (typeof AGREEMENT_HOWS)[number];
 
 /** One model a licence agreement lists under its licence (R1): its catalogue id, its licence's source, and its fingerprint. */
@@ -1847,6 +2086,8 @@ export interface HealthResponse {
   readonly agents: readonly AgentSummary[];
   /** Each enabled metered module's spend (extension-modules R21); absent when none is enabled. */
   readonly spend?: readonly ModuleSpend[];
+  /** `launchd:<label>` when launchd started it (docs/plans/archive/persistent-macos.md R11); absent when a command did. */
+  readonly supervisor?: string;
 }
 
 /**
@@ -1869,7 +2110,7 @@ export interface AgentTelemetry {
   /** The team it was launched with; null for a recipe launched alone (docs/plans/archive/portal-scene-chat.md R7). */
   readonly team: string | null;
   /**
-   * Its team's declared entry (docs/plans/team-default-recipient.md R2): a member's name, or `everyone`; null for a
+   * Its team's declared entry (docs/plans/archive/team-default-recipient.md R2): a member's name, or `everyone`; null for a
    * recipe launched alone.
    */
   readonly teamEntry: string | null;
@@ -1905,7 +2146,7 @@ export interface DefinitionProblem {
 export interface CatalogRecipe {
   readonly id: string;
   readonly description: string;
-  /** Its catalogue model; null when it names a model ladder (docs/plans/model-ladder.md R12). */
+  /** Its catalogue model; null when it names a model ladder (docs/plans/archive/model-ladder.md R12). */
   readonly model: string | null;
   /** The model ladder it names; null when it names a model (R12). */
   readonly modelLadder: string | null;
@@ -1975,8 +2216,10 @@ export interface StateAsset {
   /**
    * `unreadable`: an identity whose pointer or record does not read, or a stray file; its `savedAt` is `unknown`.
    * `transcript`: a channel's transcript files (docs/plans/archive/inspectable-logs.md R6), its `savedAt` the newest's change.
+   * `uploads`: the files people sent the channel that wait for a message or go with the next (docs/plans/archive/applications.md
+   * R81a), its `savedAt` the newest's arrival or last message.
    */
-  readonly asset: AgentAsset | ChannelAsset | 'transcript' | 'notes' | 'unreadable';
+  readonly asset: AgentAsset | ChannelAsset | 'transcript' | 'uploads' | 'notes' | 'unreadable';
   readonly bytes: number;
   /** When the generation holding it was promoted, ISO 8601. */
   readonly savedAt: string;
@@ -1984,6 +2227,12 @@ export interface StateAsset {
   readonly full: boolean;
   /** A channel whose saved state was written while an agent that keeps memory was online on it (R7). */
   readonly tainted: boolean;
+  /**
+   * An agent's `workspace` an erase of one user reaches (docs/plans/chat.md 5.13, ruling R197): its image erases one
+   * user's files from it, or its image cannot be read, which the erase then answers `erase_unsupported`. Set only by
+   * the daemon's listing; absent on every other asset.
+   */
+  readonly erasable?: true;
 }
 
 /** A persisted agent's record of unsaved deliveries (R9), when it holds any. */
@@ -2024,10 +2273,11 @@ export interface StateRemoved {
   readonly kind: StateKind;
   readonly identity: string;
   /**
-   * `resume`: a channel's resume record (docs/plans/film-crew.md R29a), which goes with the channel's reset. `job`: one
+   * `resume`: a channel's resume record (docs/plans/archive/film-crew.md R29a), which goes with the channel's reset. `job`: one
    * job's record, folders, sealed output and log (resource-scheduler R30), its identity `<channel>/<job id>`.
    */
-  readonly asset: AgentAsset | ChannelAsset | 'pending' | 'resume' | 'transcript' | 'notes' | 'unreadable' | 'job';
+  readonly asset:
+    AgentAsset | ChannelAsset | 'pending' | 'resume' | 'transcript' | 'uploads' | 'notes' | 'unreadable' | 'job';
   readonly bytes: number;
 }
 
@@ -2045,17 +2295,25 @@ export type EraseFailureReason =
 
 /**
  * One event of the SSE stream a reset with `user` answers (R16): per identity as it finishes, one of `erased`,
- * `no_memory` or `erase_failed`; then one `kept` per shared asset the selector covers; then `erase_done`.
+ * `no_memory` or `erase_failed`; then one `kept` per shared asset the selector covers; then `erase_done`. `erased`
+ * and `no_memory` name the asset erased, `workspace` for an image that erases one user's /workspace
+ * (docs/plans/chat.md 5.13, ruling R74); absent, it is `memory`, as before (ruling R170).
  */
 export type StateEraseEvent =
   | {
       readonly type: 'erased';
       readonly identity: string;
+      readonly asset?: AgentAsset;
       readonly files: number;
       readonly bytes: number;
       readonly pendingMessages: number;
     }
-  | { readonly type: 'no_memory'; readonly identity: string; readonly pendingMessages: number }
+  | {
+      readonly type: 'no_memory';
+      readonly identity: string;
+      readonly asset?: AgentAsset;
+      readonly pendingMessages: number;
+    }
   /** `pendingMessages`: the user's unsaved messages already removed before the failure (the record is written first). */
   | {
       readonly type: 'erase_failed';
@@ -2071,6 +2329,8 @@ export type StateEraseEvent =
     }
   /** The user's lines removed from the channel's transcript (docs/plans/archive/inspectable-logs.md R6 (c)), before `erase_done`. */
   | { readonly type: 'transcript_erased'; readonly channel: string; readonly lines: number; readonly bytes: number }
+  /** The files the user sent the channel that waited for a message (docs/plans/archive/applications.md R81a), removed first. */
+  | { readonly type: 'uploads_erased'; readonly channel: string; readonly files: number; readonly bytes: number }
   /** The user's notes file of one team on the channel removed (docs/plans/archive/team-notes.md R16), before `erase_done`. */
   | {
       readonly type: 'notes_erased';
@@ -2311,7 +2571,7 @@ export interface NotesListResponse {
 // ------------------------------------------------------------- applications
 
 /**
- * An application's state (docs/plans/applications.md, Version 1, R58), computed at each request: `ready`, its team not
+ * An application's state (docs/plans/archive/applications.md, Version 1, R58), computed at each request: `ready`, its team not
  * installed, or its bundle's files not as its `bundle.json` lists them.
  */
 export type AppState = 'ready' | 'files changed' | `team ${string} not installed`;
@@ -2322,11 +2582,16 @@ export interface AppSummary {
   readonly title: string;
   readonly summary: string;
   readonly version: string;
-  /** The bundle id: the sha256 of its `ui/` files' sorted `<sha256>  <path>` lines (docs/plans/applications.md §1). */
+  /** The bundle id: the sha256 of its `ui/` files' sorted `<sha256>  <path>` lines (docs/plans/archive/applications.md §1). */
   readonly bundle: string;
   /** The contract the bundle needs: this major, at least this minor. */
   readonly contract: { readonly major: number; readonly minMinor: number };
   readonly teams: readonly string[];
+  /**
+   * The API it declares (docs/plans/chat.md R6), present only for an application that has one: its member and the major
+   * its page was written for. Such an application always uses this Mac's account as its user (R4).
+   */
+  readonly api?: { readonly member: string; readonly major: number };
   readonly state: AppState;
 }
 
@@ -2339,6 +2604,45 @@ export interface AppsResponse {
   readonly version: string;
   readonly build: string;
   readonly apps: readonly AppSummary[];
+}
+
+/** `POST /v1/apps/open` (docs/plans/chat.md R3): the one-time opening code, 64 hex, working once and for 60 s. */
+export interface AppOpenResponse {
+  readonly code: string;
+}
+
+/**
+ * `POST /v1/apps/key` (R3): the application key, 64 hex, held by the page's tab alone; the application and user it is
+ * tied to; and when it stops working, ISO 8601, at most 12 hours after the trade.
+ */
+export interface AppKeyResponse {
+  readonly key: string;
+  readonly app: string;
+  readonly user: string;
+  readonly expiresAt: string;
+}
+
+/**
+ * `POST /v1/apps/proof` (docs/plans/chat.md, design 5.8a, S4): the proof's public id the hand-over gave the page, 32
+ * lowercase hex, and the page's own challenge, 64 lowercase hex. Nothing else.
+ */
+export interface DirectProofAsk {
+  readonly proof: string;
+  readonly challenge: string;
+}
+
+/**
+ * Its answer: 64 lowercase hex, the HMAC-SHA-256 of `"asha-direct-proof/1\n" + proof + "\n" + challenge + "\n" + origin
+ * + "\n" + port` under the proof's secret, `origin` the website origin the server is bound to and `port` the one it
+ * listens on (src/daemon/apps/direct-proof.ts `answerOf`). An unknown proof is answered in the same shape.
+ */
+export interface DirectProofAnswer {
+  readonly answer: string;
+}
+
+/** `GET /v1/health` as an application key gets it (docs/plans/chat.md, the route table): this, and nothing else. */
+export interface AppHealthResponse {
+  readonly ok: true;
 }
 
 /** An application's run (R59): the shape of contract 1.0's `RunState` (src/app-kit/contract.ts). */
@@ -2371,14 +2675,46 @@ export interface AppHistoryMessage {
   readonly conversation: string | null;
   /** The conversation's user; null with no conversation. */
   readonly user: string | null;
+  /** The conversation's `thread` (chat step 9, R17), when it had one; absent otherwise, as in a daemon of an older build. */
+  readonly thread?: string;
   readonly asks: boolean;
   readonly files: readonly ReturnedFile[];
 }
 
-/** `GET /v1/apps/run?app=` (R59): the run and the channel's newest 50 messages, oldest first. */
+/**
+ * One prompt of a person's that was sent with `start: true` and has not gone out (chat step 10, R47), as a reloaded page is
+ * shown it: `held` while the daemon holds it for a start, `not_sent` with its `reason` and `detail` until its key is sent
+ * again or an hour has passed.
+ */
+export interface AppPrompt {
+  readonly key: string;
+  readonly thread?: string;
+  readonly text: string;
+  /** `true` when the prompt had an attachment (R57): a page shown one not sent says the file has to be attached again. */
+  readonly attached?: true;
+  readonly state: 'held' | 'not_sent';
+  readonly reason?: NotSent;
+  readonly detail?: string;
+}
+
+/**
+ * `GET /v1/apps/run?app=` (R59): the run and the channel's newest 50 messages, oldest first. With an application key,
+ * also its user's own `prompts` (chat step 10, R47) and nobody else's; any other caller's answer has none, so the relay,
+ * which reads the run alone, is told nothing of them. With a key of a website session (chat part 2, T7) also `user`, the
+ * key's own (N5): a page learns whose chats it shows from the daemon and from nothing it was given; a local key's answer
+ * has none, as before.
+ */
 export interface AppRunResponse {
   readonly run: AppRunState;
   readonly history: readonly AppHistoryMessage[];
+  readonly prompts?: readonly AppPrompt[];
+  readonly user?: string;
+  /**
+   * Since 0.2.14, to a website session key of the server's owner alone (docs/plans/chat.md, "First run on the website"): this daemon takes that key's
+   * yes to a licence agreement its own start showed it (`POST /v1/licences`). Absent for a shared person and from an older
+   * daemon, whose website page tells the owner to agree at the machine.
+   */
+  readonly agree?: true;
 }
 
 /** `POST /v1/apps/run`'s closed body (R60): the slug, and nothing else. */
@@ -2388,10 +2724,11 @@ export interface AppRunRequest {
 
 /**
  * One event of `POST /v1/apps/run`'s stream (R60): the launch's own events as `POST /v1/agents` streams them, ending in
- * `run` once every member is online, in the launch's `error` (`licences_not_agreed` with its agreement among them), or
- * in `partly_up` when some and not all members were online and nothing was started.
+ * `run` once every member is online, in the launch's `error` (`licences_not_agreed` with its agreement among them), in
+ * `partly_up` when some and not all members were online and nothing was started, or, since chat step 10 (R49), in
+ * `stopped` when the start was cancelled by a stop of its channel or the channel was being stopped as it began.
  */
 export type AppRunEvent =
   | LaunchEvent
   | { readonly type: 'run'; readonly run: AppRunState }
-  | { readonly type: 'error'; readonly reason: 'partly_up'; readonly detail: string };
+  | { readonly type: 'error'; readonly reason: 'partly_up' | 'stopped'; readonly detail: string };

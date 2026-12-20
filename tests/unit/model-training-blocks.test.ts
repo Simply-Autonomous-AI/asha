@@ -1,4 +1,4 @@
-// The fixed blocks' results as the director reads them (docs/plans/model-training-team.md R5, R10, R14, R16; the
+// The fixed blocks' results as the director reads them (docs/plans/archive/model-training-team.md R5, R10, R14, R16; the
 // lead's call, Answered 46): each block's closed result shape, the jobs it was given, and the lines a failed block,
 // a chat template and a tensor count end a run with (A13, A26, A29's director half, A41's template lines).
 

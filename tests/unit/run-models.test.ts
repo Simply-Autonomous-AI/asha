@@ -1,4 +1,4 @@
-// Run models (docs/plans/model-training-team.md R33; A36): a pack's manifest may grant one scripted member of its own team
+// Run models (docs/plans/archive/model-training-team.md R33; A36): a pack's manifest may grant one scripted member of its own team
 // the right to have asha serve files its job commands wrote, as one of its listed chat bases. This file holds the
 // manifest's shape that `parseModuleManifest` checks, the load's checks against the team, its images and the catalogue,
 // the install summary's lines, and the five checks a request passes, with the channel's bound of two. The routes and the

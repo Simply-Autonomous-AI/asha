@@ -1,4 +1,4 @@
-// docs/plans/model-ladder.md: the ladder file (R1, A1) and a rung's pass (R3, A3), on the fixture tree of
+// docs/plans/archive/model-ladder.md: the ladder file (R1, A1) and a rung's pass (R3, A3), on the fixture tree of
 // tests/fixtures/ladders/ — three rungs, big-model 340, mid-model 41 and small-model 20 GiB, and an eval of 5 cases
 // and 3 repeats — copied into a temporary folder for each test.
 
@@ -1789,15 +1789,15 @@ describe('output figure (R28, A26, A27): the entry, the loaded rung and the reso
   it('refuses a figure not below the window, not the smaller of the two limits, with no limit to take, or with another key', () => {
     refusedAs(
       wide({ tokens: 65_536, stated: null, source: SOURCE, verified: '2026-11-27' }),
-      'serve.output.tokens 65536 is not below serve.contextSize 65536, which must hold the prompt as well (docs/plans/model-ladder.md R28)',
+      'serve.output.tokens 65536 is not below serve.contextSize 65536, which must hold the prompt as well (docs/plans/archive/model-ladder.md R28)',
     );
     refusedAs(
       wide({ tokens: 49_999, stated: 50_000, source: SOURCE, verified: '2026-11-27' }),
-      'serve.output.tokens 49999 is not 50000, the smaller of serve.output.stated 50000 and serve.contextSize less one (docs/plans/model-ladder.md R28)',
+      'serve.output.tokens 49999 is not 50000, the smaller of serve.output.stated 50000 and serve.contextSize less one (docs/plans/archive/model-ladder.md R28)',
     );
     refusedAs(
       wide({ tokens: 4_096, stated: null, source: SOURCE, verified: '2026-11-27' }),
-      'serve.output.tokens 4096 is not 65535, the smaller of serve.trainedContext 131072 and serve.contextSize less one (docs/plans/model-ladder.md R28)',
+      'serve.output.tokens 4096 is not 65535, the smaller of serve.trainedContext 131072 and serve.contextSize less one (docs/plans/archive/model-ladder.md R28)',
     );
     refusedAs(
       chatEntry('mid-model', {
@@ -1805,7 +1805,7 @@ describe('output figure (R28, A26, A27): the entry, the loaded rung and the reso
         residentPeakGiB: 41,
         output: { tokens: 8191, stated: null, source: SOURCE, verified: '2026-11-27' },
       }),
-      'serve.output.stated is null and the entry gives no serve.trainedContext to take in its place (docs/plans/model-ladder.md R28)',
+      'serve.output.stated is null and the entry gives no serve.trainedContext to take in its place (docs/plans/archive/model-ladder.md R28)',
     );
     expect(() =>
       parse(wide({ tokens: 50_000, stated: 50_000, source: SOURCE, verified: '2026-11-27', cap: 1 })),

@@ -2,7 +2,7 @@
 // question are remembered as; a message with no user refused at identify; a turn whose reply cannot be posted never
 // remembered; a remember in flight at SIGTERM written to disk before the agent exits; a recipe's `singleConsult`
 // honoured — the one-request consult, no `send_message`, a consult of two corrected
-// (`docs/plans/nonneural-3d-modeler.md` R15a); the smaller of its own bound and its recipe's asked for, on the turn and
+// (`docs/plans/archive/nonneural-3d-modeler.md` R15a); the smaller of its own bound and its recipe's asked for, on the turn and
 // on each extraction
 
 import type { AnswerSchema } from '../../../src/shared/protocol.js';
@@ -500,6 +500,9 @@ describe('the memory agent, end to end with fakes', () => {
         (() => Promise.reject(new Error('not used: this recipe does not select reply_with_files'))),
       launchAgent: () => Promise.reject(new Error('not used: the memory recipe has no launch grant')),
       continueWith: () => Promise.reject(new Error('not used: the memory agent hands itself no next unit')),
+      saveState: () => Promise.reject(new Error('not used: the memory agent saves nothing outside a message')),
+      eraseThread: () => Promise.reject(new Error('not used: the memory agent erases no thread')),
+      streamChat: () => Promise.reject(new Error('not used: the memory agent streams no model call')),
       size: () => Promise.reject(new Error('not used: the memory agent sizes no allowance')),
       space: () => Promise.reject(new Error('not used: the memory agent reads no space')),
       resume: () => Promise.reject(new Error('not used: the memory agent keeps no resume record')),

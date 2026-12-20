@@ -1,4 +1,4 @@
-# The `adapt-dataset` block (docs/plans/model-training-team.md R20, R31; its build notes "The blocks"; Answered 30, 68):
+# The `adapt-dataset` block (docs/plans/archive/model-training-team.md R20, R31; its build notes "The blocks"; Answered 30, 68):
 # a staged public dataset, in the function-calling benchmark's format, as the items of a `function-calling` set — at most
 # 2,000, those whose ids' sha256 sort first, and how many it left out — written to `out/items.jsonl` for `validate-evals`,
 # which freezes them as it freezes any set. It loads no model. The adapter is the one the manifest's `measure` enum

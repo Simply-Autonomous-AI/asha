@@ -1,4 +1,4 @@
-// The opt-in live check's logic (docs/plans/extension-modules.md R18a, R19, R20; A18, A20): src/daemon/modules/live.ts
+// The opt-in live check's logic (docs/plans/archive/extension-modules.md R18a, R19, R20; A18, A20): src/daemon/modules/live.ts
 // against a fake module host that records every call — nothing here reaches a vendor.
 
 import { describe, expect, it } from 'vitest';

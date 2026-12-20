@@ -1,4 +1,4 @@
-# A written item of a frozen behaviour set, checked against the build notes' schema (docs/plans/model-training-team.md
+# A written item of a frozen behaviour set, checked against the build notes' schema (docs/plans/archive/model-training-team.md
 # R30; its build notes "A written item"; `source`, which the eval-writer's items carry, is optional, as in
 # `validate-evals`). New code. A draft's `{"toolSet": …}` is not accepted here: `validate-evals` writes the tools out,
 # and the scorer is given frozen items alone. The window (R31) is `validate-evals`' to check, by the base's tokenizer.

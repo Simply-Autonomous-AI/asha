@@ -1,0 +1,301 @@
+// The login notice's number and which stored numbers still count as agreed (docs/plans/chat.md, "Consent. Owner
+// (2026-12-15): being logged in is enough": a server that agreed to an earlier text is not asked again).
+//
+// `agreementAccepted` is the one place the rule is written, over two constants: the present number, and the oldest that
+// still counts. Here: the rule with the constants as they are (4 and 3: a server that agreed to text 3 is not asked
+// again, texts 1 and 2 stay refused), the rule over a range given to it, the oldest number as a parameter, and the pin
+// of the notice's words to their number, with the words of texts 3 and 4 kept as fixtures. The sites that use the rule
+// are in cloud-agreement-older-number.test.ts, and what holds them to it, the type of a stored number, in
+// agreement-number-types.test.ts.
+
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+
+import { describe, expect, it } from 'vitest';
+
+import { TELEMETRY_LINES } from '../../src/cli/login.js';
+import {
+  AGREEMENT_NUMBER,
+  OLDEST_ACCEPTED_AGREEMENT,
+  agreementAccepted,
+  agreementAcceptedBetween,
+  storedAgreement,
+  type StoredAgreement,
+} from '../../src/daemon/cloud/agreement-number.js';
+import { agreementText } from '../../src/daemon/cloud/channel-settings.js';
+import { byNumber } from '../../src/shared/order.js';
+
+// The numbers of the texts the tests name, as they are numbered.
+const TEXT_1 = 1;
+const TEXT_2 = 2;
+const TEXT_3 = 3;
+const TEXT_4 = 4;
+const TEXT_5 = 5;
+const TEXT_6 = 6;
+const NO_TEXT = 0;
+const FRACTION = 3.5;
+/** Where a row of the pin table holds its pin, and where its rows after the first begin. */
+const PIN = 1;
+const AFTER_FIRST = 1;
+
+/** What is no whole number, as a stored file or a caller may hold one: absent, fractional, not finite, not a number. */
+const NOT_WHOLE: readonly (readonly [string, unknown])[] = [
+  ['null', null],
+  ['undefined', undefined],
+  ['a fraction', FRACTION],
+  ['NaN', Number.NaN],
+  ['Infinity', Infinity],
+  ['-Infinity', -Infinity],
+  ['a string of digits', String(TEXT_3)],
+  ['an object', {}],
+  ['an array', [TEXT_3]],
+  ['true', true],
+];
+
+/** The numbers from `first` to `last`. */
+function range(first: number, last: number): number[] {
+  return Array.from({ length: last - first + 1 }, (_each, index) => first + index);
+}
+
+/** A stored number of this value, however wrong a file that was read without its checks could make it. */
+function stored(value: unknown): StoredAgreement | null | undefined {
+  return value === null || value === undefined ? value : storedAgreement(value as number);
+}
+
+describe('agreementAccepted, with the constants as they are', () => {
+  it('has a present number that is a text number, and an oldest that counts that is neither above it nor below 1', () => {
+    expect(Number.isInteger(AGREEMENT_NUMBER)).toBe(true);
+    expect(Number.isInteger(OLDEST_ACCEPTED_AGREEMENT)).toBe(true);
+    expect(OLDEST_ACCEPTED_AGREEMENT).toBeGreaterThanOrEqual(TEXT_1);
+    expect(AGREEMENT_NUMBER).toBeGreaterThanOrEqual(OLDEST_ACCEPTED_AGREEMENT);
+  });
+
+  it('accepts every number from the oldest to the present one', () => {
+    const numbers = range(OLDEST_ACCEPTED_AGREEMENT, AGREEMENT_NUMBER);
+    expect(numbers.map((number) => agreementAccepted(stored(number)))).toEqual(numbers.map(() => true));
+  });
+
+  it('refuses the number before the oldest, the one after the present, zero, a negative and the largest whole number', () => {
+    expect(
+      [
+        OLDEST_ACCEPTED_AGREEMENT - TEXT_1,
+        AGREEMENT_NUMBER + TEXT_1,
+        NO_TEXT,
+        -AGREEMENT_NUMBER,
+        Number.MAX_SAFE_INTEGER,
+      ].map((number) => agreementAccepted(stored(number))),
+    ).toEqual([false, false, false, false, false]);
+  });
+
+  // The owner's answer, which holds before the new text and after it: text 3 stays good, texts 1 and 2 stay refused.
+  it('accepts text 3, which a server that agreed to it keeps, and refuses texts 1 and 2', () => {
+    expect([TEXT_3, TEXT_1, TEXT_2].map((number) => agreementAccepted(stored(number)))).toEqual([true, false, false]);
+  });
+
+  // The owner's answer (2026-12-16, `chat-api-legal-sentences` (a)): text 4 is the present one and text 3 stays good.
+  it('accepts texts 3 and 4, and refuses 1, 2, 5 and none', () => {
+    expect(
+      [TEXT_3, TEXT_4, TEXT_1, TEXT_2, TEXT_5, null, undefined].map((number) => agreementAccepted(stored(number))),
+    ).toEqual([true, true, false, false, false, false, false]);
+  });
+
+  it('has the present number 4 and the oldest that counts 3', () => {
+    expect([AGREEMENT_NUMBER, OLDEST_ACCEPTED_AGREEMENT]).toEqual([TEXT_4, TEXT_3]);
+  });
+
+  it.each(NOT_WHOLE)('refuses %s, which is no whole number', (_name, value) => {
+    expect(agreementAccepted(stored(value))).toBe(false);
+  });
+});
+
+describe('the rule, with a present number of 4 and an oldest of 3 given to it', () => {
+  const accepted = (value: unknown): boolean => agreementAcceptedBetween(stored(value), TEXT_3, TEXT_4);
+
+  it('accepts 3 and 4', () => {
+    expect([accepted(TEXT_3), accepted(TEXT_4)]).toEqual([true, true]);
+  });
+
+  it.each([TEXT_1, TEXT_2, TEXT_5, TEXT_6, NO_TEXT, -TEXT_1, -TEXT_4, Number.MAX_SAFE_INTEGER])(
+    'refuses %s',
+    (value) => {
+      expect(accepted(value)).toBe(false);
+    },
+  );
+
+  it.each(NOT_WHOLE)('refuses %s, which is no whole number', (_name, value) => {
+    expect(accepted(value)).toBe(false);
+  });
+
+  it('takes its range from its arguments and nothing else: one text alone, and a range of three', () => {
+    const numbers = range(TEXT_1, TEXT_5);
+    expect(numbers.map((value) => agreementAcceptedBetween(stored(value), TEXT_3, TEXT_3))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(numbers.map((value) => agreementAcceptedBetween(stored(value), TEXT_2, TEXT_4))).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+});
+
+// A feature that needs a text of its own asks with the oldest number that feature needs; asked with none, the oldest
+// that counts for the rest is the one. A caller can raise the line and never lower it: the oldest that counts for the
+// rest is the floor.
+describe('the oldest number as a parameter of agreementAccepted', () => {
+  it("is today's oldest where none is given", () => {
+    const numbers = range(TEXT_1, AGREEMENT_NUMBER);
+    expect(numbers.map((number) => agreementAccepted(stored(number)))).toEqual(
+      numbers.map((number) => agreementAccepted(stored(number), OLDEST_ACCEPTED_AGREEMENT)),
+    );
+  });
+
+  it('raises the line: a later oldest refuses what the default accepts, and the present number is still the last', () => {
+    expect([
+      agreementAccepted(stored(AGREEMENT_NUMBER), AGREEMENT_NUMBER),
+      agreementAccepted(stored(AGREEMENT_NUMBER), AGREEMENT_NUMBER + TEXT_1),
+    ]).toEqual([true, false]);
+  });
+
+  it('never lowers the line: an oldest below the one that counts changes nothing, whatever it is', () => {
+    const before = OLDEST_ACCEPTED_AGREEMENT - TEXT_1;
+    expect(
+      [before, NO_TEXT, -TEXT_1, -Infinity, Number.MIN_SAFE_INTEGER].map((oldest) =>
+        agreementAccepted(stored(before), oldest),
+      ),
+    ).toEqual([false, false, false, false, false]);
+    expect(agreementAccepted(stored(OLDEST_ACCEPTED_AGREEMENT), NO_TEXT)).toBe(true);
+  });
+
+  it('never accepts a number above the present one, whatever oldest is asked', () => {
+    expect(
+      [NO_TEXT, TEXT_1, AGREEMENT_NUMBER].map((oldest) => agreementAccepted(stored(AGREEMENT_NUMBER + TEXT_1), oldest)),
+    ).toEqual([false, false, false]);
+  });
+});
+
+// The pin. A text's words change only with its number: each number that has been the present one is held here with the
+// sha256 of the words it had, taken when it was the present one. A number's entry is added together with its words and
+// is never edited afterwards; new words are a new number, which the sites then ask a server about once, while a server
+// that agreed to an earlier number the function still accepts is not asked.
+//
+// `notice` is `agreementText`, the notice `asha --login` and `asha --cloud channels` show, with `<id>` for the user
+// its messages are posted as; `telemetry` is the lines `asha --login` prints before the code where the cloud offers
+// live sessions without channels, the second of which names the same figures.
+interface Pin {
+  readonly notice: string;
+  readonly telemetry: string;
+}
+
+const PINNED: Readonly<Record<number, Pin>> = {
+  [TEXT_3]: {
+    notice: '28d2ff43054a105ead4a00bf32cd58a6923c275a65ba9130dd125c848143ad74',
+    telemetry: '5c3fa44149f2a5e293d29a0d9e170d93da4bfd7c1a895d8f6854ea39bc9794cb',
+  },
+  // 2026-12-16 (the owner's answer (a) to `chat-api-legal-sentences`): the notice adds the `use` row, the sentence on
+  // outside services, "(the website sends applications nothing but reads)" and `asha --cloud apps off`; the load
+  // figures' lines are not changed, so their hash repeats.
+  [TEXT_4]: {
+    notice: 'a8545bd724bff90d1e14d6dd5d97b280449b37188abac87b2cebc6970e23a01a',
+    telemetry: '5c3fa44149f2a5e293d29a0d9e170d93da4bfd7c1a895d8f6854ea39bc9794cb',
+  },
+};
+
+function sha256(text: string | Buffer): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+/** The numbers of a table of pins, in order, with their pins. */
+function rowsOf(table: Readonly<Record<number, Pin>>): (readonly [number, Pin])[] {
+  return Object.entries(table)
+    .map(([number, pin]) => [Number(number), pin] as const)
+    .sort(([first], [second]) => byNumber(first, second));
+}
+
+/** The numbers whose words are those of the number before: a number with no new words, which no one may add. */
+function repeatedWords(table: Readonly<Record<number, Pin>>): number[] {
+  const rows = rowsOf(table);
+  return rows
+    .slice(AFTER_FIRST)
+    .filter(([, pin], index) => {
+      const before = rows[index]?.[PIN];
+      return before?.notice === pin.notice && before.telemetry === pin.telemetry;
+    })
+    .map(([number]) => number);
+}
+
+/** The words text `number` had, as kept under tests/fixtures/agreement-texts. */
+async function keptWords(number: number): Promise<Pin> {
+  const read = async (name: string): Promise<string> =>
+    sha256(await readFile(new URL(`../fixtures/agreement-texts/${String(number)}/${name}.txt`, import.meta.url)));
+  return { notice: await read('notice'), telemetry: await read('telemetry') };
+}
+
+describe("the notice's words and their number", () => {
+  it("pins the present number's words: changing them without raising the number fails", () => {
+    expect(PINNED[AGREEMENT_NUMBER]).toEqual({
+      notice: sha256(agreementText('<id>')),
+      telemetry: sha256(TELEMETRY_LINES),
+    });
+  });
+
+  it('holds a pin for every number the function accepts, and none for a number above the present one', () => {
+    const pinned = Object.keys(PINNED).map(Number).sort(byNumber);
+    expect(pinned.filter((number) => agreementAccepted(stored(number)))).toEqual(
+      range(OLDEST_ACCEPTED_AGREEMENT, AGREEMENT_NUMBER),
+    );
+    expect(Math.max(...pinned)).toBe(AGREEMENT_NUMBER);
+  });
+
+  it('says the user the messages are posted as', () => {
+    expect(agreementText('alice')).toContain('Messages from the website are posted as the user alice.');
+  });
+
+  it("keeps text 3's words as they were: the files under tests/fixtures/agreement-texts/3 are what its pin holds", async () => {
+    expect(await keptWords(TEXT_3)).toEqual(PINNED[TEXT_3]);
+  });
+
+  it("keeps text 4's words: the files under tests/fixtures/agreement-texts/4 are what its pin holds", async () => {
+    expect(await keptWords(TEXT_4)).toEqual(PINNED[TEXT_4]);
+  });
+
+  it("gives text 4 words of its own: its notice is not text 3's, and the load figures' lines are", () => {
+    expect(PINNED[TEXT_4]?.notice).not.toBe(PINNED[TEXT_3]?.notice);
+    expect(PINNED[TEXT_4]?.telemetry).toBe(PINNED[TEXT_3]?.telemetry);
+  });
+
+  it("states the present notice's words as they are kept, byte for byte, with the user's id where it goes", async () => {
+    const kept = await readFile(
+      new URL(`../fixtures/agreement-texts/${String(AGREEMENT_NUMBER)}/notice.txt`, import.meta.url),
+      'utf8',
+    );
+    expect(agreementText('<id>')).toBe(kept);
+  });
+
+  it('keeps the number in agreement-number.js alone: channel-settings.js does not export it', async () => {
+    expect(Object.keys(await import('../../src/daemon/cloud/channel-settings.js'))).not.toContain('AGREEMENT_NUMBER');
+  });
+});
+
+describe('a number is new only with new words', () => {
+  const FIRST: Pin = { notice: 'a', telemetry: 'b' };
+
+  it('has no number in the pin table whose notice and telemetry are both those of the number before', () => {
+    expect(repeatedWords(PINNED)).toEqual([]);
+  });
+
+  it('finds a number added with the words of the one before, but not one that changed either of them', () => {
+    expect(repeatedWords({ [TEXT_3]: FIRST, [TEXT_4]: { ...FIRST } })).toEqual([TEXT_4]);
+    expect(repeatedWords({ [TEXT_3]: FIRST, [TEXT_4]: { ...FIRST, notice: 'c' } })).toEqual([]);
+    expect(repeatedWords({ [TEXT_3]: FIRST, [TEXT_4]: { ...FIRST, telemetry: 'c' } })).toEqual([]);
+    expect(
+      repeatedWords({ [TEXT_4]: { ...FIRST }, [TEXT_3]: FIRST, [TEXT_5]: { notice: 'c', telemetry: 'b' } }),
+    ).toEqual([TEXT_4]);
+  });
+});

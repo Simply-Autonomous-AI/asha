@@ -1,4 +1,4 @@
-// The page's element helpers (docs/plans/applications.md, Version 1, "The page", R73): every element made with
+// The page's element helpers (docs/plans/archive/applications.md, Version 1, "The page", R73): every element made with
 // createElement, every text set as text, and never markup, an address or a style attribute — both pages' policies are
 // `script-src 'self'; style-src 'self'` with no inline, and the apps guard (tests/unit/apps-guard.test.ts) fails a
 // source that does otherwise. Attributes are set at each call site, by literal name.
@@ -27,6 +27,31 @@ export function button(doc: Document, className: string, text: string, onClick: 
   node.setAttribute('type', 'button');
   node.addEventListener('click', onClick);
   return node;
+}
+
+/**
+ * A command to run on the server, and Copy, which puts it on the clipboard, or says to select it where the page's clipboard
+ * is refused (R282: a fix the page cannot make itself is the exact command, with Copy).
+ */
+export function commandWithCopy(doc: Document, command: string): HTMLElement {
+  const line = el(doc, 'div', 'command');
+  const copy = button(doc, 'btn', 'Copy', () => {
+    const clipboard = doc.defaultView?.navigator.clipboard;
+    if (clipboard === undefined) {
+      copy.textContent = 'Select it to copy';
+      return;
+    }
+    void clipboard.writeText(command).then(
+      () => {
+        copy.textContent = 'Copied';
+      },
+      () => {
+        copy.textContent = 'Select it to copy';
+      },
+    );
+  });
+  line.append(el(doc, 'pre', '', command), copy);
+  return line;
 }
 
 /** Shows or hides an element. */

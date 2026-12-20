@@ -1,4 +1,4 @@
-// D5 · The coding team, on the studio (docs/plans/coding-team.md R31, A31): docs/patterns/d05-coding-team.md's
+// D5 · The coding team, on the studio (docs/plans/archive/coding-team.md R31, A31): docs/patterns/d05-coding-team.md's
 // commands run exactly as the page gives them, through ./asha on the real daemon, colima and the coding ladder's rung —
 // its set-up line, `./asha --set-folder team=coding_team path=…`, given the fresh demo repository this file makes (R28),
 // then its run-command block's launch and its one task. The plan named tests/studio/d04-coding-team.studio.test.ts;

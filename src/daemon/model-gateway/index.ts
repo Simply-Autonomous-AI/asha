@@ -29,7 +29,7 @@ import { SOUND_MAX_BYTES, wavProblem } from './wav.js';
  * `prompt_progress` chunk counts — must come within the queue bound of sending the request (the call waiting for a
  * slot and its prompt), and every later chunk within the idle bound of the one before. The rule, over every recorded
  * measurement: three times the largest value of its kind, rounded up to a whole second (the owner, 2026-11-18,
- * docs/plans/film-crew.md decision 86: "Just add 2x-3x buffer on top of whatever is observed, for agent timeouts.";
+ * docs/plans/archive/film-crew.md decision 86: "Just add 2x-3x buffer on top of whatever is observed, for agent timeouts.";
  * twice it, model-streaming amendment 8, until then). The idle bound's largest gap is the plan reviewer's capture 5
  * (11 s, other servers sharing the GPU; stated in the plan, no committed record, kept because it only widens the bound);
  * A9's two runs saw 5,531 and 5,411 ms (evals/probes/model-streaming-2026-09-29/measure.json). The queue bound's largest
@@ -48,7 +48,7 @@ export type ModelDelta =
   | { readonly part: 'tool_args'; readonly index: number; readonly name: string; readonly text: string };
 
 /**
- * What `AgentSupervisor.chatCall` tells its caller of one call, in order (docs/plans/openai-compatible-endpoint.md
+ * What `AgentSupervisor.chatCall` tells its caller of one call, in order (docs/plans/archive/openai-compatible-endpoint.md
  * R20): `begin` once every check has passed and before the model call begins; `progress` for each prompt-reading
  * progress chunk; and each piece of output as it is parsed.
  */
@@ -74,9 +74,9 @@ export interface ChatCompletionProps {
    */
   readonly toolParameters?: 'flat';
   readonly request: ChatRequest;
-  /** Whether the model's catalogue entry pins an `mmproj` (docs/plans/nonneural-3d-modeler.md R9, R10): images need one. */
+  /** Whether the model's catalogue entry pins an `mmproj` (docs/plans/archive/nonneural-3d-modeler.md R9, R10): images need one. */
   readonly hasMmproj: boolean;
-  /** Whether the model's catalogue entry names `serve.audio` (docs/plans/film-crew.md R35): sounds need it. */
+  /** Whether the model's catalogue entry names `serve.audio` (docs/plans/archive/film-crew.md R35): sounds need it. */
   readonly hasAudio: boolean;
   /**
    * One channel file as a tar stream, the channel space's own read (`readForPlugin`, under the channel's lock):
@@ -103,13 +103,13 @@ export interface ChatCompletionProps {
   readonly onDelta?: (delta: ModelDelta) => void;
   /**
    * Called once for each `prompt_progress` chunk, in stream order with `onDelta`'s pieces: the model is reading the
-   * prompt. The OpenAI-compatible route writes a keep-alive for it (docs/plans/openai-compatible-endpoint.md R20). A
+   * prompt. The OpenAI-compatible route writes a keep-alive for it (docs/plans/archive/openai-compatible-endpoint.md R20). A
    * throw from it is a harness defect, as `onDelta`'s is. Absent: nothing is told, and the result is the same.
    */
   readonly onProgress?: () => void;
   /**
    * Called once with the stream's `finish_reason` when, and only when, the answer is ok: what the OpenAI-compatible
-   * route answers as its `finish_reason` (docs/plans/openai-compatible-endpoint.md R12). A callback, not a field of
+   * route answers as its `finish_reason` (docs/plans/archive/openai-compatible-endpoint.md R12). A callback, not a field of
    * ChatCompletion, so that type, and the `model.chat` record spread from its stats, stay as they are. Absent: nobody
    * is told.
    */
@@ -134,7 +134,7 @@ export interface ChatCompletionProps {
   /** The entry's own bound between chunks, in place of CHAT_IDLE_BOUND_MS (R25). Default CHAT_IDLE_BOUND_MS. */
   readonly idleBoundMs?: number;
   /**
-   * A run model's measurement call (docs/plans/model-training-team.md R37): its server parses no tool call
+   * A run model's measurement call (docs/plans/archive/model-training-team.md R37): its server parses no tool call
    * (`--skip-chat-parsing`), so its reply is text alone, never interpreted here, and a chunk carrying a tool-call
    * fragment makes the stream unusable, `bad_response`. Absent: a chat model's call, as before.
    */
@@ -605,7 +605,7 @@ function bodyReadFailed(
 /** A refusal's stats: nothing streamed (the chat's own, agents/index.ts, is not exported from there). */
 const NO_STATS: ChatStats = { ttfcMs: null, chunks: 0, promptTokens: null, completionTokens: null, cachedTokens: null };
 
-/** The most bytes of one image (docs/plans/nonneural-3d-modeler.md R10): a 512×512 PNG preview is under 300,000. */
+/** The most bytes of one image (docs/plans/archive/nonneural-3d-modeler.md R10): a 512×512 PNG preview is under 300,000. */
 const IMAGE_MAX_BYTES = 1_000_000;
 /** A PNG's magic (89 50 4E 47) and a JPEG's (FF D8 FF): the only image formats the gateway embeds (R10). */
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -650,7 +650,7 @@ const SOUND: MediaKind = {
 };
 
 /**
- * One `images` or `audio` path read from the channel space through the tar reader (docs/plans/nonneural-3d-modeler.md
+ * One `images` or `audio` path read from the channel space through the tar reader (docs/plans/archive/nonneural-3d-modeler.md
  * R10, film-crew R35): the space's own read under its lock — never a link, never outside `/channel`, the path rule and
  * the entry rules seeing to that — then the entry a regular file of at most `kind.maxBytes` whose bytes `kind` admits.
  * Every refusal is a MediaInvalid, naming the path and the rule.
@@ -744,7 +744,7 @@ async function audioParts(
 
 /**
  * A request carrying what its model cannot take, refused as data before anything is read: images for a model without
- * an mmproj (docs/plans/nonneural-3d-modeler.md R10), sound for one whose entry has no `serve.audio` (film-crew R35).
+ * an mmproj (docs/plans/archive/nonneural-3d-modeler.md R10), sound for one whose entry has no `serve.audio` (film-crew R35).
  */
 function mediaUnsupported(props: ChatCompletionProps): ChatCompletion | undefined {
   const { images, audio } = props.request;
@@ -753,7 +753,7 @@ function mediaUnsupported(props: ChatCompletionProps): ChatCompletion | undefine
       response: {
         ok: false,
         reason: 'images_unsupported',
-        detail: `the request carries ${String(images.length)} image(s), and ${props.endpoint.model}'s catalogue entry pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
+        detail: `the request carries ${String(images.length)} image(s), and ${props.endpoint.model}'s catalogue entry pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)`,
       },
       stats: NO_STATS,
     };
@@ -762,7 +762,7 @@ function mediaUnsupported(props: ChatCompletionProps): ChatCompletion | undefine
       response: {
         ok: false,
         reason: 'audio_unsupported',
-        detail: `the request carries ${String(audio.length)} sound(s), and ${props.endpoint.model}'s catalogue entry has no serve.audio (docs/plans/film-crew.md R35)`,
+        detail: `the request carries ${String(audio.length)} sound(s), and ${props.endpoint.model}'s catalogue entry has no serve.audio (docs/plans/archive/film-crew.md R35)`,
       },
       stats: NO_STATS,
     };
@@ -808,7 +808,7 @@ function flatTool(tool: ToolDefinition): ToolDefinition {
 }
 
 /**
- * Parameters whose root is `{anyOf: [object variants]}` (a recipe's `answerSchema`, docs/plans/image-generation.md R34)
+ * Parameters whose root is `{anyOf: [object variants]}` (a recipe's `answerSchema`, docs/plans/archive/image-generation.md R34)
  * as one object: every variant's properties in the order first named, a property the variants give alike kept as it
  * is, one they give with different `enum`s and nothing else different given their union, any other difference an
  * `anyOf` of its distinct schemas; `required` the properties every variant requires. llama.cpp builds the grammar of a

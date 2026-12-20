@@ -1,4 +1,4 @@
-// A TeamPack Python environment's lock and licences in the tree (docs/plans/nonneural-3d-modeler.md R8; A4): every
+// A TeamPack Python environment's lock and licences in the tree (docs/plans/archive/nonneural-3d-modeler.md R8; A4): every
 // `modules/<pack>/python/<env>/` and every repository-level `python/<env>/` has a lock whose every distribution
 // carries `--hash=sha256:`, and a licences.json naming every distribution of the lock with a licence id on the
 // owner's list — the four OpenCascade-based distributions refused by name. Each refusal is proven on a synthetic

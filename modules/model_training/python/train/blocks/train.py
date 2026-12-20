@@ -1,4 +1,4 @@
-# The `train` block (docs/plans/model-training-team.md R13, R16, R3b; its build notes "The blocks" and "The vocabulary of
+# The `train` block (docs/plans/archive/model-training-team.md R13, R16, R3b; its build notes "The blocks" and "The vocabulary of
 # a change"; Answered 46, 63): one LoRA adapter trained on a training-set version by a recipe, with mlx-lm 0.29.1's own
 # trainer in this process. Made from the Pico V3 pipeline's `train/lora.py` at its snapshot commit 41155a00, as the Pico
 # V3 tools at their commit 5b885f55 carry it (vendor/pico-v2/v2pipeline/train/, Apache-2.0): its rendering of a row

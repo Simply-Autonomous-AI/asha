@@ -88,7 +88,9 @@ import {
   type Engine,
 } from './definitions/index.js';
 import { listDemos } from './demos/index.js';
-import { ChannelFileSpaces, downloadBoundMs, type DiskReading } from './files/index.js';
+import { diskFree } from './cloud/spool.js';
+import { HeldUploads } from './files/held.js';
+import { ChannelFileSpaces, downloadBoundMs, type DiskReading, type OwnSecret } from './files/index.js';
 import { SavedDownloads } from './files/saved.js';
 import { runInstall, stopInstall, type FetchNetworks } from './workspace/install.js';
 import { InstallRoute } from './workspace/route.js';
@@ -115,16 +117,18 @@ import {
   type ProcessLauncher,
 } from './process/index.js';
 import { writePrivateFile, writePrivateFileSync } from './private-file/index.js';
-import { RefusalLog, type Schedule } from './refusal-log/index.js';
+import { RefusalLog, timerSchedule, type Schedule } from './refusal-log/index.js';
 import { PortalErrorLog, PortalFileMissing, PortalFiles, type PortalFolders } from './portal/index.js';
-import { createDaemonServer, streamTeamLaunch } from './server.js';
+import { bringHeldPrompt, createDaemonServer, postHeldPrompt, streamTeamLaunch, type HeldRequest } from './server.js';
 import { Telemetry, recordAndCount } from './telemetry/index.js';
 import { installedTeamMembers, listWorkflows } from './workflows/index.js';
 import {
   appendOpen,
   createModuleServices,
   loadInstalledModules,
+  formsWhenChanged,
   realSetTimer,
+  redact,
   type ModuleHost,
 } from './modules/index.js';
 import { ensureTreeModules, isHostPack } from './modules/auto-install.js';
@@ -136,8 +140,21 @@ import { installCommand, treeModuleIds } from './modules/install-command.js';
 import { interpreterPresent, packRuntime } from './modules/pack-runtime.js';
 import { loadCheckedPackRoots, packReader, withoutRefused, type PackRoot } from './definitions/packs.js';
 import { AppsServer, appsFolders } from './apps/index.js';
-import { AppRuns, rosterOf } from './apps/run.js';
-import { channelHistory } from './cloud/channel-settings.js';
+import { AppRuns, appChannel, memberHandles, rosterOf, teamRuns } from './apps/run.js';
+import { ModuleSetup } from './apps/module-setup.js';
+import { forgetThreadIn } from './apps/forget-thread.js';
+import { HeldPrompts } from './apps/held.js';
+import { webAccessChanged, webInputOn } from './apps/session-rules.js';
+import { LicenceOffers } from './apps/key-routes.js';
+import { ApiCalls } from './apps/api-calls.js';
+import { ApiStreams } from './apps/api-streams.js';
+import { Sends } from './apps/sends.js';
+import { AppKeys } from './apps/keys.js';
+import { KeyView } from './apps/key-view.js';
+import { SessionKeys } from './apps/session-keys.js';
+import { DirectProofs } from './apps/direct-proof.js';
+import { SessionWrites } from './apps/session-writes.js';
+import { channelHistory, type WebAccess } from './cloud/channel-settings.js';
 import type { InstalledModule } from './modules/images.js';
 import { FileSecretStore, SecretValuesNow } from './secrets/index.js';
 import { StateStore, identityKey, nodeStateFs, type AgentIdentity, type StateFs } from './state/index.js';
@@ -160,6 +177,13 @@ import {
 } from './transcripts/index.js';
 
 export interface DaemonDependencies {
+  /**
+   * The relay's credential (docs/plans/chat.md, design 5.5, R4), for a test that speaks as the relay: the one caller that
+   * may name a person other than this Mac's login, which a composed daemon's test cannot be given otherwise, the
+   * credential being made at each start and written nowhere. Absent, as `asha --server`'s own are, the daemon makes a
+   * fresh one of 256 bits.
+   */
+  readonly relayCredential?: string;
   readonly runtime: ContainerRuntime;
   readonly modelServer: ModelServer;
   readonly store: ModelStore;
@@ -171,7 +195,7 @@ export interface DaemonDependencies {
    */
   readonly vendor?: VendorStaging;
   /**
-   * The colima VM's memory and CPUs, read each call (docs/plans/nonneural-3d-modeler.md R6) from a VM that is running:
+   * The colima VM's memory and CPUs, read each call (docs/plans/archive/nonneural-3d-modeler.md R6) from a VM that is running:
    * the daemon asks through {@link vmResourcesWhenRunning}, which ensures the runtime running first and keeps the
    * first read that succeeds for the daemon's life (host-pack-auto-install R15).
    */
@@ -247,14 +271,14 @@ export interface DaemonDependencies {
    */
   readonly interpreterPresent?: (path: string) => Promise<boolean>;
   /**
-   * What a channel's `space` answer says of colima's data disk (docs/plans/film-crew.md R32, decision 63): the space
+   * What a channel's `space` answer says of colima's data disk (docs/plans/archive/film-crew.md R32, decision 63): the space
    * listing's own figures unless a test gives its own reading. Production gives none — `productionDependencies` leaves
    * it out and no flag, file or environment variable sets it — so only a composition root a test writes reaches it:
    * the agent suite's test daemon (tests/agents/disk-reading-daemon.ts), which fills the disk for fx-k.
    */
   readonly diskReading?: DiskReading;
   /**
-   * The dataset host R20's search and stage ask (docs/plans/model-training-team.md R20; D307), its origin with no
+   * The dataset host R20's search and stage ask (docs/plans/archive/model-training-team.md R20; D307), its origin with no
    * trailing `/`: `https://huggingface.co` in production, named there; required, so every composition root names its
    * own. Only the agent suite's test daemon (tests/agents/disk-reading-daemon.ts) names another, a loopback host it
    * starts itself (tests/helpers/dataset-host.ts). The model store's host is its own, and stays Hugging Face.
@@ -292,6 +316,8 @@ export interface StartDaemonProps {
   /** Fingerprint of the compiled code this daemon runs. */
   readonly build: string;
   readonly pid: number;
+  /** What started it, when no command did: `launchd:<label>`, from ASHA_SUPERVISOR (docs/plans/archive/persistent-macos.md R11). */
+  readonly startedBy?: string;
   readonly logger: Logger;
   readonly dependencies: DaemonDependencies;
   readonly heartbeatMs: number;
@@ -685,7 +711,7 @@ async function stillPersists(definitions: Definitions, identity: AgentIdentity):
 }
 
 /**
- * The installed modules and the pack roots (extension-modules R3; docs/plans/nonneural-3d-modeler.md R3): only manifests are
+ * The installed modules and the pack roots (extension-modules R3; docs/plans/archive/nonneural-3d-modeler.md R3): only manifests are
  * read, a failure fails the start logged, and the caller releases the daemon's lock.
  */
 async function loadModulesAndPacks(
@@ -765,6 +791,16 @@ function treePackActsInstalled(manifest: ModuleManifest): boolean {
   return manifest.kind === 'TeamPack' && !isHostPack(manifest);
 }
 
+/** What started the daemon, when no command did, as the server takes it and as daemon.started says it; nothing else. */
+function startedByFields(startedBy: string | undefined): {
+  readonly served: { readonly startedBy?: string };
+  readonly logged: { readonly supervisor?: string };
+} {
+  return startedBy === undefined
+    ? { served: {}, logged: {} }
+    : { served: { startedBy }, logged: { supervisor: startedBy } };
+}
+
 /**
  * Starts the daemon over `props.dependencies` (tests pass fakes; `asha --server` passes {@link productionDependencies}):
  * takes `daemon.lock`; loads the installed modules, the packs and the definitions, then saved state; reclaims what an
@@ -798,6 +834,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // One daemon per home. A second one fails here with LockHeld, loudly.
   const release = await acquirePidLock({ file: paths.daemonLock, pid: props.pid, isAlive, logger });
   const daemonStartedAt = new Date().toISOString();
+  const startedBy = startedByFields(props.startedBy);
   // Installed modules: only their manifests are read, and only when ASHA_HOME/modules/ exists (extension-modules R3,
   // R38). Before the definitions: a pack's team is one of them (3d-modeler R3).
   const { installed, packs, refused, engines, treeIds } = await loadModulesAndPacks(props, paths, release);
@@ -808,20 +845,23 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // The run's id, drawn first: every transcript line names it (docs/plans/archive/inspectable-logs.md R1), and the channel file
   // spaces' volumes do, so no later run reuses a crashed run's volume (agent-files R10). Logged on daemon.started.
   const runId = randomBytes(4).toString('hex');
-  // What no transcript line may hold (R4), filled as each is made: the control credential below, the supervisor's
-  // tokens once it exists; the model-server key from the moment it is made, and every module secret as stored now.
-  const transcriptSecrets: { credential?: string; supervisor?: AgentSupervisor } = {};
+  // What no transcript line may hold (R4), filled as each is made: the control credential and the relay's below, the
+  // supervisor's tokens once it exists; the model-server key from the moment it is made, and every module secret as
+  // stored now.
+  const transcriptSecrets: { credential?: string; relayCredential?: string; supervisor?: AgentSupervisor } = {};
   const moduleSecrets = new SecretValuesNow(paths.secretsDir);
   // The same list guards what Cloud Connect 3's relay sends (the web plan cloud-connect-live-channels, R29).
   const harnessSecrets = (): readonly string[] => {
     const key = dependencies.modelServer.apiKeyMade();
     return [
       ...(transcriptSecrets.credential === undefined ? [] : [transcriptSecrets.credential]),
+      ...(transcriptSecrets.relayCredential === undefined ? [] : [transcriptSecrets.relayCredential]),
       ...(key === undefined ? [] : [key]),
       ...(transcriptSecrets.supervisor?.issuedTokens() ?? []),
       ...moduleSecrets.values(),
     ];
   };
+  const harnessForms = formsWhenChanged(harnessSecrets);
   const transcripts = new TranscriptWriter({
     dir: transcriptsDir(paths.logsDir),
     files: nodeTranscriptFiles,
@@ -898,6 +938,49 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // The control credential: 256 bits from the CSPRNG, fresh at every start, before the server exists.
   const credential = randomBytes(32).toString('hex');
   transcriptSecrets.credential = credential;
+  // The relay's own credential (docs/plans/chat.md, design 5.5, R4): 256 bits from the CSPRNG, fresh at every start,
+  // given to the relay alone in place of the control credential and written nowhere, so the daemon tells the relay's
+  // requests from the command line's. A test of the composed daemon that needs a second person gives one in its
+  // dependencies, to speak as the relay (the one caller that may name a person other than this Mac's login); production
+  // gives none (chat step 12a).
+  const relayCredential = props.dependencies.relayCredential ?? randomBytes(32).toString('hex');
+  transcriptSecrets.relayCredential = relayCredential;
+  // The application keys (docs/plans/chat.md R3), in memory only, so they end with the daemon. The clock is the wall
+  // clock, which counts on while the Mac sleeps and its timers do not; the timers are `schedule`'s, which keep no
+  // process alive (timerSchedule), so a key's 12 hours never hold a stopped daemon's exit. A listener's failure is
+  // logged, with nothing of a key or a code, and never thrown at the key store.
+  const appKeys = new AppKeys({
+    now: () => Date.now(),
+    random: (bytes) => randomBytes(bytes),
+    setTimer: (ms, run) => props.schedule(run, ms),
+    onError: (error) => {
+      try {
+        logger.error('apps.key_listener_failed', { error });
+      } catch {
+        // Already said: the log echoed the record on stderr with `unwritten`, why its file could not take it (log.ts).
+      }
+    },
+  });
+  // `channels` exists only once `new Channels` runs, below: what is called while the daemon runs reads it through this box.
+  const channelsBox: { current?: Channels } = {};
+  // The calls to the agents that serve an application's API, and each one's document (docs/plans/chat.md, step 7): in
+  // memory only, so they end with the daemon. The wall clock and the process-free timers, as the keys'; the random source
+  // is the call ids' (128 bits each, never reused).
+  const apiCalls = new ApiCalls({
+    now: () => Date.now(),
+    random: (bytes) => randomBytes(bytes),
+    setTimer: (ms, run) => props.schedule(run, ms),
+    // Whether an application's team still has members on its channel, online or suspended for a restart: a call made while
+    // its API member is away is told to try again only then. `channels` exists only once `new Channels` runs, below.
+    teamRuns: (slug) => teamRuns(present(channelsBox.current, 'channels'), slug),
+    // Which handles of an application's API member are on its channel now, online or suspended (R35): the membership, not
+    // the streams, says which agent may serve the API.
+    memberHandles: (slug, member) => memberHandles(present(channelsBox.current, 'channels'), slug, member),
+    logger,
+  });
+  // The streams of those calls (step 8): what waits for a slow page is bounded here, and nothing of a stream is kept past
+  // its end. The registry above holds each stream's id and its place in the counts, so the daemon's stop ends them too.
+  const apiStreams = new ApiStreams({ calls: apiCalls, logger });
   const refusals = new RefusalLog({ logger, schedule: props.schedule, windowMs: 1_000 });
   // Traces (docs/plans/archive/otel-traces.md): the day's file, retention at startup; the daemon's own spans go to the same file.
   const traces = new TraceFileWriter({
@@ -915,7 +998,6 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // Each online agent's telemetry for the portal (R10), from the daemon's own spans as they are written. `channels`
   // exists only once `new Channels` runs, below: these two callbacks are called only once the daemon is running, so
   // they read it through this box rather than needing it before it exists.
-  const channelsBox: { current?: Channels } = {};
   const telemetry = new Telemetry({
     isMember: (channel, handle) =>
       present(channelsBox.current, 'channels').existing(channel)?.isMember(handle) === true,
@@ -935,6 +1017,8 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // `supervisor` exists only once `new AgentSupervisor` runs, well below: this callback is called only once the
   // daemon is running, so it reads it through this box rather than needing it before it exists.
   const supervisorBox: { current?: AgentSupervisor } = {};
+  // The prompts held for a team to start, which an erase of a thread asks to forget (R61): composed once the supervisor is.
+  const heldBox: { current?: HeldPrompts<HeldRequest> } = {};
   const channels = new Channels({
     logger,
     clock: () => new Date(),
@@ -955,6 +1039,15 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     if (portBox.current === undefined) throw new Error('daemon port requested before the server is listening');
     return portBox.current;
   };
+  // asha's own two secrets, refused in any upload (docs/plans/archive/portal.md R8b): the control credential, and this run's
+  // model-server key from the moment it is made. No other copy of either is made.
+  const ownSecrets = (): OwnSecret[] => {
+    const key = dependencies.modelServer.apiKeyMade();
+    return [
+      { which: 'control credential', value: credential },
+      ...(key === undefined ? [] : [{ which: 'model-server key', value: key }]),
+    ];
+  };
   // The channel file spaces (docs/plans/archive/agent-files.md), named by the run's id (above), so a volume's name says which run made it.
   const files = new ChannelFileSpaces({
     runtime: dependencies.runtime,
@@ -964,17 +1057,19 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     clock: () => new Date(),
     // The disk's figures as a test reads them (decision 63); production gives none, and the listing's own stand.
     diskReading: dependencies.diskReading,
-    // asha's own two secrets, refused in any upload (docs/plans/archive/portal.md R8b): the control credential, and this run's
-    // model-server key from the moment it is made. No other copy of either is made.
-    ownSecrets: () => {
-      const key = dependencies.modelServer.apiKeyMade();
-      return [
-        { which: 'control credential', value: credential },
-        ...(key === undefined ? [] : [{ which: 'model-server key', value: key }]),
-      ];
-    },
+    ownSecrets,
   });
-  // A pack that ships in the tree acts as installed for grants and calls (docs/plans/nonneural-3d-modeler.md R3, the owner's
+  // The files people sent that wait for a message (docs/plans/archive/applications.md R81a): on the host, whoever is on a channel.
+  const uploads = new HeldUploads({
+    dir: paths.uploadsDir,
+    logger,
+    clock: () => new Date(),
+    randomHex: (bytes) => randomBytes(bytes).toString('hex'),
+    ownSecrets,
+    free: diskFree,
+  });
+  await uploads.start();
+  // A pack that ships in the tree acts as installed for grants and calls (docs/plans/archive/nonneural-3d-modeler.md R3, the owner's
   // answer 7: the first packs are built in): an installed copy of the same id — the one --install-module staged,
   // with its images and venvs — shadows the tree's. A pack with a `host` environment never does: the boot's second
   // stage installs it, and a launch granting its tool waits for that stage (host-pack-auto-install R3), refused only
@@ -985,7 +1080,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   for (const pack of packs)
     if (treePackActsInstalled(pack.manifest) && !installed.has(pack.id))
       moduleSources.set(pack.id, { manifest: pack.manifest, dir: pack.dir });
-  // The boot's tree-module ensure (docs/plans/boot-module-ensure.md): the start installs the repository's own
+  // The boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md): the start installs the repository's own
   // modules itself, after daemon.json is written (R1 — the start's consumers keep their bounds: the eval's 30 s
   // wait, the auto-start's 20 s server poll), a launch waits for it before its module checks (R2), and its result
   // is adopted into `moduleSources` in place once it settles (R3). Under this daemon's own daemon.lock, so no CLI
@@ -999,9 +1094,9 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   // only when its recipe grants a host pack's tool. Each module fails on its own (R1 there): its failure is kept for
   // the launch that is then refused (R5 there). The whole ensure is activity to the lifetime (R4 there), never a stop.
   const hostPackIds = new Set(packs.filter((pack) => isHostPack(pack.manifest)).map((pack) => pack.id));
-  // docs/plans/image-generation.md R6: the memory a laddered host environment's rungs could have here beside the pack's
+  // docs/plans/archive/image-generation.md R6: the memory a laddered host environment's rungs could have here beside the pack's
   // own team — what its install downloads, its currency check requires, its server is given and its launch offers.
-  // The colima VM's memory and CPUs, read once per daemon start (docs/plans/nonneural-3d-modeler.md R6), colima ensured
+  // The colima VM's memory and CPUs, read once per daemon start (docs/plans/archive/nonneural-3d-modeler.md R6), colima ensured
   // running first through the runtime's own ensureRunning, which a launch's ensureReady is serialized with — so the
   // boot's host install, its currency check and a launch's memory rule each read a running VM, and colima starts once
   // (host-pack-auto-install R15: on the studio, 2026-11-05, the host stage read it while colima was stopped).
@@ -1168,7 +1263,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   const identify = psIdentity(dependencies.commandRunner);
   const startedAtOf = startTimes(dependencies.commandRunner);
   dependencies.modelServer.admitWith({ admit: (request) => scheduler.admit(request), startedAtOf });
-  // The host executor's servers (docs/plans/nonneural-3d-modeler.md R7): one per `host` environment, started on its first call,
+  // The host executor's servers (docs/plans/archive/nonneural-3d-modeler.md R7): one per `host` environment, started on its first call,
   // by a launcher that passes on none of the daemon's environment — the server gets exactly its three variables.
   const pythonServers = new PythonServer({
     launcher: dependencies.hostLauncher,
@@ -1254,8 +1349,8 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       const lockText = await readFile(join(plugin.dir, env.lock), 'utf8');
       const sha256 = createHash('sha256').update(lockText).digest('hex');
       // The models a `--model` names: the pack's catalogue entries whose `serve.env` is this
-      // environment (docs/plans/nonneural-3d-modeler.md R7, step 8) — a laddered one's fitting rungs' only, as its
-      // install downloaded and its bundle admits (docs/plans/image-generation.md R6) — then those the environment
+      // environment (docs/plans/archive/nonneural-3d-modeler.md R7, step 8) — a laddered one's fitting rungs' only, as its
+      // install downloaded and its bundle admits (docs/plans/archive/image-generation.md R6) — then those the environment
       // declares (model-training-team Answered 93), each verified into the cache first.
       const models: { id: string; folder: string }[] = [];
       for (const parsed of await servedHostEntries(
@@ -1361,6 +1456,9 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     tracer,
     clock: () => new Date(),
     state,
+    // R192: a tool call's summary is made with every secret of the daemon taken out, in every form it takes escaped, the
+    // secrets read at each call and their forms made again only when they change (security review 3).
+    redacted: (text) => redact(text, harnessForms()),
     daemonStartedAt,
     files,
     modules,
@@ -1375,6 +1473,10 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       supervisorEngines.engines,
     ),
     transcript: transcripts,
+    // chat step 11, R55: an agent's erase of a thread asks whose API calls it holds.
+    apiUsers: (token) => apiCalls.usersOf(token),
+    // chat step 11, R61, R64: and has the applications forget the prompts not sent of that thread, not the sends it remembers by key.
+    forgetThread: forgetThreadIn(() => present(heldBox.current, 'the held prompts')),
     folders: repo.folders,
     // A data folder team's launch (model-training-team R21): its folder checked again, run/ made, one run at a time.
     dataFolders: new DataFolderGate({ ashaHome, home: homedir(), locks: new FolderLocks() }),
@@ -1445,6 +1547,11 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
           remove: () => rm(paths.daemonFile, { force: true }),
           setStopping: () => {
             stopping = true;
+            uploads.stop();
+            // Every prompt held for a team to start is told `stopped`, and no further one is taken (chat step 10, R49).
+            held.stop();
+            // Every call in flight is answered 503 `not_running` and cancelled at its agent, and no further one is taken.
+            apiCalls.stop();
           },
         }),
       removeDaemonFile: () => removeOwnDaemonFile(paths.daemonFile, props.pid),
@@ -1499,7 +1606,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
   };
   const running = supervisor;
   const onlineChannels = channels;
-  // The applications (docs/plans/applications.md, Version 1, R56): read once, here, from this tree; one whose files do
+  // The applications (docs/plans/archive/applications.md, Version 1, R56): read once, here, from this tree; one whose files do
   // not agree is logged and not served, and a tree built without the apps step serves none. Neither stops the start.
   const apps = await AppsServer.load({ folders: appsFolders(props.root), logger });
   const appTeamMembers = installedTeamMembers({
@@ -1523,10 +1630,126 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     online: (channel) => running.list().filter((agent) => agent.channel === channel),
     history: (channel) => channelHistory(appTranscripts, channel),
     launch: async (team, channel, write) => {
-      await streamTeamLaunch({ supervisor: running, logger }, onlineChannels.get(channel), team, write, {});
+      await streamTeamLaunch({ supervisor: running, logger, apiCalls }, onlineChannels.get(channel), team, write, {});
     },
+    // Why nothing may launch onto the channel now: the channel's stop in progress, or the daemon's own (chat step 10, R49).
+    stopping: (channel) => running.stoppingReason(channel),
     version: props.version,
     build: props.build,
+  });
+  // An application's optional modules, set up from its page (docs/plans/chat.md, "Capabilities"): the key stored by
+  // the store's own writer, the caps by the meter's, and the test made through the module as an agent's call is.
+  const moduleSetup = new ModuleSetup({
+    manifest: (id) => modules.installed.get(id)?.manifest,
+    optionalOf: async (slug) => {
+      const app = apps.list().find((each) => each.application.slug === slug);
+      if (app === undefined) return [];
+      const teams = await Promise.all(app.application.teams.map((team) => definitions.team(team)));
+      return [
+        ...new Set(teams.flatMap((team) => team.members.flatMap((member) => member.recipe.optionalModules ?? []))),
+      ];
+    },
+    secretNames: (id) => modules.secrets.names(id),
+    storeSecret: (id, name, value) => modules.secrets.set(id, name, value),
+    meterState: (id) => modules.meter.state(id),
+    caps: (id) => modules.meter.caps(id),
+    spent: (id) => {
+      const status = modules.meter.status(id);
+      return status === undefined ? undefined : { day: status.day, month: status.month };
+    },
+    enable: (id, caps) => running.enableModule(id, caps),
+    launchedWithout: (slug, id) => running.launchedWithout(appChannel(slug), id),
+    call: (id, tool, args) => running.moduleSetupCall(id, tool, args),
+    now: () => Date.now(),
+    log: (event, fields) => {
+      logger.info(event, fields);
+    },
+  });
+  // The prompts held for an application's team to start (chat step 10, R45 to R50): the start is `appRuns`'s, so a prompt
+  // joins a start in flight; the post and the copy of a file are the server's, which owns the conversation's wire form.
+  const held = new HeldPrompts<HeldRequest>({
+    start: async (slug, write) => {
+      await appRuns.start(
+        present(
+          apps.list().find((app) => app.application.slug === slug),
+          `the application ${slug} a prompt names`,
+        ),
+        write,
+      );
+    },
+    bring: (slug, prompt) => bringHeldPrompt({ channels, files, uploads, logger }, slug, prompt),
+    post: (slug, prompt, run) => postHeldPrompt({ channels, logger }, slug, prompt, run),
+    now: () => Date.now(),
+    schedule: props.schedule,
+    logger,
+    // A website prompt that comes after the input went is never held (R237); accessBox is the relay's last verdict.
+    webInput: () => webInputOn(accessBox.current),
+  });
+  heldBox.current = held;
+  // This Mac's account as a user id: the user of an opening code asked for without one, and the relay's binding default.
+  const loginUser = loginNameToUserId(userInfo().username);
+  // The keys of signed-in website sessions (chat part 2, T6, T7), in memory only, held apart from the local keys, on the
+  // same clock, randomness and timers; a key is made only for an application that declares an API (R116, O10), and
+  // its user is worked out from the session's binding against this Mac's account (R131).
+  const sessionKeys = new SessionKeys({
+    now: () => Date.now(),
+    random: (bytes) => randomBytes(bytes),
+    setTimer: (ms, run) => props.schedule(run, ms),
+    onError: (error) => {
+      try {
+        logger.error('apps.key_listener_failed', { error });
+      } catch {
+        // Already said: the log echoed the record on stderr with `unwritten`, why its file could not take it (log.ts).
+      }
+    },
+    hasApi: (slug) => apps.get(slug)?.application.api !== undefined,
+    loginUser,
+  });
+  // One view of both stores (key-view.ts): every key is found there, and every stream and call under one ends with it.
+  const keys = new KeyView(appKeys, sessionKeys);
+  // The proofs of the website sessions (chat part 2, T6, T10; R193), in memory only: the relay's hand-over issues one
+  // with each opening code (T11), and `POST /v1/apps/proof` answers with it. They end as the session's keys do.
+  const directProofs = new DirectProofs({ now: () => Date.now(), random: (bytes) => randomBytes(bytes) });
+  // The website origin of the binding, as the relay last read it (cloud/client.ts `webOrigin`; T11, R183): none until
+  // then and none once unbound, so no request is the website's before the relay has read a binding.
+  const site: { current: string | undefined } = { current: undefined };
+  // The writes in flight under a website session's key, straight to this server or by the relay (T11's fix round, R237):
+  // the website's input or switch going ends each at once, told it may have run.
+  const sessionWrites = new SessionWrites();
+  // The website's access to the applications with an API (chat part 2, T9), as the relay's tick last read it: `off`
+  // until it is read, so no session key reaches anything before then. Its end is the daemon's: at `off` every session
+  // key, opening code and proof ends, and every call and stream under a key with it, the relay's and the page's alike
+  // (T11); at `watch` or `off` the prompts the website held are taken back (R183, R195); a shared person the mint no
+  // longer names loses what they held (R50, R136).
+  const accessBox: { current: WebAccess } = { current: 'off' };
+  const access = {
+    hasApi: (slug: string) => apps.get(slug)?.application.api !== undefined,
+    changed: (next: WebAccess) => {
+      accessBox.current = next;
+      webAccessChanged(next, {
+        writes: (failure) => {
+          sessionWrites.cutAll(failure);
+        },
+        endAll: () => {
+          directProofs.endAll();
+          sessionKeys.endAll();
+        },
+        inputOff: () => {
+          held.inputOff();
+        },
+      });
+    },
+    left: (user: string) => {
+      held.drop(user);
+    },
+  };
+  // The returned files of a channel with no space in this run (files/saved.ts): the downloads' and the deletes', and
+  // whose channel a file is.
+  const savedFiles = new SavedDownloads({
+    state,
+    logger,
+    live: (channel) => files.exists(channel),
+    boundMs: downloadBoundMs,
   });
   const server = createDaemonServer({
     apps,
@@ -1541,20 +1764,48 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     resources: async () => ({ ...scheduler.snapshot(), jobs: viewJobs(await jobStore.all()) }),
     channels,
     files,
-    savedFiles: new SavedDownloads({
-      state,
-      logger,
-      live: (channel) => files.exists(channel),
-      boundMs: downloadBoundMs,
-    }),
+    uploads,
+    savedFiles,
     logger,
     version: props.version,
     build: props.build,
     startedAt: new Date().toISOString(),
+    ...startedBy.served,
     runId,
     pid: props.pid,
     heartbeatMs: props.heartbeatMs,
     credential,
+    relayCredential,
+    appKeys: {
+      openingCode: (slug, user) => appKeys.openingCode(slug, user),
+      trade: (code) => appKeys.trade(code),
+      find: (secret, origin) => keys.find(secret, origin),
+      onEnd: (id, ended) => keys.onEnd(id, ended),
+      end: (id) => {
+        keys.end(id);
+      },
+    },
+    // The website's access and origin as a session key's rules read them (chat part 2, T7): the access as the relay's
+    // tick gave it (T9, `accessBox`), read through `webAccessOf` there; the origin as the relay last read the binding
+    // (T11, `site`), the one origin a page key is tied to.
+    webAccess: () => accessBox.current,
+    webOrigin: () => site.current,
+    // The website's direct path (chat part 2, T10, R193): a code of a website session traded from the website's origin,
+    // and the proofs of the sessions, which the relay's hand-over issues into (T11).
+    sessionTrade: (code, origin) => sessionKeys.trade(code, origin),
+    sessionWrites,
+    proofs: directProofs,
+    secrets: harnessSecrets,
+    apiCalls,
+    apiStreams,
+    held,
+    // The memory of the pages' sends by their key, one for the daemon's run (chat step 9, R17, R42).
+    sends: new Sends(),
+    licenceOffers: new LicenceOffers(keys),
+    moduleSetup,
+    loginUser,
+    // A returned file's channel: its space's while it is held, else the saved files' of a channel with no space now.
+    fileChannel: async (id) => files.channelOf(id) ?? (await savedFiles.channelOf(id)),
     port: daemonPort,
     agentHostAddress: dependencies.runtime.hostAddress,
     refusals,
@@ -1591,6 +1842,10 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     requestStop: () => void requestStop({ source: 'portal' }),
     stopIdleModels: () => dependencies.modelServer.stopIdle(() => running.modelsInUse()),
     activity: () => lifetime.begin(),
+    now: () => performance.now(),
+    // The slow-request line's own timer, one per request: never the start's `schedule`, whose pending timers are the
+    // lifetime's and the logs' windows, which the stop's tests count (tests/unit/daemon-stop.test.ts).
+    schedule: timerSchedule,
   });
   // The records an earlier daemon of this home left starting or running set interrupted, and a process of theirs still
   // running stopped when its pid, start time and --job id all match (resource-scheduler R26): the lock guarantees no
@@ -1623,8 +1878,9 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
     build: props.build,
     home: paths.home,
     runId,
+    ...startedBy.logged,
   });
-  // The boot's tree-module ensure (docs/plans/boot-module-ensure.md R1), started only now that daemon.json is
+  // The boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md R1), started only now that daemon.json is
   // written: the start's own install of the repository's modules, awaited by launches (R2), never by the boot.
   // Counted as work by the lifetime until both stages settle, which counts as activity (host-pack-auto-install R4).
   const bootEnsured = startBootEnsure(lifetime.begin());
@@ -1666,16 +1922,31 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
           throw error;
         }
       },
-      // Cloud Connect 3: its relay is a client of this daemon's own control API, with the credential, as the portal is.
+      // Cloud Connect 3: its relay is a client of this daemon's own control API, as the portal is, with its own
+      // credential (docs/plans/chat.md R4), never the control credential.
       channels: {
         port: () => port,
-        credential,
+        credential: relayCredential,
         secrets: harnessSecrets,
         consequential: (channel, handle, tool) => supervisor.toolMayBeConsequential(channel, handle, tool),
-        loginUser: loginNameToUserId(userInfo().username),
+        loginUser,
         // The console's live fields (docs/plans/archive/console-live-fields.md R7, R8): a channel's own record of its newest
         // message; one nothing has used yet has had none.
         lastAt: (channel) => channels.existing(channel)?.lastMessageAt() ?? null,
+        // The relay's calls in (docs/plans/chat.md, the Part 2 list S1): a session's relay keys, issued and ended here.
+        // A session's close ends its proofs with its keys and codes, the relay's and the page's at once (S3; T11).
+        sessionKeys: {
+          issue: (binding, slug) => sessionKeys.issue(binding, slug),
+          onEnd: (id, ended) => sessionKeys.onEnd(id, ended),
+          originOf: (secret) => sessionKeys.originOf(secret),
+          endSession: (sid) => {
+            directProofs.endSession(sid);
+            sessionKeys.endSession(sid);
+          },
+        },
+        access,
+        // The direct path's hand-over (T11): its codes and proofs, and the binding's website origin the relay sets.
+        direct: { codes: sessionKeys, proofs: directProofs, site },
       },
       // The console's applications (console-live-fields R1, R2, R4): the modules the daemon holds now, the boot's
       // ensure adopted, and every change of a job's record.
@@ -1813,7 +2084,7 @@ export interface StopDaemonProps {
   readonly runtime: Pick<ContainerRuntime, 'reclaim'>;
   /** Told just before the reclaim, so that its removal of the module containers and the proxy is not their failure. */
   readonly moduleHost: Pick<ModuleHost, 'reclaimBegins'>;
-  /** The host executor's servers (docs/plans/nonneural-3d-modeler.md R7), stopped at the daemon's stop. */
+  /** The host executor's servers (docs/plans/archive/nonneural-3d-modeler.md R7), stopped at the daemon's stop. */
   readonly pythonServers: Pick<PythonServer, 'stopAll'>;
   /** The jobs (resource-scheduler R26): every one stopped at once, ending `interrupted`, before the servers stop. */
   readonly jobs: Pick<JobRunner, 'stopAll'>;
@@ -1850,10 +2121,10 @@ function caughtError(value: unknown, what: string): Error {
 /**
  * The daemon's full stop, in its order (agent-persistence R10 summed it at 86 s against the CLI's 90 s; 85 s since
  * the model servers stop beside the reclaim, 2026-10-02; 2,245 s against the CLI's 2,250 s since film-crew decision 86
- * raised the model-call bound, 2026-11-18): agents first — each persisted one's ack awaited without a signal,
+ * raised the model-call bound, 2026-11-18; 2,247 s since each open page is told first, 2 s at most, 2026-12-11): agents first — each persisted one's ack awaited without a signal,
  * checkpointed, then drained; every other drained with its 2,230 s grace; a persisted channel's board
  * checkpointed once they are — while the server still answers them and the model servers still run (the stop-time
- * race, docs/plans/enterprise-targets.md, F2); then the server; then, at once, the model servers (their 10 s SIGTERM
+ * race, docs/plans/archive/enterprise-targets.md, F2); then the server; then, at once, the model servers (their 10 s SIGTERM
  * grace) beside this home's containers, networks and rules (the reclaim, about 1 s, more with module objects) and the
  * approved calls' wait (R12 (e)). A reclaim that fails still lets the rest stop, then fails the stop.
  */

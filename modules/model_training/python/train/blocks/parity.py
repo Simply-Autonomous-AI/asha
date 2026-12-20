@@ -1,4 +1,4 @@
-# The `parity` block (docs/plans/model-training-team.md R10; its build notes "The blocks" and "What is copied from the
+# The `parity` block (docs/plans/archive/model-training-team.md R10; its build notes "The blocks" and "What is copied from the
 # Pico V3 tools"; Answered 46, 91 and 92): the base's empty fuse, made and checked. Made from `fuse_identity.py` of the
 # Pico V3 pipeline (blocks/fusecheck.py, which names its source): an adapter that changes nothing, fused into the base
 # by mlx-lm's own `fuse` command, must give back the base's language model unchanged, by value. The measuring of the

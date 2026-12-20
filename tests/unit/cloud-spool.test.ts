@@ -1,5 +1,5 @@
 // The spool an upload's parts and a read's file are held in while they cross the encrypted session (spool.ts;
-// docs/plans/applications.md R81 and R94 as amended 2026-12-07: no size is refused): a file begun only when the disk
+// docs/plans/archive/applications.md R81 and R94 as amended 2026-12-07: no size is refused): a file begun only when the disk
 // keeps a gigabyte free past it, written in order, read at any place, streamed whole, private to the user, removed by
 // its discard, and every file of an earlier run removed by the sweep.
 

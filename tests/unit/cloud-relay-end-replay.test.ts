@@ -16,6 +16,7 @@ import type { SocketLike } from '../../src/daemon/cloud/relay-socket.js';
 import { Relay } from '../../src/daemon/cloud/relay.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { taken } from '../helpers/publish-taken.js';
 
 const START = Date.parse('2026-11-28T12:00:00.000Z');
 const RSA = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -59,7 +60,8 @@ class FakeAppSync implements SocketLike {
     const id = message['id'];
     if (message['type'] === 'connection_init') this.say({ type: 'connection_ack', connectionTimeoutMs: 1e12 });
     if (message['type'] === 'subscribe') this.say({ type: 'subscribe_success', id });
-    if (message['type'] === 'publish') this.say({ type: 'publish_success', id, successful: [], failed: [] });
+    if (message['type'] === 'publish')
+      this.say({ type: 'publish_success', id, successful: taken(message), failed: [] });
   }
   close(): void {
     this.readyState = 3;

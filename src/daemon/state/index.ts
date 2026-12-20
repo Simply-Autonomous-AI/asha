@@ -13,6 +13,7 @@ export {
   parsePending,
   type PendingEntry,
   type PendingKind,
+  type PendingWrite,
 } from './pending.js';
 export {
   ASSET_BOUNDS,

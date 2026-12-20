@@ -131,17 +131,20 @@ One line each; the full text and history are in the linked file.
 - **Docs:** edit `docs/**/*.md`, then `npm run docs`; never edit a rendered
   `.html`. Sections, contract, guard and generated pages:
   [rules/docs.md](rules/docs.md).
-- **The renderer and stylesheet are pinned:** `tools/docs/render.mts` sha256 `d0e24be3332fbba79f852650a3edf05d3075872887fb7c8c8a6eacbfea11f5d5` and `docs/assets/docs.css` sha256 `8893ea720d173dc2f3a31459a36b47652902c6d7409a66258c9d38072638f4f4`,
+- **The renderer and stylesheet are pinned:** `tools/docs/render.mts` sha256 `3b5a92c9bcce5386049d3215fb131f9ecbf0121509dd4d4401f3447465aebda9` and `docs/assets/docs.css` sha256 `8893ea720d173dc2f3a31459a36b47652902c6d7409a66258c9d38072638f4f4`,
   checked by the docs guard; a change to either updates its hash here in the
   same change.
 - **Review (§18):** §5 below for code; for any other change, the one-round
   prompt and the checklists in
   [docs/project/workflows.html](./docs/project/workflows.html#review).
-- **What to work on next:** `docs/plans/priorities.md`, one ordered list across
-  harness and web; a plan not on it is parked. `HANDOFF.md` is the runbook for
-  the item in flight.
+- **What to work on next:** the live plans in `docs/plans/index.md`, in its
+  order: one per application and one for the server, each holding only open
+  work; their records, completed work and decisions are in
+  `docs/plans/archive/` (the owner, 2026-12-11). `HANDOFF.md` is the runbook
+  for the item in flight.
 - **Plans (§19):** `docs/plans/index.md`, from
-  `docs/plans/template.md`.
+  `docs/plans/template.md`; new work joins the live plan of its application,
+  or the server's.
 - **Debt (§20):** `docs/plans/debt.md`.
 - **Owner decisions (§4):** records in `decisions/queue.json`, never a list in
   chat, answered in the browser with `npm run decisions`; rules in

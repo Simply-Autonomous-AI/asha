@@ -1,4 +1,5 @@
 {
+  "tests/unit/a2ui-vendor.test.ts": ["."],
   "tests/unit/abort.test.ts": [
     "images",
     "src",
@@ -50,6 +51,14 @@
     "tests/fixtures/engines/analyses/fixture-release.md",
     "tests/fixtures/engines/fixture-release.json"
   ],
+  "tests/unit/agreement-number-types.test.ts": ["src", "tools"],
+  "tests/unit/api-check.test.ts": ["."],
+  "tests/unit/app-chat-colours.test.ts": ["modules/app_chat/static/app.css"],
+  "tests/unit/app-chat-composer.dom.test.ts": ["modules/tavily/module.json", "src/cli/modules.ts"],
+  "tests/unit/app-chat-dom.dom.test.ts": ["modules/app_chat/static/app.css"],
+  "tests/unit/app-chat-page.dom.test.ts": ["modules/app_chat/static/app.css", "tests/fixtures/chat/wire.json"],
+  "tests/unit/app-chat-state.dom.test.ts": ["images/chat/openapi.json", "tests/fixtures/chat/wire.json"],
+  "tests/unit/app-chat-thread.dom.test.ts": ["tests/fixtures/chat/wire.json"],
   "tests/unit/app-image-bar.dom.test.ts": ["modules/app_image_generation/static/app.css"],
   "tests/unit/app-image-board.test.ts": ["modules/app_image_generation/static/app.css"],
   "tests/unit/app-image-home.dom.test.ts": ["modules/app_image_generation/static/app.css"],
@@ -63,14 +72,36 @@
     "portal/logo.svg"
   ],
   "tests/unit/app-kit-stage-tree.dom.test.ts": ["modules/image_generation/team.json"],
-  "tests/unit/apps-guard.test.ts": [
-    "modules",
-    "src/app-kit",
-    "tests/fixtures/apps/guard/banned.ts.txt",
-    "tests/fixtures/apps/guard/imports.ts.txt",
-    "tests/fixtures/apps/guard/style.css.txt"
+  "tests/unit/application-api-quotes.test.ts": [
+    "docs/architecture/application-api.md",
+    "images/suite-app-counter/src/api.ts",
+    "tests/fixtures/apps/counter/src/app.ts"
   ],
-  "tests/unit/apps-manifest-files.test.ts": ["modules/app_image_generation"],
+  "tests/unit/application-facts.test.ts": ["modules", "tests/fixtures/apps/facts-vectors.json"],
+  "tests/unit/application-names-guard.test.ts": ["images", "modules", "src", "tests/fixtures/apps", "tools"],
+  "tests/unit/apps-bundle.test.ts": [
+    "modules/app_image_generation/module.json",
+    "tests/fixtures/apps/facts-vectors.json"
+  ],
+  "tests/unit/apps-direct-proof.test.ts": ["tests/fixtures/cloud/direct-proof-vectors.json"],
+  "tests/unit/apps-fixture-bundle.test.ts": [
+    ".gitignore",
+    "eslint.config.mjs",
+    "harness-images",
+    "images",
+    "modules",
+    "package.json",
+    "src",
+    "teams",
+    "tests/fixtures/apps",
+    "tsconfig.apps-fixtures.json",
+    "tsconfig.apps.json",
+    "tsconfig.build.json",
+    "tsconfig.portal.json"
+  ],
+  "tests/unit/apps-guard.test.ts": ["modules", "src/app-kit", "tests/fixtures/apps"],
+  "tests/unit/apps-manifest-files.test.ts": ["modules"],
+  "tests/unit/apps-module-setup.test.ts": ["modules/tavily/module.json"],
   "tests/unit/apps-run-tree.test.ts": ["modules", "teams/image_generation/team.json"],
   "tests/unit/asha-vm-guard.test.ts": [
     "src",
@@ -106,6 +137,19 @@
   "tests/unit/boot-module-ensure.test.ts": [
     "tests/fixtures/engines/analyses/fixture-release.md",
     "tests/fixtures/engines/fixture-release.json"
+  ],
+  "tests/unit/build-stamp.test.ts": [
+    "asha",
+    "package.json",
+    "tools/agent-packages/build.mts",
+    "tools/apps/bundle.mts",
+    "tools/build-stamp/stamp.mts",
+    "tools/demos/register.mjs",
+    "tools/demos/ts-hooks-register.mjs",
+    "tools/demos/ts-hooks.mjs",
+    "tsconfig.apps.json",
+    "tsconfig.build.json",
+    "tsconfig.portal.json"
   ],
   "tests/unit/building.test.ts": [
     "docs/patterns/p01-delegation.md",
@@ -195,17 +239,117 @@
   "tests/unit/cc3-phone-drill-scripts.test.ts": ["."],
   "tests/unit/cc4-a12-probe-scripts.test.ts": ["."],
   "tests/unit/cc5-share-drill-scripts.test.ts": ["."],
+  "tests/unit/chat-answer.test.ts": ["."],
+  "tests/unit/chat-api.test.ts": ["."],
+  "tests/unit/chat-erase.test.ts": ["."],
+  "tests/unit/chat-eval-decision.test.ts": [
+    "decisions/queue.json",
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "evals/chat/thresholds.json",
+    "modules/chat/chat.json"
+  ],
+  "tests/unit/chat-eval-machine-run.test.ts": [
+    "catalogue/gemma-4-12b-it-q8_0.json",
+    "catalogue/qwen3.8-27b-q4_k_m.json",
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "evals/chat/thresholds.json",
+    "modules/chat/chat.json",
+    "modules/tavily/module.json"
+  ],
+  "tests/unit/chat-eval-machine.test.ts": ["catalogue/gemma-4-12b-it-q8_0.json", "catalogue/no-such-model-q0.json"],
+  "tests/unit/chat-eval-play.test.ts": [
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "modules/chat/chat.json",
+    "modules/tavily/module.json"
+  ],
+  "tests/unit/chat-eval-record-tree.test.ts": [
+    "catalogue/qwen3.8-27b-q4_k_m.json",
+    "evals/chat",
+    "images/chat",
+    "modules/chat/chat.json",
+    "modules/tavily"
+  ],
+  "tests/unit/chat-eval-record.test.ts": [
+    "catalogue/qwen3.8-27b-q4_k_m.json",
+    "evals/chat",
+    "images/chat",
+    "ladders/chat.json",
+    "modules"
+  ],
+  "tests/unit/chat-eval-rescore.test.ts": [
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "evals/chat/thresholds.json",
+    "modules/chat/chat.json"
+  ],
+  "tests/unit/chat-eval-run.test.ts": [
+    "catalogue/gemma-4-12b-it-q8_0.json",
+    "catalogue/qwen3.8-27b-q4_k_m.json",
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "evals/chat/thresholds.json",
+    "modules/chat/chat.json",
+    "modules/tavily/module.json"
+  ],
+  "tests/unit/chat-eval-score.test.ts": [
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "evals/chat/thresholds.json"
+  ],
+  "tests/unit/chat-eval-table.test.ts": [
+    "evals/chat/cases.json",
+    "evals/chat/corpus.json",
+    "evals/chat/thresholds.json",
+    "modules/chat/chat.json"
+  ],
+  "tests/unit/chat-fake-dom-strict.dom.test.ts": ["tests/fixtures/chat", "tests/helpers", "tests/unit"],
+  "tests/unit/chat-image.test.ts": ["."],
+  "tests/unit/chat-not-sent-vectors.dom.test.ts": ["tests/fixtures/app-shell/host-event-vectors.json"],
+  "tests/unit/chat-pack.test.ts": [
+    "catalogue/gemma-4-12b-it-q8_0.json",
+    "catalogue/gpt-oss-120b-mxfp4.json",
+    "catalogue/qwen3.8-27b-q4_k_m.json",
+    "images/chat/Dockerfile",
+    "images/chat/image.json",
+    "images/chat/openapi.json",
+    "ladders/chat.json",
+    "modules",
+    "teams/chat/team.json",
+    "tools/oss/manifest.json"
+  ],
+  "tests/unit/chat-store.test.ts": ["."],
   "tests/unit/chat-thread.dom.test.ts": ["src/portal"],
+  "tests/unit/chat-wire.dom.test.ts": ["tests/fixtures/chat/wire.json"],
+  "tests/unit/chat-world-ladder.test.ts": [
+    "catalogue/gemma-4-12b-it-q8_0.json",
+    "catalogue/qwen3.8-27b-q4_k_m.json",
+    "ladders/chat.json",
+    "modules/chat/chat.json"
+  ],
+  "tests/unit/cli-app-open.test.ts": ["docs/cli/index.md"],
   "tests/unit/cli-cloud-apps.test.ts": ["PRIVACY.md"],
   "tests/unit/cli-folders.test.ts": ["tests/fixtures/ladders"],
   "tests/unit/cli-modules.test.ts": ["."],
   "tests/unit/cli-prompts-process.test.ts": ["."],
+  "tests/unit/cloud-api-frames.test.ts": [
+    "docs/architecture/cloud-relay.md",
+    "tests/fixtures/cloud/relay-channel-vectors.json"
+  ],
   "tests/unit/cloud-app-frames-tree.test.ts": ["modules", "tools/oss/manifest.json"],
   "tests/unit/cloud-app-frames.test.ts": ["modules", "tools/oss/manifest.json"],
   "tests/unit/cloud-app-reads.test.ts": ["tests/fixtures/cloud/app-read-vectors.json"],
   "tests/unit/cloud-artifacts.test.ts": ["tests/fixtures/cloud/app-read-vectors.json"],
   "tests/unit/cloud-channel-frames.test.ts": ["tests/fixtures/cloud/relay-channel-vectors.json"],
   "tests/unit/cloud-channel-relay.test.ts": ["src/daemon/cloud/artifacts.ts"],
+  "tests/unit/cloud-channel-settings.test.ts": [
+    "tests/fixtures/agreement-texts/3/notice.txt",
+    "tests/fixtures/agreement-texts/3/telemetry.txt",
+    "tests/fixtures/agreement-texts/4/notice.txt",
+    "tests/fixtures/agreement-texts/4/telemetry.txt"
+  ],
   "tests/unit/cloud-channels-acceptance.test.ts": ["src/daemon/cloud"],
   "tests/unit/cloud-client.test.ts": ["."],
   "tests/unit/cloud-host-facts.test.ts": ["tests/fixtures/cloud/ioreg-accelerator.txt"],
@@ -218,6 +362,7 @@
   "tests/unit/cloud-relay-receive-bunching.test.ts": ["tests/fixtures/cloud/receive-bunching-vectors.json"],
   "tests/unit/cloud-relay-sessions.test.ts": ["tests/fixtures/cloud/receive-bunching-vectors.json"],
   "tests/unit/cloud-relay.test.ts": ["src/daemon/cloud", "src/daemon/resources"],
+  "tests/unit/cloud-session-user.test.ts": ["src/daemon/cloud"],
   "tests/unit/cloud-signature.test.ts": ["tests/fixtures/cloud/host-signature.json"],
   "tests/unit/cloud-thumbnail.test.ts": ["src/daemon/cloud/thumbnail.ts"],
   "tests/unit/coding-docs.test.ts": [
@@ -526,6 +671,22 @@
     "tests/fixtures/film-crew/replies/script-supervisor/film.input.json",
     "tests/fixtures/film-crew/replies/script-supervisor/film.json"
   ],
+  "tests/unit/film-crew-agent-shot-doctor.test.ts": [
+    "catalogue/qwen3.8-27b-q8_0.json",
+    "evals/film-recovery/cases.json",
+    "images/default-image/image.json",
+    "modules/image_generation/module.json",
+    "modules/suite_video_generation/shot-doctor.json",
+    "modules/video_generation",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-asked-again.input.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-asked-again.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-doubled.input.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-doubled.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-implausible.input.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-implausible.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-reversed.input.json",
+    "tests/fixtures/film-crew/replies/shot-doctor/take-reversed.json"
+  ],
   "tests/unit/film-crew-agent-storyboard-artist.test.ts": [
     "catalogue/qwen3.8-27b-q8_0.json",
     "images/default-image/image.json",
@@ -596,6 +757,7 @@
     "evals/film-continuity/media/p2-composite-c2-close/c2v1f-preview.png",
     "evals/film-continuity/media/p2-composite-c2-close/p1t1v1f1.jpg",
     "evals/film-r11a/cases.json",
+    "evals/film-recovery/cases.json",
     "evals/film-still-check/cases.json",
     "evals/film-still-check/media/l1-base-clean/l1v1b-preview.jpg",
     "evals/film-still-check/media/l1-base-figure/l1v1b-preview.jpg",
@@ -673,6 +835,7 @@
   ],
   "tests/unit/film-crew-imports.test.ts": [
     "images/video-generation-crew/src",
+    "src/agent-sdk/api.ts",
     "src/agent-sdk/blackboard-tools.ts",
     "src/agent-sdk/channel.ts",
     "src/agent-sdk/datasets.ts",
@@ -681,18 +844,22 @@
     "src/agent-sdk/index.ts",
     "src/agent-sdk/jobs.ts",
     "src/agent-sdk/log.ts",
+    "src/agent-sdk/stream-chat.ts",
     "src/agent-sdk/telemetry.ts",
     "src/agent-sdk/tools.ts",
     "src/shared/abort.ts",
     "src/shared/allowance.ts",
+    "src/shared/api-document.ts",
     "src/shared/assert-present.ts",
     "src/shared/files.ts",
     "src/shared/jcs.ts",
     "src/shared/log-record.ts",
     "src/shared/order.ts",
     "src/shared/protocol.ts",
+    "src/shared/shared-user.ts",
     "src/shared/tools.ts",
-    "src/shared/trace-id.ts"
+    "src/shared/trace-id.ts",
+    "src/shared/visible.ts"
   ],
   "tests/unit/film-crew-ladder.test.ts": [
     "docs/film-crew/ladder.md",
@@ -706,56 +873,7 @@
   "tests/unit/film-crew-p2-method-c.test.ts": ["."],
   "tests/unit/film-crew-p2-remake.test.ts": ["."],
   "tests/unit/film-crew-p2-rerun.test.ts": ["evals/probes/film-crew-consistency-2026-11-18/tools/rerun.sh"],
-  "tests/unit/film-crew-packs.test.ts": [
-    "modules/suite_video_generation/casting-director.json",
-    "modules/suite_video_generation/checks/fixture-1.mp4",
-    "modules/suite_video_generation/checks/fixture-10.mp4",
-    "modules/suite_video_generation/checks/fixture-2.mp4",
-    "modules/suite_video_generation/checks/fixture-3.mp4",
-    "modules/suite_video_generation/checks/fixture-4.mp4",
-    "modules/suite_video_generation/checks/fixture-5.mp4",
-    "modules/suite_video_generation/checks/fixture-6.mp4",
-    "modules/suite_video_generation/checks/fixture-7.mp4",
-    "modules/suite_video_generation/checks/fixture-8.mp4",
-    "modules/suite_video_generation/checks/fixture-9.mp4",
-    "modules/suite_video_generation/checks/fixture-f01-preview.png",
-    "modules/suite_video_generation/checks/fixture-f01.png",
-    "modules/suite_video_generation/checks/fixture-f02.png",
-    "modules/suite_video_generation/checks/fixture-f03.png",
-    "modules/suite_video_generation/checks/fixture-f04.png",
-    "modules/suite_video_generation/checks/fixture-f05.png",
-    "modules/suite_video_generation/checks/fixture-f06-preview.png",
-    "modules/suite_video_generation/checks/fixture-f06.png",
-    "modules/suite_video_generation/checks/fixture-film.mp4",
-    "modules/suite_video_generation/checks/fixture-poster.png",
-    "modules/suite_video_generation/checks/fixture-review.json",
-    "modules/suite_video_generation/checks/fixture-sheet.jpg",
-    "modules/suite_video_generation/checks/fixture-still.png",
-    "modules/suite_video_generation/checks/fixture.jpg",
-    "modules/suite_video_generation/checks/fixture.py",
-    "modules/suite_video_generation/checks/other.jpg",
-    "modules/suite_video_generation/cinematographer.json",
-    "modules/suite_video_generation/color-analyzer.json",
-    "modules/suite_video_generation/continuity-reviewer.json",
-    "modules/suite_video_generation/director.json",
-    "modules/suite_video_generation/film-editor.json",
-    "modules/suite_video_generation/make_fixtures.py",
-    "modules/suite_video_generation/module.json",
-    "modules/suite_video_generation/motion-critic.json",
-    "modules/suite_video_generation/producer.json",
-    "modules/suite_video_generation/production-designer.json",
-    "modules/suite_video_generation/python/videofx/licences.json",
-    "modules/suite_video_generation/python/videofx/requirements.lock",
-    "modules/suite_video_generation/script-reviewer-craft.json",
-    "modules/suite_video_generation/script-reviewer-story.json",
-    "modules/suite_video_generation/script-supervisor.json",
-    "modules/suite_video_generation/storyboard-artist.json",
-    "modules/suite_video_generation/storyboard-reviewer.json",
-    "modules/suite_video_generation/structure-analyzer.json",
-    "modules/suite_video_generation/team.json",
-    "modules/suite_video_generation/visual-critic.json",
-    "modules/suite_video_generation/writer.json"
-  ],
+  "tests/unit/film-crew-packs.test.ts": ["modules/suite_video_generation", "modules/video_generation"],
   "tests/unit/film-crew-probe-guard.test.ts": ["."],
   "tests/unit/film-crew-producer.test.ts": [
     "modules/image_generation/module.json",
@@ -794,7 +912,7 @@
   "tests/unit/film-crew-status.test.ts": [
     "docs/film-crew/ladder.md",
     "docs/film-crew/status.md",
-    "docs/plans/film-crew-v2.md",
+    "docs/plans/film-crew.md",
     "evals/film-crew/state/agents",
     "evals/film-crew/state/crew.json",
     "evals/film-crew/state/rungs",
@@ -826,6 +944,7 @@
     "modules/video_generation/module.json"
   ],
   "tests/unit/film-prompts.test.ts": ["evals/probes/film-crew-consistency-2026-11-18/cast.json"],
+  "tests/unit/film-recovery-eval.test.ts": ["evals/film-recovery/cases.json", "evals/film-recovery/still-cases.json"],
   "tests/unit/film-relay.test.ts": [
     "evals/film/films.json",
     "modules/image_generation/module.json",
@@ -854,6 +973,7 @@
   ],
   "tests/unit/gate.test.ts": ["package.json", "tests/agents/patterns/building.json", "tests/studio"],
   "tests/unit/git-helper-bound.test.ts": ["package.json", "tests/helpers"],
+  "tests/unit/held-back.test.ts": ["."],
   "tests/unit/hold-tool.test.ts": [
     "images/default-image/image.json",
     "images/default-image/src/hold.ts",
@@ -873,6 +993,7 @@
   "tests/unit/host-packs-helper.test.ts": ["catalogue/qwen3-8b-q4_k_m.json", "modules", "tools/oss/manifest.json"],
   "tests/unit/host-platform-tree.test.ts": ["docs/plans/debt.md", "tests/unit", "tools/oss/manifest.json"],
   "tests/unit/host-platform.test.ts": ["tests/unit", "tools/oss/manifest.json"],
+  "tests/unit/host-vector-file.test.ts": ["tests/fixtures/app-shell/host-event-vectors.json"],
   "tests/unit/image-analyst-eval.test.ts": ["evals/image-analyst/cases.json"],
   "tests/unit/image-boxes-eval.test.ts": [
     "evals/image-correction/fixtures/b1-preview.png",
@@ -891,6 +1012,15 @@
     "evals/image-correction/fixtures/boxes/probe-qwen-image-edit-2511-lightning-preview.png",
     "evals/image-correction/fixtures/boxes/probe-qwen-image-edit-2511-preview.png",
     "evals/image-correction/fixtures/boxes/probe-redraw-hidream-i1-full-preview.png"
+  ],
+  "tests/unit/image-choice-eval.test.ts": [
+    "evals/image-choice/cases.json",
+    "evals/image-choice/consults.json",
+    "evals/image-choice/writer-draft.json",
+    "modules/image_generation/module.json",
+    "modules/image_generation/writer.json",
+    "modules/suite_draft_image_generation",
+    "modules/suite_image_generation"
   ],
   "tests/unit/image-correction-eval.test.ts": [
     "evals/image-correction/fixtures/b1-preview.png",
@@ -913,11 +1043,12 @@
   ],
   "tests/unit/image-generation-engine.test.ts": ["."],
   "tests/unit/image-generation-pack.test.ts": ["."],
+  "tests/unit/image-includes-release.test.ts": ["."],
   "tests/unit/image-prompts.test.ts": ["images", "recipes", "teams"],
   "tests/unit/image-workspace-plan.test.ts": [
     "THIRD_PARTY_LICENSES.md",
     "docs/plans/archive/coding-agent.md",
-    "docs/plans/coding-team.md",
+    "docs/plans/archive/coding-team.md",
     "images/coding-team-director/image.json",
     "images/coding-team-member/image.json"
   ],
@@ -936,10 +1067,13 @@
     "catalogue/qwen3-vl-8b-instruct-q4_k_m.json"
   ],
   "tests/unit/launch.test.ts": ["recipes/hello-world.json", "recipes/memory.json"],
+  "tests/unit/launcher-checks.test.ts": ["asha", "tools/build-stamp/stamp.mts"],
+  "tests/unit/licence-agreement-lock.test.ts": ["."],
   "tests/unit/licence-agreement-tree.test.ts": ["catalogue", "modules"],
   "tests/unit/licence.test.ts": ["LICENSE", "package.json"],
   "tests/unit/lint-format.test.ts": ["."],
-  "tests/unit/list-space-plan.test.ts": ["docs/plans/film-crew.md"],
+  "tests/unit/list-space-plan.test.ts": ["docs/plans/archive/film-crew.md"],
+  "tests/unit/local-host-vectors.dom.test.ts": ["tests/fixtures/app-shell/host-event-vectors.json"],
   "tests/unit/lockfile.test.ts": ["package-lock.json"],
   "tests/unit/log-privacy-guard.test.ts": ["images", "src"],
   "tests/unit/marker-scan.test.ts": ["."],
@@ -967,12 +1101,17 @@
   "tests/unit/model-ladder.test.ts": [
     "catalogue/deepseek-v4.1-flash-1017-ud-q4_k_xl.json",
     "catalogue/qwen3-embedding-0.6b-q8_0.json",
+    "catalogue/qwen3.8-27b-q4_k_m.json",
     "engines",
+    "evals/chat",
     "evals/coding-team",
+    "images/chat",
     "images/coding-team-director",
     "images/coding-team-member",
     "ladders",
+    "modules/chat/chat.json",
     "modules/coding_team",
+    "modules/tavily",
     "tests/fixtures/ladders"
   ],
   "tests/unit/model-server.test.ts": ["src/daemon/model-server/index.ts"],
@@ -1153,7 +1292,10 @@
   "tests/unit/model-training-wiring.test.ts": ["modules/model_training/bases"],
   "tests/unit/modeler-3d-checks-tree.test.ts": ["."],
   "tests/unit/modeler-3d-checks.test.ts": ["."],
-  "tests/unit/modules-application.test.ts": ["modules/app_image_generation/module.json"],
+  "tests/unit/modules-application.test.ts": [
+    "modules/app_image_generation/module.json",
+    "tests/fixtures/apps/facts-vectors.json"
+  ],
   "tests/unit/modules-hosts.test.ts": ["modules/coding_team/module.json", "modules/suite_coding_team/module.json"],
   "tests/unit/modules-install-dockerfile-extra.test.ts": ["modules"],
   "tests/unit/modules-install.test.ts": ["."],
@@ -1179,12 +1321,13 @@
   "tests/unit/node-version.test.ts": [
     ".github/workflows/check.yml",
     ".nvmrc",
+    "asha",
     "harness-images",
     "images",
     "package.json",
-    "tools/oss/manifest.json",
     "tools/release/asha.rb.in"
   ],
+  "tests/unit/notes-needs-no-src.test.ts": ["."],
   "tests/unit/openai-compat.test.ts": [
     "tests/fixtures/probes/openai-clients-2026-11-03/node-clients.json",
     "tests/fixtures/probes/openai-clients-2026-11-03/strands.json"
@@ -1209,7 +1352,7 @@
     "THIRD_PARTY_LICENSES.md",
     "catalogue",
     "docs/architecture/index.md",
-    "docs/plans/oss-release.md",
+    "docs/plans/archive/oss-release.md",
     "docs/testing/index.md",
     "package-lock.json",
     "package.json"
@@ -1226,7 +1369,7 @@
     "tests/agents/p20-b/recorded-run-1-resume-tasks.json",
     "tests/agents/p20-b/recorded-run-1.json"
   ],
-  "tests/unit/pattern-coverage-plan.test.ts": ["docs/plans/orchestration-patterns.md", "docs/testing/index.md"],
+  "tests/unit/pattern-coverage-plan.test.ts": ["docs/plans/archive/orchestration-patterns.md", "docs/testing/index.md"],
   "tests/unit/pattern-coverage-tree.test.ts": [
     "docs/patterns",
     "tests/studio/d03-video-generation.studio.test.ts",
@@ -1290,7 +1433,7 @@
     "tests/studio",
     "tools/oss/manifest.json"
   ],
-  "tests/unit/pattern-pages-plan.test.ts": ["docs/patterns", "docs/plans/orchestration-patterns.md"],
+  "tests/unit/pattern-pages-plan.test.ts": ["docs/patterns", "docs/plans/archive/orchestration-patterns.md"],
   "tests/unit/pattern-pages.test.ts": [
     "docs/patterns",
     "teams/agent-tool/team.json",
@@ -1345,7 +1488,10 @@
     "tests/agents/p24-group-chat.test.ts",
     "tests/agents/p25-restart.test.ts"
   ],
-  "tests/unit/pattern-proofs-plan.test.ts": ["docs/plans/orchestration-patterns.md", "tests/agents/patterns/fixtures"],
+  "tests/unit/pattern-proofs-plan.test.ts": [
+    "docs/plans/archive/orchestration-patterns.md",
+    "tests/agents/patterns/fixtures"
+  ],
   "tests/unit/pattern-proofs.test.ts": [
     "docs/patterns",
     "teams/agent-tool",
@@ -1376,8 +1522,8 @@
   ],
   "tests/unit/pattern-teams-2.test.ts": [
     "docs/plans/archive/demo-model-pico.md",
+    "docs/plans/archive/orchestration-patterns.md",
     "docs/plans/archive/patterns-phase-2.md",
-    "docs/plans/orchestration-patterns.md",
     "teams/agent-tool",
     "teams/consensus",
     "teams/contract-net",
@@ -1393,46 +1539,73 @@
   ],
   "tests/unit/pattern-teams-3.test.ts": [
     "docs/plans/archive/demo-model-pico.md",
+    "docs/plans/archive/orchestration-patterns.md",
     "docs/plans/archive/patterns-phase-2.md",
     "docs/plans/archive/patterns-phase-3.md",
-    "docs/plans/orchestration-patterns.md",
     "teams"
   ],
   "tests/unit/pattern-teams-4.test.ts": [
     "docs/plans/archive/demo-model-pico.md",
+    "docs/plans/archive/orchestration-patterns.md",
     "docs/plans/archive/patterns-phase-2.md",
     "docs/plans/archive/patterns-phase-3.md",
     "docs/plans/archive/patterns-phase-4.md",
-    "docs/plans/orchestration-patterns.md",
     "evals/probes/patterns-phase-4-2026-10-03/teams/blackboard",
     "teams"
   ],
   "tests/unit/pattern-teams-5.test.ts": [
     "docs/plans/archive/demo-model-pico.md",
+    "docs/plans/archive/orchestration-patterns.md",
     "docs/plans/archive/patterns-phase-2.md",
     "docs/plans/archive/patterns-phase-3.md",
     "docs/plans/archive/patterns-phase-5.md",
-    "docs/plans/orchestration-patterns.md",
     "evals/probes/patterns-phase-5-2026-10-03/teams/resume",
     "teams"
   ],
   "tests/unit/pattern-teams.test.ts": [
     "docs/plans/archive/demo-model-pico.md",
+    "docs/plans/archive/orchestration-patterns.md",
     "docs/plans/archive/patterns-phase-1.md",
-    "docs/plans/orchestration-patterns.md",
     "teams/delegation",
     "teams/pipeline",
     "teams/router",
     "teams/self-select"
   ],
   "tests/unit/persist-definitions.test.ts": ["images/default-image/image.json", "images/memory/image.json"],
+  "tests/unit/place-test-app-tree.test.ts": [
+    "images/suite-app-counter",
+    "modules/image_generation",
+    "modules/suite_app_stage",
+    "tests/fixtures/apps"
+  ],
+  "tests/unit/place-twin.test.ts": [
+    "modules/chat",
+    "modules/image_generation",
+    "modules/suite_app_chat",
+    "modules/suite_app_stage"
+  ],
   "tests/unit/plan-citations.test.ts": ["."],
   "tests/unit/plugin-signatures.test.ts": [
     "modules",
     "tests/fixtures/probes/debt-paydown-2026-10-03/r6-aws-cli-verify.out.txt"
   ],
   "tests/unit/plugin-unzip.test.ts": ["."],
-  "tests/unit/portal-guards.test.ts": ["images", "package-lock.json", "package.json", "portal", "src"],
+  "tests/unit/portal-applications.dom.test.ts": ["portal/index.html", "portal/portal.css"],
+  "tests/unit/portal-applications.test.ts": [
+    "modules",
+    "portal/index.html",
+    "src/portal/apps-model.ts",
+    "src/portal/apps-view.ts"
+  ],
+  "tests/unit/portal-guards.test.ts": [
+    "images",
+    "package-lock.json",
+    "package.json",
+    "portal",
+    "src",
+    "tests",
+    "tools"
+  ],
   "tests/unit/premise-requests.test.ts": [
     "teams/approval",
     "teams/blackboard",
@@ -1580,8 +1753,7 @@
     "modules/bedrock/module.json",
     "modules/tavily/module.json",
     "tests/fixtures/modules/bedrock-chat-stream.txt",
-    "tests/fixtures/modules/bedrock-tool-stream.txt",
-    "tests/fixtures/modules/tavily-search.json"
+    "tests/fixtures/modules/bedrock-tool-stream.txt"
   ],
   "tests/unit/reference-modules-tree.test.ts": ["modules", "tools/oss/manifest.json"],
   "tests/unit/reference-modules.test.ts": [
@@ -1595,6 +1767,7 @@
     "tools/oss/manifest.json"
   ],
   "tests/unit/relaunch-log.test.ts": ["evals/probes/resource-scheduler-2026-11-27/a21/run1/results-logs/daemon.jsonl"],
+  "tests/unit/release-ladders.test.ts": ["."],
   "tests/unit/release.test.ts": ["."],
   "tests/unit/repo-preflight.test.ts": ["."],
   "tests/unit/repo-services.test.ts": ["tests/fixtures/ladders"],
@@ -1637,10 +1810,14 @@
   ],
   "tests/unit/secret-scan.test.ts": ["."],
   "tests/unit/secrets-guard.test.ts": ["src/daemon/agents", "src/daemon/container-runtime"],
+  "tests/unit/service-starts.test.ts": ["asha"],
   "tests/unit/shared-errno.test.ts": ["images", "src"],
   "tests/unit/shipped-files.test.ts": ["."],
   "tests/unit/studio-coding-team-script.test.ts": ["."],
   "tests/unit/studio-memory.test.ts": ["."],
+  "tests/unit/suite-app-chat-built.test.ts": ["images/suite-app-chat/image.json", "images/suite-app-chat/src"],
+  "tests/unit/suite-app-chat-tree.test.ts": ["."],
+  "tests/unit/suite-app-chat.test.ts": ["."],
   "tests/unit/suite-app-stage-tree.test.ts": ["modules/image_generation", "modules/suite_app_stage"],
   "tests/unit/suite-app-stage.test.ts": ["."],
   "tests/unit/suite-coding-team-member.test.ts": [
@@ -1661,6 +1838,12 @@
   "tests/unit/suite-jobs.test.ts": ["."],
   "tests/unit/tap-commands.test.ts": ["."],
   "tests/unit/tar-write.test.ts": ["src/daemon/state/tar.ts", "src/shared/tar-write.ts"],
+  "tests/unit/tavily-module-calls.test.ts": [
+    "modules/tavily/index.mjs",
+    "modules/tavily/module.json",
+    "tests/fixtures/modules/tavily-extract.json",
+    "tests/fixtures/modules/tavily-search.json"
+  ],
   "tests/unit/team-pack.test.ts": [
     "catalogue/qwen3-8b-q4_k_m.json",
     "engines",
@@ -1675,6 +1858,7 @@
     "decisions/queue.json",
     "docs/patterns/p01-delegation.md",
     "docs/plans/debt.md",
+    "evals/chat/eval.json",
     "evals/coding-team/eval.json",
     "images/default-image/Dockerfile",
     "images/default-image/src/main.ts",
@@ -1683,16 +1867,12 @@
     "modules/video_generation/module.json",
     "src/daemon/compose.ts",
     "teams/rainbow/team.json",
-    "tests/agents/patterns/fixture.ts",
-    "tests/integration/cloud-relay-paths.test.ts",
-    "tests/integration/daemon.test.ts",
-    "tests/studio/video-generation.studio.test.ts",
-    "tests/unit",
-    "tools/oss/manifest.json",
-    "workflows/image-generation/workflow.json"
+    "tests",
+    "tools/oss/manifest.json"
   ],
   "tests/unit/test-affected.test.ts": [
     "README.md",
+    "evals/chat/eval.json",
     "evals/coding-team/eval.json",
     "evals/routing/run.ts",
     "harness-images/plugin-base/Dockerfile",
@@ -1704,16 +1884,15 @@
     "src/daemon/compose.ts",
     "src/daemon/log.ts",
     "src/shared/abort.ts",
-    "tests/eval/hello-world.eval.test.ts",
-    "tests/helpers/git-repos.ts",
-    "tests/integration/daemon.test.ts",
-    "tests/unit",
+    "tests",
     "tools/oss/manifest.json",
     "vitest.config.mts",
     "workflows/image-generation/workflow.json"
   ],
+  "tests/unit/test-apps.test.ts": ["tests/fixtures/apps"],
   "tests/unit/test-daemons-tree.test.ts": ["."],
   "tests/unit/test-daemons.test.ts": ["tests/agents", "tests/eval", "tools/oss/manifest.json"],
+  "tests/unit/test-graph.test.ts": ["tests", "tools/oss/manifest.json"],
   "tests/unit/thumbnailer-image.test.ts": [
     "THIRD_PARTY_LICENSES.md",
     "images/default-image/Dockerfile",
@@ -1723,6 +1902,7 @@
   ],
   "tests/unit/tree-packs-load.test.ts": ["modules"],
   "tests/unit/tree-reads-watch.test.ts": ["."],
+  "tests/unit/uploads-need-no-agent.test.ts": ["modules", "src"],
   "tests/unit/vendor-staging.test.ts": ["."],
   "tests/unit/video-generation-clip.test.ts": [
     "modules/image_generation/module.json",

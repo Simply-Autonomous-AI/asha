@@ -1,4 +1,4 @@
-// The coverage table of docs/testing/index.md#patterns (docs/plans/orchestration-patterns.md R15), row by row: each
+// The coverage table of docs/testing/index.md#patterns (docs/plans/archive/orchestration-patterns.md R15), row by row: each
 // pattern, the scenario ids its row lists, and its status cell. Read by pattern-coverage.test.ts and by the plan's own
 // check of the scenario ids, pattern-coverage-plan.test.ts.
 

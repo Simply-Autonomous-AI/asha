@@ -5,7 +5,7 @@ description: The model training team's twin — the director's image and team, o
 
 # suite_model_training
 
-The test-only twin of the model training team (`docs/plans/model-training-team.md`, its build notes "Tests and the twin"; Answered 32, 33, 53, 60 to 62): the director's own image and team, with every block and every model member a stand-in, so the suite can run the director's turns whole on a real daemon.
+The test-only twin of the model training team (`docs/plans/archive/model-training-team.md`, its build notes "Tests and the twin"; Answered 32, 33, 53, 60 to 62): the director's own image and team, with every block and every model member a stand-in, so the suite can run the director's turns whole on a real daemon.
 
 > [!SUMMARY]
 > - One `host` environment, `twin` (Python 3.14), that runs only jobs: `job: {entry: "python/twin/blocks.py"}`, no server, and `suite_jobs`' lock that pins nothing, so the two share one venv and no package is downloaded (Answered 33). It declares one catalogue model, the tree's `qwen3-8b-q4_k_m` (`models`, Answered 93): the install verifies its 5,027,783,488-byte GGUF into the model cache, and every twin job is given its folder as `--model qwen3-8b-q4_k_m=<folder>`, so the `served` case's `quantise` copies that file as its output (its `diskGiB` 5).

@@ -1,4 +1,4 @@
-// The correction loop's members' eval (docs/plans/image-generation.md R29, R30, R37 (c) as amended 2026-12-07, the
+// The correction loop's members' eval (docs/plans/archive/image-generation.md R29, R30, R37 (c) as amended 2026-12-07, the
 // owner's answer to image-team-correction-loop; .qa/investigations/2026-12-07-ufo-placement.md): the request that went
 // wrong on 2026-12-07 — "move the UFO and the Space Needle off to the side" of b18 — put to the real writer and the
 // real critic as the director's own consults, and each answer scored as the director reads it.
@@ -44,6 +44,9 @@ const [UFO_ITEM, NEEDLE_ITEM, REAL_ITEM, DIRTY_ITEM, FOCUS_ITEM] = [1, 2, 3, 4, 
 const PLACEMENT_ITEMS: readonly number[] = [UFO_ITEM, NEEDLE_ITEM];
 /** The build the request made: b19, with the user's edit's seed, its own number. */
 const BUILD_N = 19;
+
+/** The picture the request edits, which a correction's BASE may name by its path (image-team-decides R11). */
+const EDITED = '/channel/b18.png';
 
 /** b19's look line, as the job ran it: the default edit rung, 45 s, the writer's quality default. */
 const B19_LOOK: Look = {
@@ -263,7 +266,7 @@ export const WRITER_CASES: readonly WriterCase[] = [
       body: {
         message: MESSAGE,
         analysis: ANALYSIS,
-        edited: '/channel/b18.png',
+        edited: EDITED,
         tries: { looked: [B19_LOOKED], tried: [] },
       },
       basis: { caption: B18_CAPTION, aspect: 'square', pipeline: 'hidream-i1-full', instruction: B19_INSTRUCTION },
@@ -292,8 +295,8 @@ export interface WriterScore {
 }
 
 /** What a paragraph lacks of the request: a thing unnamed, no side, a side left open or named by no word, the look
- * before the layout, and for an edit no word of what stays. */
-function paragraphMissing(c: WriterCase, text: string, edit: boolean): string[] {
+ * before the layout, and for an edit no word of what stays. The choice eval (evals/image-choice/score.ts) asks it too. */
+export function paragraphMissing(c: Pick<WriterCase, 'things' | 'look'>, text: string, edit: boolean): string[] {
   const unnamed = c.things.filter((w) => firstAt(text, w) === -1).map((w) => `names no ${w}`);
   // A hedge names no side: "either left or right", "left or right as appropriate" (the eval at 70557f347).
   const unhedged = HEDGES.reduce((t, hedge) => t.replace(hedge, ''), text);
@@ -311,7 +314,7 @@ function paragraphMissing(c: WriterCase, text: string, edit: boolean): string[] 
 export function writerScore(c: WriterCase, answer: string): WriterScore {
   const missing = ((): string[] => {
     if (c.step === 'instruct') return paragraphMissing(c, qualityOf(answer).rest, true);
-    const read = moveOf(answer);
+    const read = moveOf(answer, EDITED);
     if (!read.ok) return [`unread: ${read.why}`];
     // b19's edit on the default rung moved nothing: the next try is a redraw, or an edit on a better rung.
     const same = read.move.approach === 'edit' && ['same', B19_LOOK.edit].includes(read.move.rung);

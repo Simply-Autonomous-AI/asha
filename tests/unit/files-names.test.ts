@@ -213,7 +213,7 @@ describe('the inline video preview rule (video-generation R20)', () => {
   });
 });
 
-describe('the inline sound preview rule (docs/plans/film-crew.md R26)', () => {
+describe('the inline sound preview rule (docs/plans/archive/film-crew.md R26)', () => {
   it.each(['take.wav', 'MIX.WAV', 'w1v2l1.wav', 'a b.Wav'])('admits %j', (name) => {
     expect(isPreviewableAudio(name)).toBe(true);
   });

@@ -1,4 +1,4 @@
-// The image team's critic on a model ladder (docs/plans/image-generation.md R48 (l), A77, A78; the owner's answer
+// The image team's critic on a model ladder (docs/plans/archive/image-generation.md R48 (l), A77, A78; the owner's answer
 // `ladder` to `image-critic-bigger-model`, 2026-12-08): ladders/image-critic.json as A78 commits it, the 27B first and
 // the 8B below it, earned by evals/image-critic alone — the A75 box set, every case at each of its repeats, the bar
 // every placement item. The rung a launch of the team takes on either side of the 27B's threshold, the launch memory
@@ -156,7 +156,7 @@ describe("the critic's model ladder, ladders/image-critic.json (R48 (l); A77, A7
     const team = [...(await fixed()), { name: BIG, peakGiB: 41 }];
     expect(refusalWithNoOtherVm(team, COLIMA, 99 * G)).toBeUndefined();
     expect(refusalWithNoOtherVm(team, COLIMA, 99 * G - 1)).toBe(
-      `the launch would hold 95 GiB resident (${SMALL} 19 GiB, image_generation/images 27 GiB, ${BIG} 41 GiB, colima 8 GiB), over the machine's 98.99999999906868 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+      `the launch would hold 95 GiB resident (${SMALL} 19 GiB, image_generation/images 27 GiB, ${BIG} 41 GiB, colima 8 GiB), over the machine's 98.99999999906868 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
     );
   });
 
@@ -181,7 +181,7 @@ describe("the critic's model ladder, ladders/image-critic.json (R48 (l); A77, A7
     expect(refusalWithNoOtherVm(team, COLIMA, 99 * G - TENTH)).toBeUndefined();
     expect(refusalWithNoOtherVm(team, COLIMA, 58 * G)).toBeUndefined();
     expect(refusalWithNoOtherVm(team, COLIMA, 58 * G - 1)).toBe(
-      `the launch would hold 54 GiB resident (${SMALL} 19 GiB, image_generation/images 27 GiB, colima 8 GiB), over the machine's 57.99999999906868 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`,
+      `the launch would hold 54 GiB resident (${SMALL} 19 GiB, image_generation/images 27 GiB, colima 8 GiB), over the machine's 57.99999999906868 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`,
     );
   });
 

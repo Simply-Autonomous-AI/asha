@@ -1,4 +1,4 @@
-// The coding team director's commands of record (docs/plans/coding-team.md R13, R34, R8, R4). The director alone runs
+// The coding team director's commands of record (docs/plans/archive/coding-team.md R13, R34, R8, R4). The director alone runs
 // the repository's test, lint, type-check and coverage commands, each with the argument list the accepted profile gave,
 // held in memory and never re-read: as uid 1001, in /repo, with an environment holding no token and no daemon address,
 // standard input closed, started through `/bin/sh -c 'ulimit -u 512; exec "$@"' sh <argv>` so uid 1001's processes

@@ -1,14 +1,16 @@
 // Jobs on disk (docs/plans/archive/resource-scheduler.md R18): each record at `ASHA_HOME/jobs/<channel>/<id>/job.json`, 0600,
-// written whole at every change; each job's folder `<ASHA_HOME>/python-work/<pack>/<env>/jobs/<id>/` with `in/`,
+// written whole at every change, and its folder never seen without it: the first write makes the folder in the home's
+// `staging/`, the record in it, and renames the folder into place; each job's folder `<ASHA_HOME>/python-work/<pack>/<env>/jobs/<id>/` with `in/`,
 // `out/` and `work/`, 0700. No text from a manifest, a request or a job becomes a path but the ids the parsers hold.
 
-import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { byCodeUnit } from '../../shared/order.js';
 import type { Logger } from '../log.js';
-import { writePrivateFile } from '../private-file/index.js';
+import { harnessPaths } from '../../shared/paths.js';
+import { TemporaryNotRemoved, writePrivateFile } from '../private-file/index.js';
 import { pythonWorkDir } from '../python/server.js';
 import { makeJobFolders } from './folder.js';
 import { JOB_ID_PATTERN, JobRecordUnreadable, parseJobRecord, serializeJobRecord, type JobRecord } from './record.js';
@@ -69,11 +71,37 @@ export class JobStore {
     await makeJobFolders(folders);
   }
 
-  /** Writes the record whole: a run-unique temporary, then a rename, 0600 (R18). Throws what the write threw. */
+  /**
+   * Writes the record whole: a run-unique temporary, then a rename, 0600 (R18). The first write of a job makes its
+   * folder whole before anyone can see it: a run-unique folder in the home's `staging/`, 0700, the record written in
+   * it, then the folder renamed to `jobs/<channel>/<id>/` and that folder's parent synced. Its folder was made before
+   * its record once, and a reader listing `jobs/<channel>/` in between found a job with no `job.json` (A21's jobs-b,
+   * 2026-12-19). A failed first write removes its staged folder. Throws what the write threw.
+   */
   async write(record: JobRecord): Promise<void> {
     const dir = this.recordDir(record.channel, record.id);
-    await mkdir(dir, { recursive: true, mode: PRIVATE_DIR });
-    await writePrivateFile(join(dir, RECORD_FILE), serializeJobRecord(record));
+    const text = serializeJobRecord(record);
+    if (await isEntry(dir)) {
+      await writePrivateFile(join(dir, RECORD_FILE), text);
+      return;
+    }
+    const staging = harnessPaths({ ASHA_HOME: this.props.home }).stagingDir;
+    await mkdir(staging, { recursive: true });
+    const staged = join(staging, `.job-${record.id}-${String(process.pid)}-${randomBytes(6).toString('hex')}`);
+    await mkdir(staged, { mode: PRIVATE_DIR });
+    try {
+      await writePrivateFile(join(staged, RECORD_FILE), text);
+      await mkdir(dirname(dir), { recursive: true, mode: PRIVATE_DIR });
+      await rename(staged, dir);
+    } catch (error) {
+      try {
+        await rm(staged, { recursive: true, force: true });
+      } catch (cleanup) {
+        throw new TemporaryNotRemoved(staged, cleanup, { cause: error });
+      }
+      throw error;
+    }
+    await syncDir(dirname(dir));
   }
 
   /** Writes the job's arguments' canonical text beside its record, 0600 (R29). Throws what the write threw. */
@@ -146,6 +174,27 @@ export class JobStore {
     const detail = error instanceof JobRecordUnreadable ? error.message : (error as Error).message;
     this.props.logger.error('job.record_unreadable', { job, file, error: detail });
     return error instanceof JobRecordUnreadable ? error : new JobRecordUnreadable(file, detail);
+  }
+}
+
+/** Whether `path` names an entry, of any kind, not followed if a link. */
+async function isEntry(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/** Syncs a folder after a rename into it, so the rename survives a crash (a folder opened for reading takes fsync). */
+async function syncDir(dir: string): Promise<void> {
+  const handle = await open(dir, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
 }
 

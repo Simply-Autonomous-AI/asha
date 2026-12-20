@@ -1,0 +1,85 @@
+// The login notice's number, and which stored numbers still count as agreed (docs/plans/chat.md, "Consent. Owner
+// (2026-12-15): being logged in is enough").
+//
+// `asha --login` and `asha --cloud channels` show a notice and store the number of its text with the yes. When the words
+// change the number rises, and a server whose stored number is an earlier one is not asked again so long as that number is
+// the oldest that still counts or later. Two constants hold the facts and one function the rule, and a file that decides
+// by the number — the relay's reading of channels.json, the load figures' consent, the commands that raise the mode,
+// `--cloud status` — asks the function: a stored number is a `StoredAgreement`, which the compiler lets nothing compare,
+// add to or switch on. The compiler does not stop everything (`Number(x)`, a `typeof` first, a presence check of the
+// record), so a test holds the rest: the settings' `agreement` is read only in the files that hold the readers and the
+// store points (tests/unit/agreement-number-types.test.ts, which lists what the compiler lets through). To raise the
+// number, change the two constants, the words and their pins in tests/unit/cloud-channel-settings.test.ts together,
+// with the words of the number before kept under tests/fixtures/agreement-texts.
+
+/**
+ * The number of the notice's text, stored with every yes given now (R36): raised whenever the words of `agreementText` or
+ * `TELEMETRY_LINES` change, which the unit test pins to their sha256, so changing the words without it fails. 2 since
+ * 2026-12-02 (the owner's answer (a) to `harness-console-apps-agreement`): the `see` row names installed applications and
+ * their jobs' progress. 3 since 2026-12-02 (docs/plans/archive/host-facts.md R10, after the owner's answer (a) to
+ * `harness-host-facts-gpu-source`): it names CPU use and GPU use, the live sample's core count, CPU share and GPU figure.
+ * 4 since 2026-12-16 (the owner's answer (a) to `chat-api-legal-sentences`): the `use` row names the applications that
+ * have an API of their own, the sentence on outside services follows the one on files, `asha --cloud channels watch`
+ * says the website sends applications nothing but reads, and `asha --cloud apps off` is named. A stored 3 stays good
+ * ({@link OLDEST_ACCEPTED_AGREEMENT}).
+ */
+export const AGREEMENT_NUMBER = 4;
+
+/**
+ * The oldest number whose yes still counts: a text from this one to {@link AGREEMENT_NUMBER} is agreed, and an
+ * earlier one is asked again. Never above the present number; raised only when an earlier text's words are no longer
+ * covered by what the owner agreed to leave in force.
+ */
+export const OLDEST_ACCEPTED_AGREEMENT = 3;
+
+/** The key no `number` has, which makes {@link StoredAgreement} a type of its own; there is no value behind it. */
+declare const storedNumber: unique symbol;
+
+/**
+ * A stored number of a text, as a file holds it: what `channels.json` keeps as an agreement's `number` and what
+ * `host-facts.json` keeps as `usageText`. It is no `number` to the compiler: it has a key of a symbol that only a type
+ * knows, so it can be compared with nothing, added to nothing and passed where a number goes, and a place that wants to
+ * decide by it has {@link agreementAccepted} to ask and nothing else. Made by {@link storedAgreement} where a file is
+ * read and where a login stores the present number; shown by {@link storedAgreementText}.
+ */
+export interface StoredAgreement {
+  readonly [storedNumber]: true;
+}
+
+/** A number as a stored one: the readers of the two files, the logins that store the present number, and tests. */
+export function storedAgreement(number: number): StoredAgreement {
+  return number as unknown as StoredAgreement;
+}
+
+/** The number a person is told: the text a stored agreement is for, as `asha --cloud status` says it. */
+export function storedAgreementText(stored: StoredAgreement): string {
+  const number: unknown = stored;
+  return String(number);
+}
+
+/**
+ * The rule over a range of its own: whether a stored number is a whole number from `oldest` to `present`. None, a value
+ * that is no number, not whole and not finite are refused. Apart from {@link agreementAccepted} only a test calls it, to try
+ * the rule with the range the next text brings without changing the constants.
+ */
+export function agreementAcceptedBetween(
+  stored: StoredAgreement | null | undefined,
+  oldest: number,
+  present: number,
+): boolean {
+  const number = stored as unknown;
+  return typeof number === 'number' && Number.isInteger(number) && number >= oldest && number <= present;
+}
+
+/**
+ * Whether a stored number counts as agreed: the one rule every place that decides by the number asks, and the only one
+ * that can open a {@link StoredAgreement}. `oldest` is the oldest text that counts for what is being decided: a feature
+ * that needs a text of its own passes the oldest number that feature needs, which can be later than today's and never
+ * earlier, so a caller can raise the line and cannot lower it.
+ */
+export function agreementAccepted(
+  stored: StoredAgreement | null | undefined,
+  oldest: number = OLDEST_ACCEPTED_AGREEMENT,
+): boolean {
+  return agreementAcceptedBetween(stored, Math.max(oldest, OLDEST_ACCEPTED_AGREEMENT), AGREEMENT_NUMBER);
+}

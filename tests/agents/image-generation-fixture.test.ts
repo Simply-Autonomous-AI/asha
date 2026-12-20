@@ -26,7 +26,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 
-import { REPO, agentSuite, type AgentSuite } from './support.js';
+import { REPO, agentSuite, daemonAddress, type AgentSuite } from './support.js';
 import {
   assertBuild,
   channelRoot,
@@ -36,6 +36,7 @@ import {
   type BuildProps,
   type Expectation,
 } from './image-generation-support.js';
+import { keepingSent, noteList, notesLeft, teamNotes, type Sent } from './image-notes-support.js';
 
 const TEAM = 'suite_image_generation';
 /** The most one build may take: the analyst's and writer's 300 s each, the critic's 900 s (R48 (j), its 27B), the fixture
@@ -105,12 +106,14 @@ const SWITCHED: Expectation = { ...PLAIN, qualities: ['default'], used: 'fixture
 const BETTER: Expectation = { ...PLAIN, qualities: ['higher'], used: 'fixture-default', instead: 'fixture-small' };
 
 let suite: AgentSuite;
+/** Every message the suite sent, whose builds' looks the team's notes must follow (image-team-decides A14). */
+let sent: readonly Sent[];
 let work: string;
 let fixtureSha256: string;
 const builds: Build[] = [];
 
 beforeAll(async () => {
-  suite = await agentSuite('image-generation-fixture', 'main');
+  ({ suite, sent } = keepingSent(await agentSuite('image-generation-fixture', 'main')));
   work = await mkdtemp(join(tmpdir(), 'asha-t2i-'));
   await copyFile(JPEG_SOURCE, join(work, JPEG));
   fixtureSha256 = createHash('sha256')
@@ -443,6 +446,34 @@ describe('the Image Generation team on fixtures (R9; image-generation R17, A27, 
         await channelRoot(suite),
         'the channel root holds only the commands’ files and the director’s shown notes',
       ).toEqual(commandFiles(builds));
+    },
+    CASE_MS,
+  );
+
+  it(
+    'the team’s notes: exactly what every build’s looks imply, on the fixture’s rungs; no correction stopped on its BASE line (image-team-decides A14)',
+    async (context) => {
+      suite.begin(context, {
+        id: 't2i-fx-notes',
+        title: 't2i-fx-notes: what the builds above left in the team’s notes',
+        agents: AGENTS,
+        expectation:
+          'GET /v1/notes lists one note a look and kind as R2 gives them, each the director’s, its key a command and a fixture rung, its text outcome=met or outcome=missed; no reply says the corrections stopped because a BASE line could not be read.',
+      });
+      const notes = await teamNotes(daemonAddress(suite.home), TEAM);
+      expect(notes.length, 'the builds left notes').toBeGreaterThan(0);
+      expect(noteList(notes)).toEqual(noteList(notesLeft(sent)));
+      const rungs = (['generate', 'edit'] as const).flatMap((c) => LADDERS[c].rungs.map((r) => `${c}:${r.value}`));
+      const odd = notes.filter(
+        (n) =>
+          !['rung-placement', 'rung-other'].includes(n.kind) ||
+          !rungs.includes(n.key) ||
+          !['outcome=met', 'outcome=missed'].includes(n.text) ||
+          `${n.scope} ${n.author}` !== 'server director',
+      );
+      expect(odd).toEqual([]);
+      const stopped = "Corrections stopped: the writer's correction could not be read: its BASE line";
+      expect(sent.filter((s) => s.run.stdout.includes(stopped)).map((s) => s.run.stdout)).toEqual([]);
     },
     CASE_MS,
   );

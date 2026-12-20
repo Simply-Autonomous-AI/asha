@@ -1,4 +1,4 @@
-// The result record of an eval that qualifies a model ladder's rung (docs/plans/model-ladder.md R14): its three
+// The result record of an eval that qualifies a model ladder's rung (docs/plans/archive/model-ladder.md R14): its three
 // listings — the eval's own files, the recipes it ran and the inputs it names — its parser, and the one writer every
 // such eval writes it through. A rung's `passed` names one of these records, and the ladder's load checks it against
 // the tree as loaded (R3, src/daemon/definitions/ladders.ts).

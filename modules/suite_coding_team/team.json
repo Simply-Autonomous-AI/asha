@@ -1,6 +1,6 @@
 {
   "id": "suite_coding_team",
-  "description": "The coding team's twin for its agent suite (docs/plans/coding-team.md R29): the same seven members, modes, director image and protocol, every model member on images/suite-coding-team-member/, whose opencode is a script that makes no model call. Test-only.",
+  "description": "The coding team's twin for its agent suite (docs/plans/archive/coding-team.md R29): the same seven members, modes, director image and protocol, every model member on images/suite-coding-team-member/, whose opencode is a script that makes no model call. Test-only.",
   "entry": "director",
   "workspace": {
     "path": "/repo"

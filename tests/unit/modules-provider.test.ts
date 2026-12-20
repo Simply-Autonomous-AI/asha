@@ -1,4 +1,4 @@
-// The gateway's provider path (docs/plans/extension-modules.md R18b, R19; A18, A19): src/daemon/modules/provider.ts
+// The gateway's provider path (docs/plans/archive/extension-modules.md R18b, R19; A18, A19): src/daemon/modules/provider.ts
 // with a fake host and a fake meter — the provider's container never llama.cpp's means: the request names
 // `requireToolCall`, never a prefill; deltas pass on in order; the vendor's usage settles the meter.
 

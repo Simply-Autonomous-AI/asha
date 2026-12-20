@@ -1,4 +1,4 @@
-// The model sheet's numbers and the reading's one word (docs/plans/low-text-round.md, package P2; R4, R5; A5, A6's tag
+// The model sheet's numbers and the reading's one word (docs/plans/archive/low-text-round.md, package P2; R4, R5; A5, A6's tag
 // half): which rungs a reply's sheet holds and in which order, each rung's seconds read from the reply's own lines, the
 // time in words, the bar's width, and `readKind`. Exact values, against the reply in the team's wording.
 

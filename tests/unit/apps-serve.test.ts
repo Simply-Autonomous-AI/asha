@@ -1,7 +1,7 @@
-// The applications' serving (docs/plans/applications.md, Version 1, R56; A41): the loader over a fixture dist/apps and
+// The applications' serving (docs/plans/archive/applications.md, Version 1, R56; A41): the loader over a fixture dist/apps and
 // the daemon's server answering its paths under the portal's policy, byte for byte, 404 for anything else; one byte
 // changed leaves the application unserved, logged naming the file, `files changed` in `GET /v1/apps`, and the portal
-// still served.
+// still served; and (chat P2 T5d, R209) the bundle.json's optional `api`, which only `true` is.
 
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -32,7 +32,7 @@ async function put(path: string, text: string): Promise<void> {
 }
 
 /** A tree with one application, `fixture`, built: its manifest, its bundle and the shell's two modules. */
-async function fixtureTree(change: { readonly kit?: string } = {}): Promise<string> {
+async function fixtureTree(change: { readonly kit?: string; readonly api?: unknown } = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'asha-apps-serve-'));
   onTestFinished(async () => {
     const { rm } = await import('node:fs/promises');
@@ -68,6 +68,7 @@ async function fixtureTree(change: { readonly kit?: string } = {}): Promise<stri
       version: '0.1.0',
       contract: { major: 1, minMinor: 0 },
       entry: 'app.js',
+      ...('api' in change ? { api: change.api } : {}),
       id: bundleIdOf(files),
       files,
     }),
@@ -92,6 +93,7 @@ async function serve(root: string) {
     online: () => [],
     history: () => Promise.reject(new Error('no history read')),
     launch: () => Promise.reject(new Error('no launch')),
+    stopping: () => undefined,
     version: '9.9.9',
     build: 'build-1',
   });
@@ -110,6 +112,7 @@ describe('the applications served (R56, A41)', () => {
     expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(response.headers.get('content-security-policy')).toBe(PORTAL_CSP);
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     expect(response.headers.get('cache-control')).toBe('no-store');
     const html = await response.text();
     expect(html).toBe(shellHtml('app.js', 'Fixture'));
@@ -181,8 +184,17 @@ describe('the applications served (R56, A41)', () => {
     const response = await h.request('/v1/apps');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      contract: { major: 1, minor: 3 },
-      capabilities: ['channels.say', 'channels.watch', 'files.attach', 'files.view', 'licences.agree', 'run.launch'],
+      contract: { major: 1, minor: 6 },
+      capabilities: [
+        'api.call',
+        'channels.say',
+        'channels.watch',
+        'files.attach',
+        'files.view',
+        'licences.agree',
+        'modules.setup',
+        'run.launch',
+      ],
       version: '9.9.9',
       build: 'build-1',
       apps: [
@@ -235,6 +247,7 @@ describe('the applications served (R56, A41)', () => {
       online: () => [],
       history: () => Promise.reject(new Error('no history read')),
       launch: () => Promise.reject(new Error('no launch')),
+      stopping: () => undefined,
       version: '9.9.9',
       build: 'build-1',
     });
@@ -267,6 +280,37 @@ describe('the applications served (R56, A41)', () => {
     const logger = new RecordingLogger();
     const apps = await AppsServer.load({ folders: appsFolders(root), logger });
     expect([apps.list(), logger.entries]).toEqual([[], []]);
+  });
+
+  it('a bundle.json with api: true is served, as one without an api is (R209)', async () => {
+    const { h, logger } = await serve(await fixtureTree({ api: true }));
+    expect((await fetch(`${h.base}/apps/fixture/`)).status).toBe(200);
+    const listed = (await (await h.request('/v1/apps')).json()) as { apps: { bundle: string }[] };
+    expect(listed.apps.map((each) => each.bundle)).toEqual([BUNDLE_ID]);
+    expect(logger.entries).toEqual([]);
+  });
+
+  it.each([
+    { written: 'false', api: false },
+    { written: 'null', api: null },
+    { written: '0', api: 0 },
+    { written: '1', api: 1 },
+    { written: '"true"', api: 'true' },
+    { written: '[true]', api: [true] },
+    { written: '{}', api: {} },
+  ])('a bundle.json with api: $written is files changed, naming it and what it holds (R209)', async ({ api }) => {
+    const root = await fixtureTree({ api });
+    const { h, logger } = await serve(root);
+    expect((await fetch(`${h.base}/apps/fixture/`)).status).toBe(404);
+    const listed = (await (await h.request('/v1/apps')).json()) as { apps: { state: string; bundle: string }[] };
+    expect(listed.apps.map((each) => [each.state, each.bundle])).toEqual([['files changed', '']]);
+    const file = join(root, 'dist', 'apps', 'fixture', 'bundle.json');
+    expect(logger.entries.map((each) => [each.level, each.event, each.fields['app'], each.fields['file']])).toEqual([
+      ['error', 'apps.files_changed', 'fixture', file],
+    ]);
+    expect(String(logger.entries[0]?.fields['error'])).toBe(
+      `Error: the application fixture's file ${file} states the api ${JSON.stringify(api)}, which is not true`,
+    );
   });
 
   it('a missing bundle.json is files changed, naming it', async () => {

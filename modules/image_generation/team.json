@@ -28,6 +28,20 @@
       "recipe": "critic.json"
     }
   ],
+  "notes": {
+    "kinds": [
+      {
+        "kind": "rung-placement",
+        "scope": "server",
+        "writers": ["director"]
+      },
+      {
+        "kind": "rung-other",
+        "scope": "server",
+        "writers": ["director"]
+      }
+    ]
+  },
   "allowance": {
     "base": {
       "posts": 0,
@@ -37,7 +51,7 @@
     },
     "units": {
       "build": {
-        "posts": 41,
+        "posts": 53,
         "bytes": 0,
         "entries": 0,
         "returned": 0

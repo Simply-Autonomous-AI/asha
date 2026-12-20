@@ -94,6 +94,45 @@ function afterEnv(args: readonly string[]): readonly string[] {
   return args.slice(i);
 }
 
+/** A child's words, its program first (past `env` and its own arguments), and the folder it works in. */
+interface ChildRun {
+  readonly program: readonly string[];
+  readonly git: boolean;
+  /** git's -C folder, each -C from the one before, else its cwd. Relative paths it is given are read from there. */
+  readonly dir: string;
+}
+
+/** Where git's command is among its words: past its own options, -C's and -c's value with them. */
+function commandAt(program: readonly string[]): number {
+  let i = 1;
+  while (program[i]?.startsWith('-') === true) i += program[i] === '-C' || program[i] === '-c' ? 2 : 1;
+  return i;
+}
+
+function childRun(parentCwd: string, start: ChildStart): ChildRun {
+  const cwdPath = start.cwd === undefined ? parentCwd : repoPathOrAbsolute(start.cwd);
+  const words = [start.command, ...start.args];
+  const program = words[0]?.split('/').pop() === 'env' ? afterEnv(words.slice(1)) : words;
+  const git = program[0]?.split('/').pop() === 'git';
+  const folders = git ? program.slice(1, commandAt(program)).filter((_, i, words) => words[i - 1] === '-C') : [];
+  return { program, git, dir: resolve(cwdPath, ...folders) };
+}
+
+/**
+ * The command a child's git runs on the checkout's own index (`ls-files`), or undefined: not git, or git told of another
+ * repository or index, by where it works, `--git-dir` or its environment.
+ */
+export function checkoutGit(root: string, parentCwd: string, start: ChildStart): string | undefined {
+  const { program, git, dir } = childRun(parentCwd, start);
+  const at = commandAt(program);
+  const elsewhere =
+    program.slice(1, at).some((word) => word.startsWith('--git-dir')) ||
+    start.env?.['GIT_DIR'] !== undefined ||
+    start.env?.['GIT_INDEX_FILE'] !== undefined;
+  if (!git || elsewhere || repoPath(root, dir, dir) === undefined) return undefined;
+  return program[at];
+}
+
 /**
  * What a child process reads of the tree, as far as its start shows: the whole tree when it is git run in the checkout
  * (its `-C` folder, else its cwd, else the parent's), or when its program, an argument or an environment value it was
@@ -107,13 +146,8 @@ export function childReads(
   start: ChildStart,
   exists: (path: string) => boolean,
 ): readonly string[] {
-  const cwdPath = start.cwd === undefined ? parentCwd : repoPathOrAbsolute(start.cwd);
   const words = [start.command, ...start.args];
-  const program = words[0]?.split('/').pop() === 'env' ? afterEnv(words.slice(1)) : words;
-  const git = program[0]?.split('/').pop() === 'git';
-  const c = git ? program.indexOf('-C') : -1;
-  // Where the child works: git's -C folder, else its cwd. Relative paths it is given are read from there.
-  const dir = c >= 0 && program[c + 1] !== undefined ? resolve(cwdPath, program[c + 1] ?? '') : cwdPath;
+  const { git, dir } = childRun(parentCwd, start);
   if (git && repoPath(root, dir, dir) !== undefined) return [WHOLE_TREE];
   if (words.some((word) => namesRepoPath(root, word))) return [WHOLE_TREE];
   const named = words.some(

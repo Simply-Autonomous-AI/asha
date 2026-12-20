@@ -1,7 +1,7 @@
-// Who sent a request and when (docs/plans/applications.md, Version 1, R89, A62): sender.ts's words for the page's own
+// Who sent a request and when (docs/plans/archive/applications.md, Version 1, R89, A62): sender.ts's words for the page's own
 // user from this page and from elsewhere, an invited person and another user; the time as a reader's wall clock reads
 // it at three offsets; and the kit's reducer keeping a request another user sent, with that user's id. And the marks
-// the low-text round draws in the words' place (docs/plans/low-text-round.md R2 (a), R6 (a), A6): the time of day
+// the low-text round draws in the words' place (docs/plans/archive/low-text-round.md R2 (a), R6 (a), A6): the time of day
 // alone, which of four cases a sender is, and the avatar's one character.
 
 import { describe, expect, it } from 'vitest';

@@ -28,10 +28,15 @@ asha runs on your own computer: its daemon, its agents (in containers on your ma
 your machine). The messages you send, what agents write, their memory, the files you give them, the logs and traces,
 the secrets you enter and the downloaded models are all kept on your machine, under `~/.simplyautonomous/harness`
 unless you set another folder. You can remove saved state with `asha --reset-state`, or delete that folder.
+Every agent container is given this server's time zone name (for example `America/Chicago`), so that the dates and
+times agents state are the server's local ones; Chat's prompt carries it with the date and time of each request, so a
+model can state it in a reply, including to a person you share the server with (below).
 A team of agents can keep notes there, kept by asha itself, not by the agents: facts it learned on your server (such
 as which model missed which kind of request), shared by that team with every user of your server, so they shape how it serves each of them, and written only
 as short `name=value` tokens, which the team's own code fills from what it measured, never from the words of
-anyone's request; and each user's preferences, kept for that user
+anyone's request (the Image Generation team writes, after each picture is looked at, the id of the model that drew
+it, whether it placed things where they were asked to go and made the rest as asked, and the picture's name, such as
+`b3`, with the channel and conversation it was drawn in); and each user's preferences, kept for that user
 on that channel alone. asha never sends the notes themselves off your machine, and a team that keeps them cannot
 include an agent that can send data to a cloud service; what an agent then writes in a reply is a message like any
 other (below). `asha --notes team=<team>` shows them; `asha --reset-state notes=<team>`
@@ -113,26 +118,30 @@ Company, and only if you turn them on:
   off` stops the load figures.
 - **Sharing, if you turn it on.** `asha --cloud sharing on` lets the accounts you invite on the SimplyAutonomous.AI
   website open sessions on this server as operators: asha sends each of them, in the same way, the conversations they
-  started and takes back their messages, which the agents act on with every tool their recipes give them. Each of
-  them also receives what belongs to no conversation, as you do: this server's load figures where telemetry is on,
-  its channels' names, its agents and which of them are working, and agents joining and leaving. Each person
-  sees on the website only the conversations they started; you can read every one at this machine. `asha --cloud
-  sharing off` ends their sessions within 5 seconds. The website's Privacy Policy says what the Company keeps of an
-  invitation.
+  started and takes back their messages, and the requests of the applications with an API of their own that they use,
+  which the agents act on with every tool their recipes give them. Each of them also receives what belongs to no
+  conversation, as you do: this server's load figures where telemetry is on, its channels' names, its agents and which
+  of them are working, and agents joining and leaving. Each person sees on the website only the conversations they
+  started; you can read every one at this machine. `asha --cloud sharing off` ends their sessions within 5 seconds. The
+  website's Privacy Policy says what the Company keeps of an invitation.
   Where file storage is on, an invited account's files are uploaded only after that person has accepted the
   website's files text for an invited person; the website does not show you their choice, but this server learns
   it, from the uploads the Company refuses for that reason.
 - **Applications that start their own teams.** An application you open in the website, such as Image Generation,
   may ask your server to start the team it needs. `asha --login` says so with its other notices and leaves this on for
   the binding it makes; `asha --cloud apps off` stops it, `asha --cloud apps on` allows it again, and `asha --cloud
-  status` shows which. Only a session of the server's owner may ask, never one of a person you share it with; the
-  request names the application and nothing else, and the server starts only that application's own team, on the
-  channel the server names for it. Each request is logged on the server with the account that asked and its outcome,
+  status` shows which. In an application without an API of its own, only a session of the server's owner may ask, never
+  one of a person you share it with; the request names the application and nothing else, and the server starts only that
+  application's own team, on the channel the server names for it. In an application with an API of its own, a message
+  you type may start the team as well. Each request is logged on the server with the account that asked and its outcome,
   never with any of your text. Such an application may also send your server one image you pick, to edit: it travels
   encrypted, in pieces, over the same session, straight to your server, which writes the pieces to a private folder
   under your asha home until it has the whole and then stores it in that application's channel as any file you attach
   locally, removing the pieces; it has no size limit, but is refused if it would leave the disk with less than 1 GiB
-  free. Nothing of it is stored by the Company. Only the server's owner may send one; the server logs its size and outcome, never its name.
+  free. Nothing of it is stored by the Company. Only the server's owner may send one; the server logs its size and
+  outcome, never its name. An application with an API of its own may also be used by a person you share the server with,
+  each as their own user on the server; `asha --cloud apps off` stops it and `asha --cloud channels watch` allows
+  reading only.
 - **File storage, if you agree to it.** Where the Company offers it, `asha --login` shows the files text after the
   channels' and asks you to agree, and `asha --cloud artifacts on` does the same on a server bound earlier; it works
   only while channels are `on` or `watch`. While it is on, asha uploads each file an agent returns in a reply it relays

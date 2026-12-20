@@ -1,4 +1,4 @@
-// The module side of the framing (docs/plans/extension-modules.md R34): src/module-runtime/runtime.ts `handleLine`,
+// The module side of the framing (docs/plans/archive/extension-modules.md R34): src/module-runtime/runtime.ts `handleLine`,
 // the code inside every ToolModule's and ModelProvider's container, and `runModule`, the process around it (R5, R37),
 // against a real module folder and streams.
 

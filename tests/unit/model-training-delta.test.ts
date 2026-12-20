@@ -1,4 +1,4 @@
-// The model training pack's `delta` block (docs/plans/model-training-team.md, its build notes "The blocks" and "What is
+// The model training pack's `delta` block (docs/plans/archive/model-training-team.md, its build notes "The blocks" and "What is
 // copied from the Pico V3 tools"): where and how much an adapter wrote, by layer, read from the `train` job's adapter
 // alone, under the `train` environment's Python (numpy). Its arithmetic is the Pico V3 tools' `adapter_delta.py`,
 // unchanged; each figure here is the one the dense product gives, worked by hand, and the dense check of that tool's

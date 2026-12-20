@@ -1,4 +1,4 @@
-# The `inspect` block (docs/plans/model-training-team.md R2, R36; its build notes "The blocks"; Answered 46, 50, 68
+# The `inspect` block (docs/plans/archive/model-training-team.md R2, R36; its build notes "The blocks"; Answered 46, 50, 68
 # and 81): it reads one thing of the job folder and digests it, writing only its own out/ and, for a staged dataset's
 # licence file, the copy the director reads in the space `measure`. It loads no model.
 #

@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { EXIT, runCli, type CliContext } from '../../src/cli/commands.js';
 import { AGENT_CHAT_TIMEOUT_MS } from '../../src/shared/protocol.js';
-import { SHUTDOWN_SIGNALS, shutdownSignals, type ShutdownSignal } from '../../src/cli/signals.js';
+import { SHUTDOWN_SIGNALS, restartSignal, shutdownSignals, type ShutdownSignal } from '../../src/cli/signals.js';
 import { startDaemon, type RunningDaemon } from '../../src/daemon/compose.js';
 import {
   FakeModelServer,
@@ -47,6 +47,20 @@ describe('shutdownSignals', () => {
     expect(SHUTDOWN_SIGNALS.map((s) => source.listenerCount(s))).toEqual([1, 1, 1]);
     unsubscribe();
     expect(SHUTDOWN_SIGNALS.map((s) => source.listenerCount(s))).toEqual([0, 0, 0]);
+  });
+});
+
+describe('restartSignal (docs/plans/archive/persistent-macos.md R19)', () => {
+  it('delivers every SIGUSR2, and no other signal, until unsubscribed', () => {
+    const source = new EventEmitter();
+    let seen = 0;
+    const unsubscribe = restartSignal(source)(() => (seen += 1));
+    source.emit('SIGUSR2');
+    source.emit('SIGUSR2');
+    source.emit('SIGTERM');
+    expect([seen, source.listenerCount('SIGUSR2')]).toEqual([2, 1]);
+    unsubscribe();
+    expect(source.listenerCount('SIGUSR2')).toBe(0);
   });
 });
 

@@ -169,10 +169,10 @@ async function headCommit(runner: CommandRunner, root: string): Promise<string> 
 // ---- which demo a path touches (R1, R3) ----
 
 /**
- * What a product-team demo owns beyond its team pack, page and suites (docs/plans/nonneural-3d-modeler.md R21): the code only its
+ * What a product-team demo owns beyond its team pack, page and suites (docs/plans/archive/nonneural-3d-modeler.md R21): the code only its
  * team runs. An entry ending in `/` is a folder, a `*` in its last name standing for any characters but `/`; any other
  * entry is one file. A path one of them names repeats that demo alone, and is no longer shared. No demo has a row since
- * D1's left with its demo (docs/plans/nonneural-3d-modeler-removal.md R8); the next product-team demo's row goes here.
+ * D1's left with its demo (docs/plans/archive/nonneural-3d-modeler-removal.md R8); the next product-team demo's row goes here.
  */
 const PRODUCT_OWN_PATHS: Readonly<Record<string, readonly string[]>> = {};
 
@@ -182,7 +182,7 @@ const productOwnPaths = (demo: Demo): readonly string[] => PRODUCT_OWN_PATHS[dem
  * Of a product-team demo's own paths, those every daemon runs as well: `compose.ts` imports `src/daemon/python/` on
  * every start, and every start parses each tree pack's `module.json`. A change there repeats the demo as its own and
  * stays shared for every other demo (code review cr2, round 5: owned outright, such a change marked every pattern demo
- * untouched). No demo has a row since D1's left with its demo (docs/plans/nonneural-3d-modeler-removal.md R8).
+ * untouched). No demo has a row since D1's left with its demo (docs/plans/archive/nonneural-3d-modeler-removal.md R8).
  */
 const PRODUCT_SHARED_OWN_PATHS: Readonly<Record<string, readonly string[]>> = {};
 

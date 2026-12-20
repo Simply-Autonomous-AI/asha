@@ -1,4 +1,4 @@
-// The model training pack's `fuse` block on a synthetic model of the base's architecture (docs/plans/model-training-team.md
+// The model training pack's `fuse` block on a synthetic model of the base's architecture (docs/plans/archive/model-training-team.md
 // R16; Answered 91 and 92): a `train` job's adapter fused by mlx-lm 0.29.1's own `fuse`, checked by parity's rule with
 // the adapter's modules let move, and written text-only, under the `train` environment's Python, on the studio alone
 // (vitest.train.config.mts). The adapter is mlx-lm's own LoRA layers with a random `lora_b`

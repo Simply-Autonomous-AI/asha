@@ -1,10 +1,12 @@
 // `npm run test:affected` (CONTRIBUTING.md), its pure half: where the changed paths come from and what runs on them.
 // The coding team's director names the run's changed paths in ASHA_CHANGED_PATHS for every command of record
-// (docs/plans/coding-team.md R13); a person running it has no such file, and the paths are then taken from git.
+// (docs/plans/archive/coding-team.md R13); a person running it has no such file, and the paths are then taken from git.
 
 import type { SpawnSyncReturns } from 'node:child_process';
 
 import { byCodeUnit } from '../../src/shared/order.js';
+import { NEW_FILES_INDEX } from './new-files.mjs';
+import type { TestGraph } from './test-graph.mjs';
 import { readersOf, snapshotOwner, type TreeReads } from './tree-reads.mjs';
 
 /** The variable the coding team's director sets (coding-team R13). */
@@ -21,17 +23,19 @@ export interface AffectedSources {
 }
 
 /** The changed paths, sorted, and the note to print when they came from git. */
-interface Changed {
+export interface Changed {
   readonly paths: readonly string[];
+  /** Those git does not track yet, which a guard that lists the tree with git would miss (new-files.mts); none from the director. */
+  readonly added: readonly string[];
   readonly note: string | null;
 }
 
-/** The files each program is given, and the code under src/ that must have a test. */
+/** The files each program is given, and the code under src/ that must have a test (not the vendored renderer's). */
 export interface Selection {
   readonly vitest: readonly string[];
   /**
-   * The integration tests to run whole, each when a path it guards changed: the relay's paths test (stage-e2e R20) and
-   * the daemon's ({@link INTEGRATION_GUARDS}).
+   * The integration tests to run whole: each that changed itself, and two when a path they guard changed, the relay's
+   * paths test (stage-e2e R20) and the daemon's ({@link INTEGRATION_GUARDS}).
    */
   readonly integration: readonly string[];
   readonly eslint: readonly string[];
@@ -51,8 +55,22 @@ export interface Selection {
   readonly typecheck: boolean;
   /** Whether knip runs: code, package.json or knip's config changed, present or deleted. */
   readonly unused: boolean;
+  /**
+   * The changed test files no step here runs, present ones: those of the tiers that load a model, reach a vendor or draw
+   * pages, those the unit config leaves out, the integration tests that must not start on this machine, and the helpers
+   * and fixtures only integration tests use. Named with the verdict ({@link verdict}), never passed over.
+   */
+  readonly notRun: readonly NotRun[];
   /** What to print before the run: each integration guard chosen and left out of this tree ({@link leftOutNote}). */
   readonly notes: readonly string[];
+}
+
+/** A test file no step here runs, and why, with where it runs. */
+export interface NotRun {
+  readonly path: string;
+  /** Whether it changed itself; else it guards a path that did. */
+  readonly changed: boolean;
+  readonly why: string;
 }
 
 /** One program to run, from the repository's root. */
@@ -68,6 +86,8 @@ export interface Step {
     | 'scan:secrets';
   readonly file: string;
   readonly args: readonly string[];
+  /** Added to the environment it runs in. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** What one program's run came to, as `spawnSync` reports it. */
@@ -75,6 +95,22 @@ export type StepResult = Pick<SpawnSyncReturns<Buffer>, 'error' | 'status' | 'si
 
 /** The code files vitest and eslint are given: TypeScript and JavaScript, any module kind. */
 const CODE = /\.(?:[cm]?ts|tsx|[cm]?js)$/;
+
+/**
+ * The A2UI renderer the website built, kept as a byte copy: a minified bundle that defines custom elements when it runs,
+ * so no unit test imports it outside a browser. tests/unit/a2ui-vendor.test.ts holds its bytes to the record instead;
+ * only this folder is left out of the `src/` code that must have a unit test.
+ */
+const VENDORED_SOURCE = 'src/app-shell/vendor/';
+
+/**
+ * A test file of any tier, under tests/ but not among the fixtures. Matches `tests/agents/a.test.ts` and
+ * `tests/screenshots/portal.screenshots.ts`; rejects `tests/agents/support.ts` and `tests/fixtures/x/failing.test.ts`.
+ * https://regex101.com/?regex=%5Etests%5C%2F%28%3F%21fixtures%5C%2F%29.%2B%5C.%28%3F%3Atest%7Cscreenshots%29%5C.ts%24&testString=tests%2Fagents%2Fa.test.ts
+ */
+const TEST_FILE = /^tests\/(?!fixtures\/).+\.(?:test|screenshots)\.ts$/;
+const UNIT_TIER = 'tests/unit';
+const INTEGRATION_TIER = 'tests/integration';
 
 /** A path under `prefix`, a folder, or `prefix` itself. */
 const within = (path: string, prefix: string): boolean => path === prefix || path.startsWith(`${prefix}/`);
@@ -108,11 +144,11 @@ export function changedPaths(sources: AffectedSources): Changed {
       .readFile(file)
       .split('\n')
       .filter((p) => p !== '');
-    return { paths: sorted(paths), note: null };
+    return { paths: sorted(paths), added: [], note: null };
   }
   const diff = nulList(sources.git(['diff', '-z', '--name-only', '--no-renames', 'origin/main']));
   const untracked = nulList(sources.git(['ls-files', '-z', '--others', '--exclude-standard']));
-  return { paths: sorted([...diff, ...untracked]), note: FALLBACK_NOTE };
+  return { paths: sorted([...diff, ...untracked]), added: sorted(untracked), note: FALLBACK_NOTE };
 }
 
 /**
@@ -205,6 +241,14 @@ export interface SelectionInputs {
   readonly treeReads?: TreeReads;
   /** The unit tests that carry the whole-tree marker (tree-reads.mts `markedWholeTree`), run for any change. */
   readonly marked?: readonly string[];
+  /** The unit test files the unit config leaves out by name (vitest.config.mts), which no run of it reads. */
+  readonly unitLeftOut?: readonly string[];
+  /** What the integration tests reach (test-graph.mts). Absent, none drives a browser, signs code or shares a helper. */
+  readonly graph?: TestGraph;
+  /** The setup files the integration config runs and the unit config does not. */
+  readonly integrationSetup?: readonly string[];
+  /** This machine's platform, as `process.platform` names it. */
+  readonly platform?: NodeJS.Platform;
   /** Whether the public export leaves a path out, by its manifest (tools/oss/manifest.json, as inputs.mts reads it). */
   readonly leftOut?: (path: string) => boolean;
 }
@@ -232,20 +276,75 @@ function integrationGuards(
   return { tests, notes };
 }
 
+const NO_GRAPH: TestGraph = { drivesBrowser: () => false, signsCode: () => false, onlyIntegration: () => [] };
+
+const INTEGRATION_RUN = 'npx vitest run --config vitest.integration.config.mts';
+/**
+ * What runs a browser test. Not asha's VM yet, the one place on the Mac a browser may run: tests/helpers/browser.ts knows
+ * macOS's browsers alone.
+ */
+const BROWSER_PLACE = 'the gate on the studio runs';
+
+/** Why an integration test must not start here, and where it runs; undefined when it may. */
+function notHere(test: string, graph: TestGraph, platform: NodeJS.Platform): string | undefined {
+  if (graph.drivesBrowser(test))
+    return (
+      "it drives a browser, which this command never starts (the owner: none on the Mac outside asha's VM, headless " +
+      `included): ${BROWSER_PLACE} it`
+    );
+  if (graph.signsCode(test) && platform !== 'darwin')
+    return `it signs code, which only macOS does: run it on a Mac, ${INTEGRATION_RUN} ${test}`;
+  return undefined;
+}
+
+/** Why a changed test file is of no tier run here; undefined for a unit test and an integration test. */
+function elsewhere(test: string, unitLeftOut: readonly string[]): string | undefined {
+  if (within(test, INTEGRATION_TIER)) return undefined;
+  if (within(test, UNIT_TIER))
+    return unitLeftOut.includes(test) ? 'vitest.config.mts leaves it out (its comment says why)' : undefined;
+  return (
+    'test:affected does not run it; run it by its own command (package.json), on the studio when it loads a model ' +
+    '(rules/gate-and-tests.md)'
+  );
+}
+
+/** Why a changed helper or fixture is seen by no test run here: integration tests alone use it, and which do not run. */
+function unseen(
+  path: string,
+  graph: TestGraph,
+  running: readonly string[],
+  integrationSetup: readonly string[],
+): string | undefined {
+  if (integrationSetup.includes(path))
+    return `it sets up every integration test, and no unit test: ${BROWSER_PLACE} them`;
+  const users = graph.onlyIntegration(path).filter((test) => !running.includes(test));
+  if (users.length === 0) return undefined;
+  const browser = users.filter((test) => graph.drivesBrowser(test));
+  const plain = users.filter((test) => !browser.includes(test));
+  const drives = browser.length === 1 ? 'drives' : 'drive';
+  return `only integration tests use it: ${[
+    ...(plain.length === 0 ? [] : [`run ${INTEGRATION_RUN} ${plain.join(' ')}`]),
+    ...(browser.length === 0 ? [] : [`${BROWSER_PLACE} ${browser.join(', ')}, which ${drives} a browser`]),
+  ].join('; ')}`;
+}
+
 /**
  * What each program is given: deleted paths dropped, code to vitest and eslint, every file to prettier and the secret
  * scan; and the ladder guard to vitest when any path, present or deleted, is one a committed ladder hashes. The
  * whole-repository checks are chosen on every path, present or deleted, since a deletion can break an importer, a link
  * or knip's graph: the typecheck for TypeScript, a tsconfig, package.json or the lockfile, knip for code, package.json
  * or its config, and the guards, each unit test whose recorded reads hold a changed path, since no import shows what
- * it reads. A changed guard runs once, with the guards, not again under vitest related.
+ * it reads. A changed guard runs once, with the guards, not again under vitest related. A changed test file of another
+ * tier is no unit test, so vitest related finds nothing for it and passes: an integration test is run whole by its own
+ * config, unless it drives a browser or cannot run on this platform, and any other is named as not run.
  */
 export function selection(
   paths: readonly string[],
   exists: (path: string) => boolean,
   inputs: SelectionInputs = {},
 ): Selection {
-  const { ladderHashed = () => false, treeReads = {}, marked = [], leftOut = () => false } = inputs;
+  const { ladderHashed = () => false, treeReads = {}, marked = [], leftOut = () => false, unitLeftOut = [] } = inputs;
+  const { graph = NO_GRAPH, platform = process.platform, integrationSetup = [] } = inputs;
   const present = paths.filter(exists);
   const code = present.filter((p) => CODE.test(p));
   const ladder = paths.some(ladderHashed) && !code.includes(LADDER_GUARD) ? [LADDER_GUARD] : [];
@@ -253,16 +352,33 @@ export function selection(
   const owners = paths.map(snapshotOwner).filter((test): test is string => test !== undefined && exists(test));
   const always = paths.length > 0 ? sorted([...readersOf(treeReads, paths), ...owners, ...marked]) : [];
   const integration = integrationGuards(paths, exists, leftOut);
+  const tests = present.filter((p) => TEST_FILE.test(p));
+  const named = new Map<string, string>();
+  // Each integration test chosen, by its own change or a guarded path's, unless it must not start on this machine.
+  const running = sorted([...integration.tests, ...tests.filter((p) => within(p, INTEGRATION_TIER))]).filter((test) => {
+    const why = notHere(test, graph, platform);
+    if (why !== undefined) named.set(test, why);
+    return why === undefined;
+  });
+  for (const path of present) {
+    const why = tests.includes(path) ? elsewhere(path, unitLeftOut) : unseen(path, graph, running, integrationSetup);
+    if (why !== undefined) named.set(path, why);
+  }
+  const notRun = [...named]
+    .map(([path, why]) => ({ path, why, changed: paths.includes(path) }))
+    .toSorted((a, b) => byCodeUnit(a.path, b.path));
+  const ownTier = new Set(tests.filter((p) => !within(p, UNIT_TIER) || unitLeftOut.includes(p)));
   return {
-    vitest: [...code, ...ladder].filter((p) => !always.includes(p)),
-    integration: integration.tests,
+    vitest: [...code, ...ladder].filter((p) => !always.includes(p) && !ownTier.has(p)),
+    integration: running,
     eslint: code,
     prettier: present,
     secrets: present,
-    source: code.filter((p) => p.startsWith('src/') && !p.endsWith('.d.ts')),
+    source: code.filter((p) => p.startsWith('src/') && !p.endsWith('.d.ts') && !p.startsWith(VENDORED_SOURCE)),
     guards: always,
     typecheck: paths.some((p) => TYPED.test(p)),
     unused: paths.some((p) => CODE.test(p) || UNUSED_INPUTS.test(p)),
+    notRun,
     notes: integration.notes,
   };
 }
@@ -275,9 +391,10 @@ export function missingTests(source: readonly string[], relatedTests: (path: str
 /**
  * The programs to run on a selection, each the repository's own, as `npm test`, `npm run lint` and Prettier run; the
  * static checks in the gate's order (lint, unused code, format, typecheck, secret scan). The typecheck and knip are the
- * gate's own npm scripts, whole-project, since types and imports cross files.
+ * gate's own npm scripts, whole-project, since types and imports cross files. `newFilesIndex`, when there is one, is the
+ * index that lists the files not yet added, for the guards (new-files.mts).
  */
-export function plan(chosen: Selection): readonly Step[] {
+export function plan(chosen: Selection, newFilesIndex?: string): readonly Step[] {
   const steps: Step[] = [];
   if (chosen.vitest.length > 0)
     steps.push({
@@ -310,6 +427,7 @@ export function plan(chosen: Selection): readonly Step[] {
       name: 'vitest:guards',
       file: 'node',
       args: ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.mts', ...chosen.guards],
+      ...(newFilesIndex === undefined ? {} : { env: { [NEW_FILES_INDEX]: newFilesIndex } }),
     });
   if (chosen.eslint.length > 0)
     steps.push({
@@ -348,6 +466,18 @@ export function plan(chosen: Selection): readonly Step[] {
       ],
     });
   return steps;
+}
+
+/** The run's last lines: each test file it did not run and why, then whether it failed, and at what, or passed. */
+export function verdict(failed: readonly string[], notRun: readonly NotRun[]): readonly string[] {
+  const named = notRun.map(
+    ({ path, why, changed }) =>
+      `test:affected: NOT RUN: ${path} ${changed ? 'changed' : 'guards a changed path'}, and ${why}`,
+  );
+  if (failed.length > 0) return [...named, `test:affected: failed: ${failed.join(', ')}`];
+  if (named.length === 0) return ['test:affected: passed'];
+  const files = `${String(named.length)} ${named.length === 1 ? 'file' : 'files'}`;
+  return [...named, `test:affected: passed, but for ${files} not run, named above`];
 }
 
 /** Runs every step, in order, none skipped for another's failure; the failed ones, each named with why. */

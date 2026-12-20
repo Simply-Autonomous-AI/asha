@@ -1,4 +1,4 @@
-// A production sizes its allowance (docs/plans/film-crew.md R32; A7): `size` from a member of the team that declares
+// A production sizes its allowance (docs/plans/archive/film-crew.md R32; A7): `size` from a member of the team that declares
 // one, the figures at each of the daemon's sites — the conversation's posts budget, the space's bytes, entries,
 // returned files and largest file — a `bounds` event to every member, `channel.allowance` in the log, and
 // `space_ready`'s bounds; what is refused, and that nothing is refused for free disk. `space()` for the lead's check
@@ -47,7 +47,7 @@ const TEAMS = {
     evict: 'oldest',
     allowance: {
       base: { posts: 0, bytes: 0, entries: 0, returned: 0 },
-      units: { build: { posts: 41, bytes: 0, entries: 0, returned: 0 } },
+      units: { build: { posts: 53, bytes: 0, entries: 0, returned: 0 } },
     },
     members: [{ name: 'director', recipe: 'director.json' }],
   }),
@@ -546,7 +546,7 @@ describe('AgentSupervisor.size (film-crew R32; A7)', { timeout: 30_000 }, () => 
   });
 });
 
-// docs/plans/film-crew.md R32a: a team that declares an allowance keeps every returned file of its channel.
+// docs/plans/archive/film-crew.md R32a: a team that declares an allowance keeps every returned file of its channel.
 describe('returned files under an allowance (film-crew R32a)', { timeout: 30_000 }, () => {
   const SPAN = 'a'.repeat(16);
 
@@ -603,7 +603,7 @@ describe('returned files under an allowance (film-crew R32a)', { timeout: 30_000
 });
 
 describe('an allowance of posts alone (the image team, release 0.2.11)', { timeout: 30_000 }, () => {
-  it('sizes the conversation to its 41 posts and leaves the space as it was: its bounds unchanged, the 1,001st returned file dropping the first', async () => {
+  it('sizes the conversation to its 53 posts and leaves the space as it was: its bounds unchanged, the 1,001st returned file dropping the first', async () => {
     h = await harness({ root: await persistenceRoot(TEAMS), clock });
     await h.supervisor.launchTeam('painters', h.main, h.teamSink);
     const message = h.input('Draw a mug.', 'ivy', 'director-1');
@@ -613,7 +613,7 @@ describe('an allowance of posts alone (the image team, release 0.2.11)', { timeo
     const director = present(h.tokens.get(h.container(0)), "the director's token");
     expect(h.files.boundsOf('main')).toEqual({ ...DEFAULT_BOUNDS, returned: 1_000 });
     const sized = await h.supervisor.size(director, { conversation: message.conversation, units: { build: 1 } });
-    expect([sized.posts, h.main.budgetOfConversation(message.conversation)]).toEqual([41, { posts: 41, tokens: null }]);
+    expect([sized.posts, h.main.budgetOfConversation(message.conversation)]).toEqual([53, { posts: 53, tokens: null }]);
     // The space's figures as they were; only the return bound is the one every size call derives from the largest file,
     // the 20 s and a 25,000,000-byte copy at half of 240,000,000 bytes a second.
     expect(h.files.boundsOf('main')).toEqual({ ...DEFAULT_BOUNDS, returned: 1_000, returnMs: 20_209 });

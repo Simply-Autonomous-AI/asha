@@ -76,6 +76,8 @@ const ENTRY: ChatModelEntry = {
 const CACHED: CachedModel = { dir: '/models/sha256-x', weightsPath: '/models/sha256-x/model.gguf', status: 'cached' };
 const LISTENING = 'main: server is listening on http://127.0.0.1:5555 - starting the main loop';
 const BASE_URL = 'http://127.0.0.1:5555';
+/** `--parallel <n> --ctx-size <n × context>`: the four arguments a chat entry's slots set. */
+const SLOT_ARGS = 4;
 const HEALTH = `${BASE_URL}/health`;
 const PROBE = 'llama-server --version';
 /** Fakes the timers a start and a stop run on: the readiness deadline, the health poll's sleep, a stop's grace. */
@@ -264,6 +266,25 @@ describe('LlamaCppServer', () => {
     requests: fake.requests.map((r) => r.url),
     log: logger.entries,
     removals: removals.calls,
+  });
+
+  it('serves a chat entry with the slots its catalogue entry names, each of its context, and four when it names none (R261)', async () => {
+    const runner = llamaInstalled();
+    const fake = new FakeFetch(() => new Response('', { status: 200 }));
+    announceOnLaunch();
+    const two: ChatModelEntry = { ...ENTRY, id: 'demo-two', serve: { ...ENTRY.serve, slots: 2 } };
+    await server(runner, fake).ensureServing(two, CACHED);
+    const p = present(launcher.launched[0], 'launcher.launched[0]');
+    const four = chatArgs('demo-two');
+    const at = four.indexOf('--parallel');
+    expect(p.args).toEqual([
+      ...four.slice(0, at),
+      '--parallel',
+      '2',
+      '--ctx-size',
+      '8192',
+      ...four.slice(at + SLOT_ARGS),
+    ]);
   });
 
   it('launches an embedding model for embeddings only: pooled as its entry says, batch as big as its context, no chat template', async () => {

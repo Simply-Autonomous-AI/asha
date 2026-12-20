@@ -1,4 +1,4 @@
-// The model-training director's release (docs/plans/model-training-team.md R16, R18; its build notes "The director",
+// The model-training director's release (docs/plans/archive/model-training-team.md R16, R18; its build notes "The director",
 // unit 6; A41's release half, Answered 55): the release check — the specification's `inspect` again, the two shipped
 // files' chat templates, one reading of each reported set and the fused file's `mlx` measures in force — then the
 // release-engineer's prose, checked and filled, the `card` job, and its files posted. Through the turns, over the

@@ -1,0 +1,53 @@
+{
+  "id": "app_chat",
+  "kind": "Application",
+  "version": "0.1.0",
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-12-16"
+  },
+  "application": {
+    "slug": "chat",
+    "title": "Chat",
+    "summary": "Ask a question and read an answer that cites the pages it found.",
+    "entry": "app.js",
+    "teams": [
+      "chat"
+    ],
+    "contract": {
+      "major": 1,
+      "minMinor": 5
+    },
+    "api": {
+      "member": "chat",
+      "major": 1
+    }
+  },
+  "files": {
+    "src/agreement.ts": "adfd9e2b790777c92eb4af6c1692a113f96fb078b701978bbc1be8ae2fe7b5ea",
+    "src/app.ts": "667b27e219ffe33b351a8c1578e9c4448475a508810744d1f7766dd4c61fbe92",
+    "src/capabilities.ts": "e54a6f9b22799918d18ba8a462ab4b95cd62f23ad2a4a9cc6a9fd8e0a1f39913",
+    "src/cards.ts": "32d4782fd4c94b7c36e5271496197fda5b3549e08a9a4fd685144b40aa0a6424",
+    "src/client.ts": "4a371a3a082f099b495e03134c7072924ac376a49b37803dba29c32f683a05c2",
+    "src/composer.ts": "8918204dbdbcf2d63d8e980026f8cf824407f45d526b4e34893e7cd705d18931",
+    "src/delete-dialog.ts": "4c0d5ed672d38ee98b2f245fa154c8e6a990a89cd8bec6b03e0f1595c172e6fb",
+    "src/dialog.ts": "6b01c2760cfbc7b27cf51c2378d84e0d932bf96d4b9efa47170294c60a6ac597",
+    "src/dom.ts": "89b6a347f84de3f55c3072238832618fc781a7c468e3a6d6574f7313ca202cfe",
+    "src/drawer.ts": "560d5bc84c25c0d2542fcd514e0ba55490a36c7490cf81c47e4b5a323f050ec6",
+    "src/icons.ts": "d821d53c5b52b3378f8f483de60b36b011daf0ab54598110314e93d395b8c792",
+    "src/list.ts": "e169c2ad82ff489fed59f6c8332152925d945238ba82859c08acf82fc792d512",
+    "src/markdown.ts": "4fd3d439731d0ddd6966afcb249e398fdde8c54edbbbe6848c4f9bbffe30f491",
+    "src/menu.ts": "9add64dc05be05f46d3fadc5130d09ad46e5c9a6303d0d82654c83dbce701a56",
+    "src/message.ts": "aa52c27e5e8a57a19f871352fc79420025f020277ca815b66f2ddf9f9e956419",
+    "src/not-sent.ts": "4aca80c42125779f54880dbeac17c32e642a9ca450e6f4d2befa105fde22762c",
+    "src/page-views.ts": "01990018cd0a02b875835851e0fe04a599bcb211aeb0df4d1c779a5922f2ef9f",
+    "src/room.ts": "83a87098757d526474a70cc688cce5de715a0436828f8289022732d6136f581d",
+    "src/shapes.ts": "213e57749a85700bf595412ddc724575395a1ec848bf5e5675bd54bc376ae542",
+    "src/sources-row.ts": "bae2126c1cb34c748ab67fbbb4a675aebc8c689a163426b6476d54d55a52f171",
+    "src/starting.ts": "a7271ca95cda0e3f8b7495abd8437957fbe98544332085191789368a463a0648",
+    "src/state.ts": "504c0df2a59b84a0f5889516b68e248ae261a82d504213837535dd030add1a9d",
+    "src/thread.ts": "4c48981e2e9939f0dc027de3290fec99ffec0d051cabadb8f0eaedfe2442431b",
+    "static/app.css": "3165291d3481e9737f8763416ecff1c1b0b668f6ce69e9f3cf730e72ca8c28c9"
+  }
+}

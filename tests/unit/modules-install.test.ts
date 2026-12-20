@@ -1,4 +1,4 @@
-// Installing a module (docs/plans/extension-modules.md R1, R2, R4, R26, R28; A4, A23, A26, A34): every refusal names
+// Installing a module (docs/plans/archive/extension-modules.md R1, R2, R4, R26, R28; A4, A23, A26, A34): every refusal names
 // what it refuses, word for word, and leaves ASHA_HOME/modules/ as it was; the archive's checks in R28's order; the
 // staged copy; the promotion, the upgrade's operations in A34's order, and the repair of what a killed install left,
 // before anything else. Every test compares whole what each double recorded — the progress, the warnings, the

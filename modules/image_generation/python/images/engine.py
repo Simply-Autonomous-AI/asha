@@ -1,5 +1,5 @@
 """The image_generation pack's three commands: two over its pipeline ladders (docs/plans/archive/text-to-image.md R5,
-docs/plans/image-generation.md R10) and one model-free (docs/plans/film-crew.md R17a).
+docs/plans/archive/image-generation.md R10) and one model-free (docs/plans/archive/film-crew.md R17a).
 
 `generate` and `edit` each name a rung of their ladder in the `pipeline` argument; the rung's module, in
 pipelines/, loads it and samples. This file holds what every rung shares: the one resident pipeline (`Current`), the
@@ -53,7 +53,7 @@ MAX_DECODE_PIXELS = 268_435_456
 #: The formats an edit reads (R10), as Pillow names them.
 INPUT_FORMATS = ("PNG", "JPEG")
 COMMANDS = ("generate", "edit", "crops")
-#: The shapes an edit's input may be padded to (`aspect`, docs/plans/film-crew.md decision 119), as the width and height
+#: The shapes an edit's input may be padded to (`aspect`, docs/plans/archive/film-crew.md decision 119), as the width and height
 #: ratios of the pack's sizes (pipelines/common.py ASPECTS_16: 1248x832 is 3:2), compared in whole numbers.
 PAD_SHAPES: dict[str, tuple[int, int]] = {"square": (1, 1), "portrait": (2, 3), "landscape": (3, 2)}
 #: The commands that load no model, each with its one rung (module.json's ladders).
@@ -206,7 +206,7 @@ def border_colour(image: Any) -> tuple[int, ...]:
 
 
 def padded(image: Any, aspect: str) -> Any:
-    """`image` centred on a canvas of `aspect`'s shape (docs/plans/film-crew.md decision 119), widened at both sides or
+    """`image` centred on a canvas of `aspect`'s shape (docs/plans/archive/film-crew.md decision 119), widened at both sides or
     heightened at top and bottom, never cut or scaled, the canvas its border's colour. An edit samples at its input's
     shape, so a character's portrait sheet image edited into a landscape frame of the film is first pillarboxed, its
     whole figure kept. An image already of that shape is returned as it is."""

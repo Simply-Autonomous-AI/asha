@@ -1,4 +1,4 @@
-# The `function-calling` measure's `accuracy` (docs/plans/model-training-team.md R16, R30, R37; its measures' row
+# The `function-calling` measure's `accuracy` (docs/plans/archive/model-training-team.md R16, R30, R37; its measures' row
 # `function-calling`; Answered 88): each reply of a set `adapt-dataset` made from the function-calling benchmark, read
 # by the base's profile with no model, checked by the benchmark's own AST checker (scorer/ast_checker.py, ported from
 # BFCL at gorilla f7cf7359 under Apache-2.0), and the share of the set that passes, in points.

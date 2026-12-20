@@ -1,4 +1,4 @@
-// A pack `host` command's call through PluginRunner (docs/plans/nonneural-3d-modeler.md R7, B6; extension-modules R30,
+// A pack `host` command's call through PluginRunner (docs/plans/archive/nonneural-3d-modeler.md R7, B6; extension-modules R30,
 // R32, R33): the read set unpacked into the call folder's in/ — its folders made and its files written whole — the
 // server's text cut at the capture bound on a whole character, and out/ read back through the write-back rules: a
 // nested folder written into the root, a link or a hard link refused by name, a folder the host cannot list failing
@@ -143,7 +143,7 @@ const MANIFEST: ModuleManifest = parseModuleManifest(
         required: ['src', 'out'],
       },
       {
-        // docs/plans/film-crew.md R24b: a list of channel files, then a write path.
+        // docs/plans/archive/film-crew.md R24b: a list of channel files, then a write path.
         name: 'join',
         description: 'Joins the parts into the output folder.',
         classes: [],
@@ -1013,7 +1013,7 @@ describe("a host call's write-back keeps what the call read (image-generation R4
   });
 });
 
-describe("a host command's list of channel files (docs/plans/film-crew.md R24b)", () => {
+describe("a host command's list of channel files (docs/plans/archive/film-crew.md R24b)", () => {
   /** The space as `docker cp` gives a path: a tar whose top entry is the path's last component. */
   const SPACE = new Map([
     ['a.mp4', Buffer.concat([tarFile('a.mp4', Buffer.from('AAAA'), 0), Buffer.alloc(1024)])],

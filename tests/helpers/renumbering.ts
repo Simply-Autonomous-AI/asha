@@ -1,4 +1,4 @@
-// The catalogue's renumbering of 2026-10-16 (docs/plans/demo-scene-refresh.md R9): P14, Supervisor restart, became
+// The catalogue's renumbering of 2026-10-16 (docs/plans/archive/demo-scene-refresh.md R9): P14, Supervisor restart, became
 // P25, and P15–P25 became P14–P24; P1–P13 and P26 kept their numbers. Records made before it — probe records, decision
 // records — keep the numbers they had, so a test comparing today's tree with one maps between the two here.
 

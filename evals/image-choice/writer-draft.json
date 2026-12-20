@@ -1,0 +1,30 @@
+{
+  "about": "The writer's prompt as A12's tries change it (docs/plans/archive/image-team-decides.md A12, R5, R6): each `find` stands once in modules/image_generation/writer.json's prompt and is replaced by its `put`. Those `for` a first picture are R6's, kept out of the pack: A12's three tries did not hold them, so R14 applies and they are not built. Those for correct went into both packs' prompts as the third try ran them (answered question 8). tests/studio/image-choice.studio.test.ts asks the cases of a writer whose prompt is the pack's with all of these. Its worked examples teach no case: their subject (a red kite), places (the top and bottom edges), model ids (model-a to model-d), builds (b40) and counts are in none of cases.json, which tests/unit/image-choice-eval.test.ts checks.",
+  "edits": [
+    {
+      "for": "first picture",
+      "find": "but on a correct reply's RUNG and BASE lines.",
+      "put": "but on a RUNG line and a correct reply's BASE line."
+    },
+    {
+      "for": "first picture",
+      "find": "reply with exactly three parts.",
+      "put": "reply with these parts, in this order: the SHAPE line, the QUALITY line, a RUNG: line when the Note: lines call for one (the rule and examples are at the end), and the caption."
+    },
+    {
+      "for": "first picture",
+      "find": "the shape line, the quality line and the caption are your whole reply.",
+      "put": "the shape line, the quality line, the RUNG: line when there is one, and the caption are your whole reply."
+    },
+    {
+      "for": "first picture",
+      "find": "reply with exactly two parts: the QUALITY line, chosen by the same rule, then on the next line",
+      "put": "reply with these parts, in this order: the QUALITY line, a RUNG: line when the Note: lines call for one (the rule and examples are at the end), and the instruction. The QUALITY line is chosen by the same rule; the instruction is, on the next line,"
+    },
+    {
+      "for": "first picture",
+      "find": "Carry every ITEM line, met ones too, so nothing already right is lost.",
+      "put": "Carry every ITEM line, met ones too, so nothing already right is lost.\n\nThe RUNG: line of a caption or an instruct reply. Before you write such a reply, read the consult's Note: lines that say placement, and answer two questions. Which model missed it in 2 builds or more, and in more builds than it made it? Which other model made it in more builds than it missed it? When both questions have an answer, and your QUALITY line is QUALITY: default, the line after QUALITY must be RUNG: and the id of the model that made it. When either has no answer, or there is no Note: line, or the user asked for a better, the best or a faster picture, there is no RUNG: line.\n\nExample consult:\ninstruct\nITEM 1: the red kite at the top edge\nNote: edit model-a placement: made it in 1 builds, missed in 5\nNote: edit model-b placement: made it in 4 builds, missed in 1\nIts reply, because model-a missed it 5 times and made it once, and model-b made it 4 times and missed it once:\nQUALITY: default\nRUNG: model-b\nMove the red kite from the centre of the sky to the top edge; keep everything else as it is.\n\nExample consult:\ncaption\nITEM 1: a red kite at the top edge\nNote: generate model-c placement: made it in 1 builds, missed in 3\nNote: generate model-d placement: made it in 2 builds, missed in 0\nIts reply, because model-c missed it 3 times and model-d made it twice:\nSHAPE: square\nQUALITY: default\nRUNG: model-d\nA small red kite flies at the top edge of a pale evening sky.\n\nExample consult:\ninstruct\nITEM 1: the red kite at the top edge\nNote: edit model-a placement: made it in 5 builds, missed in 1\nNote: edit model-b placement: made it in 2 builds, missed in 0\nIts reply, because no model missed it in more builds than it made it:\nQUALITY: default\nMove the red kite from the centre of the sky to the top edge; keep everything else as it is."
+    }
+  ]
+}

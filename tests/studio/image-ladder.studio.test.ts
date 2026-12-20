@@ -1,4 +1,4 @@
-// The image-generation ladders, run for real on the studio (docs/plans/image-generation.md R19, A14): the real
+// The image-generation ladders, run for real on the studio (docs/plans/archive/image-generation.md R19, A14): the real
 // image_generation team, every rung of both ladders in the pack's manifest once, each through the team — one message that
 // names the rung's id, which R14 makes the build's target — and each build asserted by assertBuild
 // (tests/agents/image-generation-support.ts) — the analyst reading each generate's message as a new picture and each
@@ -38,9 +38,10 @@ const SUBJECT = 'a ceramic coffee mug with a blue glaze on a wooden table';
 /** The one edit every edit rung makes, of the input named in its message. */
 const EDIT = 'make the glaze red';
 /** One build's bound (image-generation R37 (g) as amended 2026-12-07, the critic's by R48 (j)): the analyst's 300,000, the
- * writer's six turns at 300,000 and the critic's six at 900,000 (the first and one per correction, up to five), the artist's six commands at
+ * writer's twelve turns at 300,000 (six, each perhaps asked again: docs/plans/archive/image-team-decides.md R12) and the critic's
+ * six at 900,000 (the first and one per correction, up to five), the artist's six commands at
  * 1,800,000 and the 4,445,000 margin; a minute's reads follow. */
-const BUILD_MS = 22_745_000;
+const BUILD_MS = 24_545_000;
 const READS_MS = 60_000;
 const CASE_MS = BUILD_MS + READS_MS;
 /** The sheets' and results' bound: Pillow on a few dozen previews. */

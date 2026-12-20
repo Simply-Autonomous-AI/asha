@@ -41,7 +41,7 @@ interface WorkflowDefinition {
 /**
  * One listed workflow (R2): its definition and its name; and, while the boot installs its team's host pack, what to
  * say of it (`team <team>: its pack <id> is being installed: …`) — still runnable, since a run is a launch, which
- * waits for that install (docs/plans/host-pack-auto-install.md R6, R3).
+ * waits for that install (docs/plans/archive/host-pack-auto-install.md R6, R3).
  */
 export interface Workflow extends WorkflowDefinition {
   readonly name: string;
@@ -133,7 +133,7 @@ export function workflowChannel(name: string, random: Uint8Array): string {
 
 /**
  * What a run says, the CLI and the portal alike, when its team's host pack is still being installed: the run goes on,
- * its launch waiting for the install (docs/plans/host-pack-auto-install.md R6, R3).
+ * its launch waiting for the install (docs/plans/archive/host-pack-auto-install.md R6, R3).
  */
 export function workflowInstallingLine(name: string, installing: string): string {
   return `workflow ${name}: ${installing}; its launch waits for the install`;

@@ -12,6 +12,8 @@
 tests/agents/results/.selection-*.json
 node_modules/
 dist/
+# A test application's bundle and its compiled pages (tools/apps/bundle.mts --fixture; docs/plans/chat.md R69, R180): outside dist/, never tracked, never in a release.
+dist-fixtures/
 build/
 coverage/
 .playwright-mcp/

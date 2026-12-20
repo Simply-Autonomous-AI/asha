@@ -1,4 +1,4 @@
-// The one script that lists a channel's file space (docs/plans/film-crew.md R32b), and the reader of what it prints.
+// The one script that lists a channel's file space (docs/plans/archive/film-crew.md R32b), and the reader of what it prints.
 //
 // A space is measured by listing it, page by page, never by copying it. The script runs as root in a one-shot of the
 // holder's image on the space's volume (ContainerRuntime.listSpace), invoked exactly as
@@ -8,7 +8,7 @@
 // only — never a file's content.
 
 /**
- * The script, exactly as docs/plans/film-crew.md R32b words it (its sha256 is the plan's, asserted by
+ * The script, exactly as docs/plans/archive/film-crew.md R32b words it (its sha256 is the plan's, asserted by
  * tests/unit/list-space.test.ts): one line a line, so a change to it is a change to one of these.
  */
 export const LIST_SPACE_SCRIPT = [

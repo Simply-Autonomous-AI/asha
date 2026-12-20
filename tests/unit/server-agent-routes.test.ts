@@ -570,7 +570,7 @@ describe("GET /agent/v1/channel/agents: the other agents on the caller's channel
 
 // ------------------------------------------------------------------ the allowance and the space (film-crew R32)
 
-describe('POST /agent/v1/channel/allowance: a production sizes its allowance (docs/plans/film-crew.md R32)', () => {
+describe('POST /agent/v1/channel/allowance: a production sizes its allowance (docs/plans/archive/film-crew.md R32)', () => {
   const FIGURES = {
     posts: 1_750,
     bytes: 3_523_400_000,
@@ -1731,7 +1731,7 @@ describe('POST /agent/v1/chat/completions and GET /agent/v1/models: OpenAI-compa
   );
 });
 
-// docs/plans/film-crew.md R4a; the short unit-test review's R1-SEM-004: the `run` the daemon itself writes.
+// docs/plans/archive/film-crew.md R4a; the short unit-test review's R1-SEM-004: the `run` the daemon itself writes.
 describe("GET /agent/v1/channel — the agent's stream", () => {
   it("opens with a welcome carrying the daemon's run id beside the agent's handle, channel, tools, prompt, guidance and modules", async () => {
     const isAgentToken = tokenCheck();

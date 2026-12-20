@@ -1,7 +1,7 @@
-// The composition root of the gate runner (docs/plans/gate-modes.md R12): the real processes, clock, timers, files,
+// The composition root of the gate runner (docs/plans/archive/gate-modes.md R12): the real processes, clock, timers, files,
 // signals, `open` and git handed to runGate (gate.mts), for whichever step list its entry point names. Nothing is
 // decided here. The entry points are run.mts — `npm run check`, `check:quiet` and `check:report` — and quick.mts —
-// `npm run check:quick`, the film crew's lanes 1 and 2 (docs/plans/film-crew-v2.md R3).
+// `npm run check:quick`, the film crew's lanes 1 and 2 (docs/plans/archive/film-crew-v2.md R3).
 //
 // Runs with Node's TypeScript support and the resolve hook (package.json `check`).
 

@@ -1,4 +1,4 @@
-// What a shipped test reads that the public export leaves out (tools/oss/manifest.json; docs/plans/oss-release.md R12;
+// What a shipped test reads that the public export leaves out (tools/oss/manifest.json; docs/plans/archive/oss-release.md R12;
 // PRINCIPLES §21). A clean clone of the export of 36f1385c1 failed 13 unit files, each reading a path the manifest
 // excludes, and the export of 53a39eba3 failed the integration test cloud-relay-paths, which read an excluded pack as
 // `join(REPO, 'modules', PACK)`: both were found only by `npm run oss:check`'s clone, slow and run only before a
@@ -21,14 +21,21 @@
 //   `dirname(fileURLToPath(import.meta.url))`), `new URL('<relative>', import.meta.url)`, or a name the file binds to
 //   one of those joined to string literals, as `const ROOT = join(import.meta.dirname, '..', '..')` or
 //   `resolve(import.meta.dirname, '../..')`, then `join(ROOT, 'evals', 'probes', …)`, and so on from such a name
-//   (`const MODS = join(ROOT, 'modules')`). The walkers are read rooted: they name excluded paths as data — a
-//   manifest's table, a filter, a fixture's file — far more often than they read one, and a read of the tree's own
-//   files is made from its root. Still unread (debt D356): a path built from a function's parameter, a root imported
-//   from another file or taken from `process.cwd()`, and a template that spans lines.
+//   (`const MODS = join(ROOT, 'modules')`), or a name imported from a file of the tree that binds it so
+//   (`import { ROOT } from '../helpers/chat-eval-scripted.js'`, the release 0.2.14's oss:check of 398589f55). The
+//   walkers are read rooted: they name excluded paths as data — a manifest's table, a filter, a fixture's file — far
+//   more often than they read one, and a read of the tree's own files is made from its root. A path the manifest ships
+//   by an entry of its own (`evals/chat/results/<model>.json`) is none. Still unread (debt D356): a path built from a
+//   function's parameter, a root taken from `process.cwd()`, and a template that spans lines.
+// - `listedLeaks`: a tracked file the export leaves out, named whole in a shipped test that lists the tree with git,
+//   whose listing the published tree never holds it in (suite-app-chat of 398589f55).
+// - `existenceLeaks`: a shipped test giving test:affected's selection the real tree's inputs and an existence that holds
+//   every path, which in the published tree reads a guard the export leaves out (test-affected of 398589f55).
 
 import { dirname, posix } from 'node:path';
 
 import { classify, type Manifest } from '../../tools/oss/manifest.mjs';
+import { HELD_BACK, heldBackWithin } from '../../tools/release/held-back.mjs';
 import { WHOLE_TREE, type TreeReads } from '../../tools/affected/tree-reads.mjs';
 
 /** Whether the export leaves out `path`, a file or a folder written without its trailing `/`. */
@@ -97,10 +104,15 @@ export function importLeaks(file: string, text: string, manifest: Manifest, trac
   });
 }
 
-/** The shipped unit tests whose line in `record` holds `.` or a folder that holds a path the export leaves out. */
+/**
+ * The shipped unit tests whose line in `record` holds `.` or a folder that holds a path the export leaves out: one the
+ * manifest excludes, or one the list of what is held back holds (tools/release/held-back.mts).
+ */
 export function walkers(record: TreeReads, manifest: Manifest): string[] {
   const walks = (read: string): boolean =>
-    read === WHOLE_TREE || manifest.exclude.some((entry) => entry.startsWith(`${read}/`));
+    read === WHOLE_TREE ||
+    manifest.exclude.some((entry) => entry.startsWith(`${read}/`)) ||
+    heldBackWithin(HELD_BACK, read);
   return Object.entries(record)
     .filter(([test, reads]) => classify(manifest, test) === 'ship' && reads.some(walks))
     .map(([test]) => test);
@@ -292,9 +304,12 @@ function runs(line: string, bound: ReadonlyMap<string, string>, roots: ReadonlyM
   return ended(read).done;
 }
 
-/** The shortest of `path`'s leading folders, or itself, that the export leaves out, when its shape is a path's. */
+/**
+ * The shortest of `path`'s leading folders, or itself, that the export leaves out, when its shape is a path's and the
+ * export does not ship it by an entry of its own (`evals/chat/results/<model>.json`, shipped from an excluded folder).
+ */
 function firstLeftOut(path: string, manifest: Manifest): string | undefined {
-  if (!PATH_SHAPE.test(path)) return undefined;
+  if (!PATH_SHAPE.test(path) || manifest.ship.includes(path)) return undefined;
   const parts = path.split('/');
   return parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((p) => leftOut(manifest, p));
 }
@@ -327,11 +342,15 @@ function statements(text: string): readonly { readonly line: number; readonly te
 }
 
 /**
- * The roots `text` binds: `HERE` at `here`, and each name joined from a root to string literals, or bound to a root's
- * name, at that folder.
+ * The roots `text` binds: `HERE` at `here`, each name it imports that is a root where it is bound (`imported`), and each
+ * name joined from a root to string literals, or bound to a root's name, at that folder.
  */
-function rootsOf(text: string, here: string): ReadonlyMap<string, string> {
-  const roots = new Map([[HERE, here]]);
+function rootsOf(
+  text: string,
+  here: string,
+  imported: ReadonlyMap<string, string> = new Map(),
+): ReadonlyMap<string, string> {
+  const roots = new Map([[HERE, here], ...imported]);
   const joins = [
     ...[...text.matchAll(JOINED)]
       .filter((m) => ONLY_LITERALS.test((m[3] ?? '').replace(QUOTED, '')))
@@ -369,18 +388,171 @@ const asDirname = (text: string): string =>
 /** Which runs `namedLeaks` reads: every one, or only those that follow the repository's root. */
 export type Reach = 'anywhere' | 'rooted';
 
-/** Each path into one the export leaves out that `text`, the content of `file`, names, in order, once a line. */
-export function namedLeaks(file: string, text: string, manifest: Manifest, reach: Reach): Leak[] {
-  const read = statements(text).map((s) => ({ ...s, text: asDirname(s.text).replace(DIRNAME, HERE) }));
-  const whole = read.map((s) => s.text).join('\n');
+/** `text` as the readers read it: its statements, comments left out, with the file's own folder written as `HERE`. */
+const readable = (text: string): readonly { readonly line: number; readonly text: string }[] =>
+  statements(text).map((s) => ({ ...s, text: asDirname(s.text).replace(DIRNAME, HERE) }));
+
+/**
+ * `import { A, B as C } from '<relative>'`, its names and specifier, across lines as Prettier breaks a long one: it
+ * matches "import { ROOT } from '../helpers/a.js';" and "import {\n  ROOT as REPO,\n} from './b.js';", and rejects
+ * "import { x } from 'node:fs';".
+ * https://regex101.com/?regex=%5Cbimport%5Cs%2B(%3F%3Atype%5Cs%2B)%3F%5C%7B(%5B%5E%7D%5D*)%5C%7D%5Cs*from%5Cs*(%5B'%22%5D)(%5C.%5C.%3F%5C%2F%5B%5E'%22%5D%2B)%5C2&testString=import%20%7B%20ROOT%20%7D%20from%20'..%2Fhelpers%2Fa.js'%3B%0Aimport%20%7B%20x%20%7D%20from%20'node%3Afs'%3B
+ */
+const NAMED_IMPORT = /\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*(['"])(\.\.?\/[^'"]+)\2/g;
+/**
+ * One imported name, and the name it is bound to here: it matches "ROOT" and "ROOT as REPO", and rejects "type X".
+ * https://regex101.com/?regex=%5E%5Cs*(%5BA-Za-z_%24%5D%5B%5Cw%24%5D*)(%3F%3A%5Cs%2Bas%5Cs%2B(%5BA-Za-z_%24%5D%5B%5Cw%24%5D*))%3F%5Cs*%24&testString=ROOT%20as%20REPO
+ */
+const IMPORTED_NAME = /^\s*([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*$/;
+
+/**
+ * The roots `text`, the content of `file`, imports by name from a file of the tree, each at the folder that file binds it
+ * to: `import { ROOT } from '../helpers/chat-eval-scripted.js'`, where that file binds `ROOT = join(import.meta.dirname,
+ * '..', '..')`, is the repository's root (chat-eval-record of 398589f55 read the run folders the export leaves out as
+ * `join(ROOT, RESULTS)`, its root imported). `read` gives a file's text, or undefined when the tree has no such file; the
+ * imported file's own imports are not followed.
+ */
+function importedRoots(
+  file: string,
+  text: string,
+  read: (path: string) => string | undefined,
+): ReadonlyMap<string, string> {
+  return new Map(
+    [...text.matchAll(NAMED_IMPORT)].flatMap((m) => {
+      const from = posix.normalize(posix.join(posix.dirname(file), m[3] ?? ''));
+      const found = candidates(from)
+        .map((path) => ({ path, text: read(path) }))
+        .find((c) => c.text !== undefined);
+      if (found?.text === undefined) return [];
+      const roots = rootsOf(
+        readable(found.text)
+          .map((s) => s.text)
+          .join('\n'),
+        dirname(found.path),
+      );
+      return (m[1] ?? '').split(',').flatMap((part): [string, string][] => {
+        const named = IMPORTED_NAME.exec(part);
+        const root = named === null ? undefined : roots.get(named[1] ?? '');
+        return named === null || root === undefined ? [] : [[named[2] ?? named[1] ?? '', root]];
+      });
+    }),
+  );
+}
+
+/** Nothing of the tree: the reader of a file that imports no root. */
+const NO_FILES = (): undefined => undefined;
+
+/**
+ * Each path into one the export leaves out that `text`, the content of `file`, names, in order, once a line. A root it
+ * imports by name is read through `read`, the tree's files by path.
+ */
+export function namedLeaks(
+  file: string,
+  text: string,
+  manifest: Manifest,
+  reach: Reach,
+  read: (path: string) => string | undefined = NO_FILES,
+): Leak[] {
+  const statementsRead = readable(text);
+  const whole = statementsRead.map((s) => s.text).join('\n');
   const bound = new Map([...whole.matchAll(BOUND)].map((m) => [m[1] ?? '', m[3] ?? '']));
-  const roots = rootsOf(whole, dirname(file));
-  return read.flatMap((statement) => {
+  const roots = rootsOf(whole, dirname(file), importedRoots(file, text, read));
+  return statementsRead.flatMap((statement) => {
     const paths = runs(statement.text, bound, roots).flatMap((run): string[] => {
       if (run.from !== undefined) return [rootedPath(run)].filter((p) => p !== undefined);
       return reach === 'anywhere' ? anywherePaths(run) : [];
     });
     const left = paths.flatMap((p) => firstLeftOut(p, manifest) ?? []);
     return [...new Set(left)].map((path) => ({ file, line: statement.line, path }));
+  });
+}
+
+/**
+ * A string written whole, with no expression in it: its text. It matches "'tools/stage-e2e/place-twin.mts'" and
+ * "`a/b.ts`", and rejects "`${a}/b.ts`".
+ * https://regex101.com/?flags=g&regex=(%5B'%22%5Cx60%5D)(%5B%5E'%22%5Cx60%5C%5C%5Cn%24%5D%2B)%5C1&testString=expect(x).toContain('tools%2Fstage-e2e%2Fplace-twin.mts')%3B%20%60a%2Fb.ts%60%20%60%24%7Ba%7D%2Fb.ts%60
+ */
+const WHOLE_STRING = /(['"`])([^'"`\\\n$]+)\1/g;
+
+/**
+ * Each tracked file the export leaves out that `text`, the content of a shipped test that lists the tree with git (`.` in
+ * its recorded reads), names as one whole string: the published tree's listing never holds it, so a table of the listing
+ * holding it fails there (suite-app-chat of 398589f55 expected the twin's placer and tree test among the tracked files).
+ * A file named as data (a manifest's table, a filter, a fixture) is one of the allowed. The path is given as its shortest
+ * folder the export leaves out, as the other readers give it.
+ */
+export function listedLeaks(file: string, text: string, manifest: Manifest, tracked: ReadonlySet<string>): Leak[] {
+  if (classify(manifest, file) !== 'ship') return [];
+  return statements(text).flatMap((statement) => {
+    const named = [...statement.text.matchAll(WHOLE_STRING)]
+      .map((m) => m[2] ?? '')
+      .filter((path) => tracked.has(path) && classify(manifest, path) === 'exclude')
+      .flatMap((path) => firstLeftOut(path, manifest) ?? []);
+    return [...new Set(named)].map((path) => ({ file, line: statement.line, path }));
+  });
+}
+
+/**
+ * `const NAME = (…) => true`, an existence that holds every path (a `: boolean` return type allowed): its name. It matches
+ * "const exists = (): boolean => true;" and "const all = (_p: string) => true;", and rejects
+ * "const exists = (p: string): boolean => present.has(p);".
+ * https://regex101.com/?flags=g&regex=%5Cb(%3F%3Aconst%7Clet)%5Cs%2B(%5BA-Za-z_%24%5D%5B%5Cw%24%5D*)%5Cs*%3D%5Cs*%5C(%5B%5E()%5D*%5C)%5Cs*(%3F%3A%3A%5Cs*boolean%5Cs*)%3F%3D%3E%5Cs*true%5Cb&testString=const%20exists%20%3D%20()%3A%20boolean%20%3D%3E%20true%3B%0Aconst%20exists%20%3D%20(p%3A%20string)%3A%20boolean%20%3D%3E%20present.has(p)%3B
+ */
+const ALWAYS_TRUE = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*\([^()]*\)\s*(?::\s*boolean\s*)?=>\s*true\b/g;
+/**
+ * An arrow written in place that holds every path: it matches "() => true" and "(): boolean => true", and rejects
+ * "() => false".
+ * https://regex101.com/?regex=%5E%5C(%5B%5E()%5D*%5C)%5Cs*(%3F%3A%3A%5Cs*boolean%5Cs*)%3F%3D%3E%5Cs*true%24&testString=()%20%3D%3E%20true
+ */
+const TRUE_ARROW = /^\([^()]*\)\s*(?::\s*boolean\s*)?=>\s*true$/;
+/**
+ * `const NAME = affectedInputs(`, the real tree's inputs to the selection: its name. It matches
+ * "const inputs = affectedInputs(ROOT);" and rejects "const inputs = { treeReads };".
+ * https://regex101.com/?flags=g&regex=%5Cb(%3F%3Aconst%7Clet)%5Cs%2B(%5BA-Za-z_%24%5D%5B%5Cw%24%5D*)%5Cs*%3D%5Cs*affectedInputs%5C(&testString=const%20inputs%20%3D%20affectedInputs(ROOT)%3B
+ */
+const REAL_INPUTS = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*affectedInputs\(/g;
+/** Where a call to the selection begins. */
+const SELECTION_CALL = 'selection(';
+
+/** The arguments of the call whose `(` is at `open` in `text`, split at its own commas, each trimmed. */
+function callArguments(text: string, open: number): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let i = open; i < text.length; i += 1) {
+    const c = text[i] ?? '';
+    if ('([{'.includes(c)) depth += 1;
+    else if (')]}'.includes(c)) depth -= 1;
+    if (depth === 0) {
+      args.push(text.slice(start, i).trim());
+      return args;
+    }
+    if (c === ',' && depth === 1) {
+      args.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return args;
+}
+
+/**
+ * Each call in `text`, the content of a shipped test, that gives test:affected's selection the real tree's inputs
+ * (`affectedInputs(…)`, or a name bound to them) with an existence that holds every path: the published tree has none of
+ * the paths the export leaves out, so a guard the selection then reads is not there (test-affected of 398589f55 read the
+ * relay test that way, and failed only in the export's clone). Its path is the call's, `selection`.
+ */
+export function existenceLeaks(file: string, text: string, manifest: Manifest): Leak[] {
+  if (classify(manifest, file) !== 'ship') return [];
+  const read = readable(text);
+  const whole = read.map((s) => s.text).join('\n');
+  const always = new Set([...whole.matchAll(ALWAYS_TRUE)].map((m) => m[1] ?? ''));
+  const real = new Set([...whole.matchAll(REAL_INPUTS)].map((m) => m[1] ?? ''));
+  return read.flatMap((statement) => {
+    const at = statement.text.indexOf(SELECTION_CALL);
+    if (at < 0 || /[\w$.]$/.test(statement.text.slice(0, at))) return [];
+    const [, exists = '', inputs = ''] = callArguments(statement.text, at + SELECTION_CALL.length - 1);
+    const realTree = inputs.startsWith('affectedInputs(') || real.has(inputs);
+    const everyPath = always.has(exists) || TRUE_ARROW.test(exists);
+    return realTree && everyPath ? [{ file, line: statement.line, path: 'selection' }] : [];
   });
 }

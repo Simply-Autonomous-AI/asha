@@ -15,6 +15,7 @@ import { loadavg } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import {
+  AGENT_ASSETS,
   AGENT_STOP_GRACE_MS,
   RESTART_EXIT_WAIT_MS,
   STATE_FULL_GRACE_MS,
@@ -62,6 +63,7 @@ import {
   type LaunchGrant,
   type LaunchRefusalReason,
   DEFAULT_MAX_TOKENS,
+  THREAD_ERASE_MAX_MS,
   isHarnessStatus,
   launchFailedStatus,
   launchingStatus,
@@ -121,6 +123,7 @@ import {
   type Caps,
   type EnableRefusal,
   type Reservation,
+  type ReserveOutcome,
   providerChat,
   providerEmbed,
   type ProviderCallProps,
@@ -218,6 +221,8 @@ import {
   ChannelLock,
   FileSpaceUnavailable,
   spaceFillLongestMs,
+  FileSpaceRemoveFailed,
+  SpaceBusy,
   SpaceHoldsFiles,
   type FileSpaces,
   type SpaceFill,
@@ -269,7 +274,7 @@ import {
 import type { OpenSpan, Tracer } from '../traces/index.js';
 import type { ChatBounds } from '../model-gateway/serve.js';
 import type { TelemetryAgent } from '../telemetry/index.js';
-import { thinkingOf, type TranscriptSink } from '../transcripts/index.js';
+import { ThreadEraseFailed, thinkingOf, type TranscriptSink } from '../transcripts/index.js';
 import { tail } from '../process/index.js';
 import type { InstallPlace, InstallRoute } from '../workspace/route.js';
 import type { WorkspaceVolumes } from '../workspace/volumes.js';
@@ -290,6 +295,7 @@ import {
 import {
   PersistedAgent,
   PersistedChannel,
+  erasePendingThread,
   fullStopDeadlines,
   planResends,
   resetCommand,
@@ -302,6 +308,7 @@ import {
 } from './persisted.js';
 import { ChannelClaims } from './claims.js';
 import { launchedRecipe, resolveLadders, type LaunchRecipe } from './ladder-resolution.js';
+import { containerTimeZone, hostResolvedTimeZone } from './time-zone.js';
 import type { LlamaServerVersion } from '../modules/model-ladder.js';
 
 /** The one selectable channel tool (agent-files R12). */
@@ -339,12 +346,18 @@ export interface AgentSupervisorProps {
   readonly clock: () => Date;
   /** Saved agent and channel state (docs/plans/archive/agent-persistence.md). */
   readonly state: StateStore;
+  /**
+   * `text` with every secret the daemon holds taken out, the secrets read at each call, so one stored after the start
+   * counts at once (chat part 2, T7; R192). A tool call's summary is made from its arguments given to this first, and a
+   * tool name an agent sent is logged through it. The supervisor is given what redacts, never a secret: A4.
+   */
+  readonly redacted: (text: string) => string;
   /** This daemon run's start, ISO 8601: an unsaved delivery of this run is never re-sent (R9 (c)). */
   readonly daemonStartedAt: string;
   /** The channel file spaces (docs/plans/archive/agent-files.md): one per channel, before its first agent starts (R10). */
   readonly files: FileSpaces;
   /**
-   * The extension modules (docs/plans/extension-modules.md): what is installed, the host that runs their containers,
+   * The extension modules (docs/plans/archive/extension-modules.md): what is installed, the host that runs their containers,
    * the plugin runner, the approvals, the meter and the audit. With none installed, nothing of it is used (R38).
    */
   readonly modules: ModuleServices;
@@ -372,7 +385,7 @@ export interface AgentSupervisorProps {
   /** The machine's memory in bytes (`hw.memsize`), the launch's memory rule's limit (3d-modeler R11). */
   readonly hwMemsizeBytes: () => number;
   /**
-   * The serving llama.cpp's version (docs/plans/model-ladder.md R7), read once a daemon start within 5,000 ms: what a
+   * The serving llama.cpp's version (docs/plans/archive/model-ladder.md R7), read once a daemon start within 5,000 ms: what a
    * chosen rung's record is compared with.
    */
   /** The version of the binary that will serve a rung (model-ladder R7): its engine build's when it names one. */
@@ -387,12 +400,24 @@ export interface AgentSupervisorProps {
    */
   readonly transcript?: TranscriptSink;
   /**
+   * The users the API calls and streams in flight of an agent are for (chat step 11, R55): what an erase of a thread
+   * asks, besides the agent's deliveries, to know the agent is handling that user's call. Absent: none is.
+   */
+  readonly apiUsers?: (token: string) => readonly string[];
+  /**
+   * What the daemon keeps in memory of a person's thread beside the channel's own (chat step 11, R61): the application's
+   * prompts not sent. Not the pages' sends by key, which hold no text, only a hash, and keep a repeat of a send from
+   * posting it again (R64). Asked by an erase of that thread on `channel`, once, in the turn it is asked; the count
+   * forgotten. Absent: the daemon keeps none (a test's supervisor).
+   */
+  readonly forgetThread?: (channel: string, user: string, thread: string) => { readonly prompts: number };
+  /**
    * A folder member's launch (docs/plans/archive/coding-agent.md R10, R11): its folder set, R11 on it and the launch lock.
    * Absent: a launch of an image that says `"folder": true` is refused (a test's supervisor that gives none).
    */
   readonly folders?: Pick<FolderGate, 'check' | 'hold'>;
   /**
-   * A data folder team's launch (docs/plans/model-training-team.md R21): its folder set, the set's checks again, `run/`
+   * A data folder team's launch (docs/plans/archive/model-training-team.md R21): its folder set, the set's checks again, `run/`
    * made and one run on it at a time. Absent: a launch of a team that says `"dataFolder": true` is refused.
    */
   readonly dataFolders?: Pick<DataFolderGate, 'hold'>;
@@ -425,17 +450,17 @@ export interface AgentSupervisorProps {
     free(): Promise<{ readonly freeGiB: number }>;
   };
   /**
-   * The channels' run models (docs/plans/model-training-team.md R33): a channel's are removed when its team stops and
+   * The channels' run models (docs/plans/archive/model-training-team.md R33): a channel's are removed when its team stops and
    * when its state is reset, every channel's at a reset of all.
    */
   readonly runModels: Pick<RunModelService, 'removeChannel' | 'removeAll' | 'served'>;
   /**
-   * A team's workspace and packages volumes (docs/plans/coding-team.md R8): one pair made per launch of a team that
+   * A team's workspace and packages volumes (docs/plans/archive/coding-team.md R8): one pair made per launch of a team that
    * declares `workspace`, removed when its launch fails or its channel stops. Absent, such a team's launch is refused.
    */
   readonly workspaces?: Pick<WorkspaceVolumes, 'create' | 'removeRun' | 'removeChannel' | 'runsOf'>;
   /**
-   * A workspace team's install (docs/plans/coding-team.md R8, R36): each run's stopped — its stage containers killed
+   * A workspace team's install (docs/plans/archive/coding-team.md R8, R36): each run's stopped — its stage containers killed
    * and removed, its fetch network closed — before its volumes are removed, at its channel's stop and when its launch
    * fails. Absent (no install route wired), there is nothing to stop.
    */
@@ -479,7 +504,7 @@ export class AgentStartFailed extends Error {
 }
 
 /**
- * What kept a restart from coming online, as its chat line says it (docs/plans/demo-scene-refresh.md R16; the code
+ * What kept a restart from coming online, as its chat line says it (docs/plans/archive/demo-scene-refresh.md R16; the code
  * review's round 3), and the container's exit code when it was an exit: the agent's own container exited, it was not
  * online within its startup bound, its container was lost (its `docker start` killed, or never made), or the start
  * failed before any container ran — an image, a model, a module, the runtime. Only an agent start's failure names an
@@ -676,6 +701,31 @@ export class TeamLaunchFailed extends Error {
 }
 
 /**
+ * An application's API cannot be served by the agent that came online to serve it (docs/plans/chat.md, design 5.3, R6):
+ * its document is missing, invalid or of another major than the manifest names. `reason` is the launch's own, and the
+ * message names the place and the rule, never a value: the agent's document is hostile input. A team member's start
+ * fails with it, so the launch fails as its other failures do and its started members are stopped.
+ */
+export class ApiLaunchRefused extends Error {
+  constructor(
+    readonly reason: 'api_invalid' | 'api_version',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiLaunchRefused';
+  }
+}
+
+/**
+ * The refusal of an application's API document that failed a launch, whether thrown bare or as the cause of the
+ * `TeamLaunchFailed` the supervisor's rollback fails a team's launch with; undefined for any other failure.
+ */
+export function apiRefusalOf(error: unknown): ApiLaunchRefused | undefined {
+  const cause = error instanceof TeamLaunchFailed ? error.cause : error;
+  return cause instanceof ApiLaunchRefused ? cause : undefined;
+}
+
+/**
  * A team launch refused before any member starts, as its first member's start would be refused: the daemon or the
  * channel stopping (portal-demo-stop R2), or its turn at the channel's persistence not coming in time.
  */
@@ -685,7 +735,7 @@ function refusedTeam(team: Team, detail: string): TeamLaunchFailed {
 }
 
 /**
- * One chat as the OpenAI-compatible route reads it (`AgentSupervisor.chatCall`, docs/plans/openai-compatible-endpoint.md
+ * One chat as the OpenAI-compatible route reads it (`AgentSupervisor.chatCall`, docs/plans/archive/openai-compatible-endpoint.md
  * R11–R13): the response the agent receives on `/model/chat`, the call's `asha.chat` span id, its stream's figures,
  * and llama-server's finish reason of an ok answer from a local model, else null.
  */
@@ -701,6 +751,37 @@ export class AgentRequestInvalid extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'AgentRequestInvalid';
+  }
+}
+
+/** A request on the agent API that the agent may not make: the route answers 403 (chat step 11, R55). */
+export class AgentRequestForbidden extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AgentRequestForbidden';
+  }
+}
+
+/**
+ * An erase of a thread that was not done everywhere (chat step 11, R61): a record of unsaved deliveries that could not be
+ * written, with or without day files of the transcripts that could not be erased. What could be erased is, so repeating it
+ * erases the rest. The message holds counts only: never the thread, the user or a path.
+ */
+export class ThreadEraseIncomplete extends Error {
+  constructor(
+    /** How many records of unsaved deliveries could not be erased, and how many were asked. */
+    readonly records: { readonly failed: number; readonly of: number },
+    /** The transcript files that could not be erased, when some could not. */
+    readonly transcripts: ThreadEraseFailed | undefined,
+  ) {
+    super(
+      `the erase did not finish: ${String(records.failed)} of ${String(records.of)} records of unsaved deliveries${
+        transcripts === undefined
+          ? ''
+          : ` and ${String(transcripts.failed)} of ${String(transcripts.files)} transcript files`
+      } could not be erased; the rest were, and repeating it erases these`,
+    );
+    this.name = 'ThreadEraseIncomplete';
   }
 }
 
@@ -729,13 +810,13 @@ export interface OnlineAgent {
   readonly launch?: LaunchGrant;
   /** Its recipe names `nestedCalls: true`, as its welcome carries it (R33); absent otherwise. */
   readonly nestedCalls?: true;
-  /** Its recipe names `singleConsult: true`, as its welcome carries it (docs/plans/nonneural-3d-modeler.md R15a); absent otherwise. */
+  /** Its recipe names `singleConsult: true`, as its welcome carries it (docs/plans/archive/nonneural-3d-modeler.md R15a); absent otherwise. */
   readonly singleConsult?: true;
-  /** Its recipe's `answerSchema`, as its welcome carries it (docs/plans/image-generation.md R34); absent otherwise. */
+  /** Its recipe's `answerSchema`, as its welcome carries it (docs/plans/archive/image-generation.md R34); absent otherwise. */
   readonly answerSchema?: AnswerSchema;
   /** Its recipe names `noPass: true`, as its welcome carries it (docs/plans/archive/agent-calls.md R4 as amended 2026-10-31); absent otherwise. */
   readonly noPass?: true;
-  /** Its recipe's `maxTokens`, as its welcome carries it (docs/plans/nonneural-3d-modeler.md R26(e)); absent otherwise. */
+  /** Its recipe's `maxTokens`, as its welcome carries it (docs/plans/archive/nonneural-3d-modeler.md R26(e)); absent otherwise. */
   readonly maxTokens?: number;
   /** Its recipe's `chatTimeoutMs`, as its welcome carries it (docs/plans/archive/coding-agent.md R4); absent otherwise. */
   readonly chatTimeoutMs?: number;
@@ -746,23 +827,12 @@ export interface OnlineAgent {
   readonly idleBoundMs?: number;
   /** Its recipe's `folderTask`, as its welcome carries it (docs/plans/archive/coding-agent.md R14); absent otherwise. */
   readonly folderTask?: FolderTask;
-  /** Its recipe's `memberTask`, as its welcome carries it (docs/plans/coding-team.md R34); absent otherwise. */
+  /** Its recipe's `memberTask`, as its welcome carries it (docs/plans/archive/coding-team.md R34); absent otherwise. */
   readonly memberTask?: FolderTask;
   /** Its team's spaces mounted in its container, as its welcome carries them (model-training-team R29); absent for none. */
   readonly spaces?: readonly WelcomeSpace[];
   /** Its team's note kinds, as its welcome carries them (docs/plans/archive/team-notes.md R12): for a member of a team with notes. */
   readonly notes?: WelcomeNotes;
-}
-
-/** A space route for a channel with no agent online and no recipe named: a message there reaches nobody (agent-files R3a). */
-export class NoAgentToRead extends Error {
-  constructor(
-    /** The channel with no agent online to read the file. */
-    readonly channel: string,
-  ) {
-    super(`no agent on channel ${channel} to read the file`);
-    this.name = 'NoAgentToRead';
-  }
 }
 
 /**
@@ -796,7 +866,7 @@ interface LaunchTarget {
   /** The recipes its launch grant names, read and checked with its team (R29); [] without a grant. */
   readonly launchable: readonly LaunchableRecipe[];
   /**
-   * It is a member of a team whose team.json declares `workspace` (docs/plans/coding-team.md R8, R11): only then may
+   * It is a member of a team whose team.json declares `workspace` (docs/plans/archive/coding-team.md R8, R11): only then may
    * its image say `"workspace": true`. Absent for a recipe launched alone, an agent a member launched, and a member of
    * a team with none.
    */
@@ -820,12 +890,12 @@ interface MemberLaunch extends LaunchTarget {
   readonly documents: readonly LoadedDocument[];
   readonly guidance: readonly GuidanceText[];
   readonly modules: LaunchModules;
-  /** What it would hold resident, for the memory rule of its launch (docs/plans/nonneural-3d-modeler.md R11). */
+  /** What it would hold resident, for the memory rule of its launch (docs/plans/archive/nonneural-3d-modeler.md R11). */
   readonly resident: readonly MemoryContributor[];
 }
 
 /**
- * A granted laddered command at this launch (docs/plans/image-generation.md R4–R6): its declaration, the offer its
+ * A granted laddered command at this launch (docs/plans/archive/image-generation.md R4–R6): its declaration, the offer its
  * welcome carries, what its budget is made of for R5's refusal, and the rungs whose models this machine does not hold.
  */
 interface LaunchLadder {
@@ -834,7 +904,7 @@ interface LaunchLadder {
   readonly breakdown: string;
   readonly absent: ReadonlySet<string>;
   /**
-   * For a `host` environment's command (docs/plans/film-crew.md R33): the environment as `<pack>/<env>` and its floor
+   * For a `host` environment's command (docs/plans/archive/film-crew.md R33): the environment as `<pack>/<env>` and its floor
    * (`memoryGiB`). A call's budget is the launch's less what the other host environments' servers hold over their
    * floors, and its rung is recorded as what this environment's server holds once the call has returned. Absent for a
    * container environment's, whose budget is its own limits.
@@ -846,7 +916,7 @@ interface LaunchLadder {
 interface PreparedLaunch extends MemberLaunch {
   readonly ladders: ReadonlyMap<string, LaunchLadder>;
   /**
-   * Its team's workspace volume at /repo in its mode (docs/plans/coding-team.md R8, R9), and the launch's run, which
+   * Its team's workspace volume at /repo in its mode (docs/plans/archive/coding-team.md R8, R9), and the launch's run, which
    * names its runs' folder (R3, Answered 29); absent when the team has none.
    */
   readonly workspace?: {
@@ -860,7 +930,7 @@ interface PreparedLaunch extends MemberLaunch {
     readonly hosts: readonly string[];
   };
   /**
-   * Its team's data folder (docs/plans/model-training-team.md R21): the launch's hold on it, which its record joins, and
+   * Its team's data folder (docs/plans/archive/model-training-team.md R21): the launch's hold on it, which its record joins, and
    * the root `job` its team's pack's jobs are given; absent for a team that takes none. Nothing of it is mounted.
    */
   readonly dataFolder?: { readonly hold: DataFolderHold; readonly root: DataRoot };
@@ -1010,6 +1080,12 @@ export interface OnlineSink {
 /** Where launching a team reports its progress: each member as it starts and as it comes online, besides each one's phases. */
 export interface TeamSink extends OnlineSink {
   member(name: string, recipe: string): void;
+  /**
+   * Called once a member is online, before `launched` says so: a promise the launch waits for, which fails the member's
+   * start when it rejects, or undefined for a member that holds nothing to wait for (docs/plans/chat.md, design 5.3: an
+   * application's API member, whose document must be good before its team is whole).
+   */
+  joined?(agent: OnlineAgent): Promise<void> | undefined;
   launched(agent: OnlineAgent): void;
   /** Every member is online: said before any member's re-sends are released (R9 (i)). */
   teamLaunched(agents: readonly OnlineAgent[]): void;
@@ -1036,12 +1112,14 @@ interface ChannelStopRun {
 interface TeamLaunch {
   counted: boolean;
   held: PersistedChannel | undefined;
+  /** The end of the last checkpoint of the persistence its failure took away. */
+  ended?: Promise<void>;
   /**
    * The channel's resume record (film-crew R29a), read at the set-up of a launch whose team names a member to resume
    * and whose space is filled from a saved generation (R34): the launch that may resume a production.
    */
   resume: ResumeRecord | undefined;
-  /** The run whose workspace volumes this launch made (docs/plans/coding-team.md R8); removed when the launch fails. */
+  /** The run whose workspace volumes this launch made (docs/plans/archive/coding-team.md R8); removed when the launch fails. */
   workspaceRun?: string;
   /** Its hold on its team's data folder (model-training-team R21), settled when the launch is over. */
   dataHold?: DataFolderHold;
@@ -1052,7 +1130,7 @@ interface TeamLaunch {
  * (agent-persistence R14; the cleanup review's R1-DESIGN-005; debt D186): past the longest holder — another team's
  * set-up, through its saved files' fill, at most spaceFillLongestMs (the space lock's wait, then the fill's docker
  * calls, a measurement's one a page and, for a space saved in increments, one for each archive of `C` bytes its
- * `savedBytes` restore in: docs/plans/film-crew.md R34 item 4) — with a minute more for its reads and sha256 checks; a
+ * `savedBytes` restore in: docs/plans/archive/film-crew.md R34 item 4) — with a minute more for its reads and sha256 checks; a
  * reset's removals take far less. It follows the space lock's bounds as they change. Past it the launch is refused,
  * logged `team.wait_timed_out`: 540 s for a space no allowance has sized and nothing saved in increments.
  */
@@ -1063,7 +1141,7 @@ function setupLockWaitMs(entries: number, savedBytes: number): number {
 /** The holder a reset names itself as on a channel's persistence lock, as a waiting team's `team.waiting` says it. */
 const RESET_HOLDER = '--reset-state';
 
-/** The most characters of a failed tool call's reason a `tool_done` carries (docs/plans/portal-agent-activity.md R3). */
+/** The most characters of a failed tool call's reason a `tool_done` carries (docs/plans/archive/portal-agent-activity.md R3). */
 const TOOL_OUTCOME_MAX = 64;
 
 /** Adds `by` to a counter by key, dropping the key at zero. */
@@ -1084,7 +1162,7 @@ function finalWaitFor(record: AgentRecord): Promise<unknown> {
 }
 
 /**
- * A fill that says which archive it is on (docs/plans/film-crew.md R34 item 4): a space saved in increments is
+ * A fill that says which archive it is on (docs/plans/archive/film-crew.md R34 item 4): a space saved in increments is
  * restored in several, each reported as the phase `restoring <i>/<n>`. A space saved whole is one copy, as before,
  * and reports none.
  */
@@ -1103,10 +1181,22 @@ function localModels(launch: PreparedLaunch): string[] {
   return [launch.entry?.id, launch.embeddingEntry?.id].filter((m): m is string => m !== undefined);
 }
 
-/** A measurement call's fields beside `model` (docs/plans/model-training-team.md R37): every other is refused. */
+/** A measurement call's fields beside `model` (docs/plans/archive/model-training-team.md R37): every other is refused. */
 const MEASUREMENT_FIELDS: ReadonlySet<string> = new Set(['messages', 'maxTokens', 'tools']);
 
 /** Brings agents online, keeps track of them, and carries their channel, model and module calls, restarts and stops. */
+
+/** The channel, agent and meter conversation of an application setup page's test call (docs/plans/chat.md, "Capabilities"). */
+const MODULE_SETUP = 'module-setup';
+
+/** A refused reservation's words, for the setup page's test. */
+function reservedRefusal(reserved: Exclude<ReserveOutcome, { readonly ok: true }>, module: string): string {
+  if (reserved.reason === 'budget_exceeded')
+    return `the ${reserved.cap} cap of ${String(reserved.limit)} USD would be passed`;
+  if (reserved.reason === 'not_enabled') return `module ${module} is not enabled`;
+  return 'metering.json does not parse';
+}
+
 export class AgentSupervisor {
   /** The staged contexts a launch holds, so a prune never removes one in use (debt D322). */
   private readonly stagedContexts = new StagedContexts();
@@ -1125,8 +1215,15 @@ export class AgentSupervisor {
   private readonly blackboards = new WeakMap<Channel, Blackboard>();
   /** Persisted identities in use — launching, online, stopping — or being erased, by key (agent-persistence R2, R16). */
   private readonly inUse = new Map<string, 'agent' | 'erase'>();
+  /** The offline parts of the erases of each channel, the last one's end: the next begins when it has ended (R63). */
+  private readonly offlineErases = new Map<string, Promise<void>>();
   /** The persistence of each channel a team persisting its board is on (R14). */
   private readonly persistedChannels = new Map<Channel, PersistedChannel>();
+  /**
+   * The channels whose file space is a team launch's alone: none was there as it began, or it filled an empty one, and no
+   * team has come online whole since, nor a solo agent. The last launch to fail there removes it (`leaveNoSpace`).
+   */
+  private readonly launchSpaces = new Set<string>();
   /**
    * How many team launches hold each published persistence (R1; the cleanup review's R1-DESIGN-004): each that
    * published or joined it, while it launches, and for good once whole. A failed launch gives its hold back, and the
@@ -1150,7 +1247,7 @@ export class AgentSupervisor {
   /** Saved state's routes (agent-persistence R5, R16). */
   readonly state: StateOperations;
   /**
-   * The home's licence agreement (docs/plans/licence-agreement.md R1–R4): every launch's check before anything starts
+   * The home's licence agreement (docs/plans/archive/licence-agreement.md R1–R4): every launch's check before anything starts
    * (R3), and the control route's yes (R4).
    */
   readonly licences: LicenceAgreements;
@@ -1170,6 +1267,16 @@ export class AgentSupervisor {
    * R24), since the stop does not wait for a launch and nothing would bound a build the daemon left behind.
    */
   private readonly engineBuildsAbandoned = new AbortController();
+  /**
+   * Aborted as stopAll begins: a launch staging its image gives up at its next step and removes what it was writing
+   * (chat plan, leftover 17).
+   */
+  private readonly launchesAbandoned = new AbortController();
+  /**
+   * Every image staging in hand, each settled once it has made its folder or given up: a launch staging has no record
+   * for stopAll to stop, and stopAll waits for these, so that nothing of one is written under the home after it resolves.
+   */
+  private readonly stagings = new Set<Promise<void>>();
   /** A persisted team's saved files, for the space its first member's start creates (agent-files R15). */
   private readonly pendingFills = new Map<Channel, SpaceFill>();
   /**
@@ -1178,7 +1285,7 @@ export class AgentSupervisor {
    */
   private readonly pendingSpaceFills = new Map<Channel, Map<string, SpaceFill>>();
   /**
-   * The allowance of the team on each channel (docs/plans/film-crew.md R32): claimed by each launch of a team that
+   * The allowance of the team on each channel (docs/plans/archive/film-crew.md R32): claimed by each launch of a team that
    * declares one as it decides to come onto the channel, the channel's being the first claim still held; a launch
    * that fails gives back its own claim alone, and all go with the channel's stop. A member of that team sizes the
    * channel from it.
@@ -1189,7 +1296,7 @@ export class AgentSupervisor {
     { readonly team: string; readonly allowance: Allowance }
   >();
   /**
-   * The member each channel's team resumes at a relaunch (docs/plans/film-crew.md R29a): claimed and given back as
+   * The member each channel's team resumes at a relaunch (docs/plans/archive/film-crew.md R29a): claimed and given back as
    * the allowance is. Only that member's token may write the channel's resume record.
    */
   private readonly resumables = new ChannelClaims<
@@ -1337,6 +1444,14 @@ export class AgentSupervisor {
     return this.records.has(token);
   }
 
+  /**
+   * How many image stagings are in hand: a launch's, from its start until it has made its folder or given up. Zero when no
+   * launch is staging, so a count that stays above it names a staging nothing forgot (chat plan, leftover 17).
+   */
+  stagingsInHand(): number {
+    return this.stagings.size;
+  }
+
   /** Every token issued to an agent in this run, online or exited (docs/plans/archive/inspectable-logs.md R4). */
   issuedTokens(): readonly string[] {
     return [...this.issued];
@@ -1360,10 +1475,10 @@ export class AgentSupervisor {
   }
 
   /**
-   * The space route (agent-files R3a): makes the channel's file space ready and reports its usage and the cloud-granted
-   * agents its files may reach (R7). A space that exists is measured; one that does not is created from `recipe`'s
-   * image, made ready as a launch makes it (the runtime, then the image, each a phase); with no agent online and no
-   * recipe, NoAgentToRead, creating nothing.
+   * The space route (agent-files R3a), asked before a file is sent: what the channel's space holds, its bounds, and the
+   * cloud-granted agents the file may reach (R7). It makes no space (applications R81a): the file is kept by the daemon
+   * (files/held.ts) and copied in with its message, once its agents are there. With a `recipe`, whose agent the message
+   * launches, the launch's own checks come first, its licences among them.
    */
   async prepareSpace(
     channel: Channel,
@@ -1374,11 +1489,10 @@ export class AgentSupervisor {
     readonly bytes: number;
     readonly entries: number;
     readonly cloudAgents: readonly string[];
-    /** The space's own ceilings (docs/plans/film-crew.md R32): what the CLI and the portal check a file against. */
+    /** The space's own ceilings (docs/plans/archive/film-crew.md R32): what the CLI and the portal check a file against. */
     readonly bounds: SpaceBounds;
   }> {
     const online = this.online().filter((r) => r.channel === channel && !r.stopping);
-    if (online.length === 0 && recipeName === undefined) throw new NoAgentToRead(channel.name);
     // Resolved as the message's own launch after it resolves it, the agent's saved rung read (model-ladder R8), so the
     // licence asked for and the rung said are the ones that launch takes (the short review's R1-DESIGN-003).
     const recipe =
@@ -1396,7 +1510,7 @@ export class AgentSupervisor {
         sink.phase('modules', line);
       };
       // The message after the space launches the recipe's agent unless one is online on the channel, as ensureOnline
-      // decides: agreed first, before anything starts (docs/plans/licence-agreement.md R3; the step-2 code review's
+      // decides: agreed first, before anything starts (docs/plans/archive/licence-agreement.md R3; the step-2 code review's
       // R1-DESIGN-003 — another recipe's agent online is no reason to skip it). With its agent online, the message goes
       // to that agent, as one without a file does.
       if (online.some((r) => r.recipe.id === recipe.id)) await this.moduleEnsure(use, progress);
@@ -1418,26 +1532,7 @@ export class AgentSupervisor {
             topics: [],
             launchable: [],
           });
-    if (!this.props.files.exists(channel.name)) {
-      if (prepared === undefined) throw new NoAgentToRead(channel.name);
-      sink.phase('container_runtime', await this.props.runtime.ensureReady(this.props.daemonPort()));
-      const staged = await stageAgentImage({
-        root: this.props.root,
-        image: prepared.image,
-        stagingParent: this.props.stagingDir,
-        contexts: this.stagedContexts,
-        ...(this.props.vendor === undefined ? {} : { vendor: this.props.vendor }),
-      });
-      let ensured: EnsuredImage;
-      try {
-        ensured = await this.props.runtime.ensureImage(staged.spec);
-        sink.phase('image', `${prepared.image.repository} ${ensured.status}`);
-      } finally {
-        await staged.cleanup();
-      }
-      await this.props.files.ensure(channel.name, ensured.tag);
-    }
-    const usage = await this.props.files.usage(channel.name);
+    const usage = await this.usageNow(channel.name);
     const cloudAgents = [
       ...online.filter((r) => r.modules.cloudGranted).map((r) => present(r.handle, "an online agent's handle")),
       ...(prepared !== undefined && prepared.modules.cloudGranted ? [prepared.recipe.id] : []),
@@ -1451,7 +1546,21 @@ export class AgentSupervisor {
   }
 
   /**
-   * A production sizes its allowance (docs/plans/film-crew.md R32): a member of the team whose `team.json` declares
+   * What the channel's space holds now, or nothing: for one that is not made, which a file never makes (applications
+   * R81a), and for one a team's start or stop holds, where the file's copy with its message measures it again.
+   */
+  private async usageNow(channel: string): Promise<Pick<SpaceResponse, 'bytes' | 'entries'>> {
+    if (!this.props.files.exists(channel)) return { bytes: 0, entries: 0 };
+    try {
+      return await this.props.files.usage(channel);
+    } catch (error) {
+      if (error instanceof SpaceBusy || !this.props.files.exists(channel)) return { bytes: 0, entries: 0 };
+      throw error;
+    }
+  }
+
+  /**
+   * A production sizes its allowance (docs/plans/archive/film-crew.md R32): a member of the team whose `team.json` declares
    * one, in a conversation in which it holds a delivery, gives the count of every unit not yet finished. Each figure
    * becomes the larger of its current value and what is used or held now plus the allowance's base plus every counted
    * unit: the conversation's posts budget, and the channel space's bytes, entries, returned files and largest
@@ -1525,7 +1634,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A team's entry member says whether a relaunch resumes it (docs/plans/film-crew.md R29a): accepted only from the
+   * A team's entry member says whether a relaunch resumes it (docs/plans/archive/film-crew.md R29a): accepted only from the
    * member its team's `resume` names, and only in a conversation in which it holds a delivery. The daemon then writes
    * `{resume, user, conversation, message, at}` — the user the conversation's asker as the channel records it, the
    * message its input (a conversation is named by its input's id) — as the channel's resume record, in its state
@@ -1692,7 +1801,7 @@ export class AgentSupervisor {
     const giveBackAndStart = async (): Promise<StartForLaunchResult> => {
       try {
         // The licence agreement first, before anything starts, and again once the boot's module ensure has settled
-        // (docs/plans/licence-agreement.md R3, question 2): refused, never asked, naming the outstanding items the
+        // (docs/plans/archive/licence-agreement.md R3, question 2): refused, never asked, naming the outstanding items the
         // launch would use.
         const unagreed = await this.agreedOnceEnsured(launchable.recipe.id, {
           recipes: [launchable.recipe],
@@ -1724,7 +1833,7 @@ export class AgentSupervisor {
         return { ok: false, outcome: this.launchFailure(error, channel, by, request.recipe, conversation) };
       }
     };
-    // The chat says what the launcher does before the new agent joins and greets (docs/plans/demo-scene-refresh.md R14).
+    // The chat says what the launcher does before the new agent joins and greets (docs/plans/archive/demo-scene-refresh.md R14).
     channel.post({ from: by, kind: 'status', text: launchingStatus(request.recipe) });
     // A launch job from here, in the turn its stopping checks passed, until its start settles: the channel's stop waits
     // for it, as for every launch (portal-demo-stop R2; the cleanup review's R1-DESIGN-003).
@@ -1823,7 +1932,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A launch's licence check and the boot's tree-module ensure, before its module checks (docs/plans/licence-agreement.md
+   * A launch's licence check and the boot's tree-module ensure, before its module checks (docs/plans/archive/licence-agreement.md
    * R3; boot-module-ensure.md R2): R3's check first, before the ensure's wait; then the wait, its progress lines to
    * `onEnsureProgress`; then R3's check again, against the modules the ensure may have reinstalled meanwhile — a pack's
    * notice or model changed by a pull (the step-2 code review's R1-DESIGN-004). The refusal, or undefined to go on.
@@ -1860,7 +1969,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * The launcher's word that its launch failed (docs/plans/demo-scene-refresh.md R14), with the launch's reason — said
+   * The launcher's word that its launch failed (docs/plans/archive/demo-scene-refresh.md R14), with the launch's reason — said
    * only while it is on the channel, and online, to say it, and never for a stop, which ends the launcher too.
    */
   private sayLaunchFailed(channel: Channel, by: string, recipe: string, outcome: LaunchFailure): void {
@@ -2032,6 +2141,7 @@ export class AgentSupervisor {
     const stopping = this.stoppingReason(channel.name);
     if (stopping !== undefined) throw refusedTeam(await this.props.definitions.team(teamName), stopping);
     const end = this.beginLaunch(channel.name);
+    if (!this.props.files.exists(channel.name)) this.launchSpaces.add(channel.name);
     const launch: TeamLaunch = { counted: false, held: undefined, resume: undefined };
     const teamLaunch = { team: teamName, channel: channel.name };
     this.teamLaunches.add(teamLaunch);
@@ -2039,6 +2149,7 @@ export class AgentSupervisor {
     try {
       const agents = await this.launchTeamMembers(teamName, channel, sink, launch, rungs);
       whole = true;
+      this.launchSpaces.delete(channel.name);
       return agents;
     } finally {
       this.endTeamLaunch(channel, launch, whole);
@@ -2053,6 +2164,8 @@ export class AgentSupervisor {
           await this.props.installs?.stop(launch.workspaceRun);
           await this.props.workspaces?.removeRun(channel.name, launch.workspaceRun);
         }
+        await launch.ended;
+        await this.leaveNoSpace(channel);
       }
       // Its data folder given back once no member of it is left (R21): at once for a launch that started none.
       launch.dataHold?.settle();
@@ -2061,8 +2174,39 @@ export class AgentSupervisor {
     }
   }
 
-  /** Why nothing may launch onto the channel now (portal-demo-stop R2): the daemon or the channel is stopping. */
-  private stoppingReason(channel: string): string | undefined {
+  /**
+   * The channel's file space removed by the last team launch to fail there, when it was made or filled for such launches
+   * alone and nobody is on the channel or on the way to it: what is in it is the team's saved files, which are saved
+   * still, and what a member of no team wrote. Left, it refused every later launch `files_space_in_use` until the daemon
+   * restarted (found 2026-12-11). Kept where a person's file or an agent's returned one is in it, which nothing else may
+   * hold. Under the channel's persistence lock, so a team launched meanwhile decides on the channel as this leaves it;
+   * held by another, the channel is not this launch's to clear.
+   */
+  private async leaveNoSpace(channel: Channel): Promise<void> {
+    const { name } = channel;
+    const { files } = this.props;
+    const release = this.setupLock(name).tryAcquire("a failed launch's clearing");
+    if (release === undefined) return;
+    try {
+      const others = [...this.launchJobs.values()].filter((each) => each === name).length > 1;
+      const someone = others || [...this.records.values()].some((record) => record.channel === channel);
+      if (!this.launchSpaces.has(name) || someone || this.stoppingReason(name) !== undefined) return;
+      if (!files.exists(name) || files.handedOn(name)) return;
+      await files.remove(name);
+      this.launchSpaces.delete(name);
+    } catch (error) {
+      // Logged where it happened (files.space_remove_failed): the launch's own failure is the one to answer.
+      if (!(error instanceof FileSpaceRemoveFailed)) throw error;
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * Why nothing may launch onto the channel now (portal-demo-stop R2): the daemon or the channel is stopping. Public for the
+   * applications' start of a team (chat step 10, R49), which is told `stopped` rather than a launch's refusal.
+   */
+  stoppingReason(channel: string): string | undefined {
     if (this.closing) return 'the daemon is stopping';
     return this.channelStopDeadlines.has(channel) ? `channel ${channel} is stopping` : undefined;
   }
@@ -2102,7 +2246,7 @@ export class AgentSupervisor {
     const held = launch.held;
     if (whole || held === undefined) return;
     launch.held = undefined;
-    this.releaseHold(channel, held);
+    launch.ended = this.releaseHold(channel, held);
   }
 
   /**
@@ -2113,24 +2257,27 @@ export class AgentSupervisor {
    * holds nothing: a solo agent never persists it. Its saved files not yet filled always go (only its publication sets
    * them, and no other can publish while it is there, or while a stop that removed it runs). Once the channel or the
    * daemon is stopping, the persistence itself is the stop's, which finalises what it found published with its board
-   * as it stands: removed here, the final checkpoint would save an empty board over the saved one.
+   * as it stands: removed here, the final checkpoint would save an empty board over the saved one. Taken away here, it
+   * begins no checkpoint more; the end of the one running is returned.
    */
-  private releaseHold(channel: Channel, held: PersistedChannel): void {
+  private releaseHold(channel: Channel, held: PersistedChannel): Promise<void> | undefined {
     const left = present(this.persistHolds.get(held), "a held persistence's count") - 1;
     if (left > 0) {
       this.persistHolds.set(held, left);
-      return;
+      return undefined;
     }
     this.persistHolds.delete(held);
     this.pendingFills.delete(channel);
     this.pendingSpaceFills.delete(channel);
-    if (this.persistedChannels.get(channel) !== held || this.stoppingReason(channel.name) !== undefined) return;
+    if (this.persistedChannels.get(channel) !== held || this.stoppingReason(channel.name) !== undefined)
+      return undefined;
     this.persistedChannels.delete(channel);
     this.blackboards.delete(channel);
+    return held.end();
   }
 
   /**
-   * A data folder team's folder (docs/plans/model-training-team.md R21), held before any base or container: its set
+   * A data folder team's folder (docs/plans/archive/model-training-team.md R21), held before any base or container: its set
    * checked again, `run/` made, and one run on it at a time — a second launch refused naming the first — the hold noted
    * on `decided` for the launch to settle. The root `job` its pack's jobs are given; undefined for a team that takes none.
    */
@@ -2139,7 +2286,7 @@ export class AgentSupervisor {
     const gate = this.props.dataFolders;
     if (gate === undefined)
       throw new Error(
-        `team ${team.id} says "dataFolder": true (docs/plans/model-training-team.md R21), but this daemon has no data folder gate: it cannot launch`,
+        `team ${team.id} says "dataFolder": true (docs/plans/archive/model-training-team.md R21), but this daemon has no data folder gate: it cannot launch`,
       );
     const held = await gate.hold(team.id, `team ${team.id} on channel ${channel.name}`);
     if (!held.ok) throw new ModuleRefused(`team ${team.id}: ${held.reason}`);
@@ -2178,7 +2325,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A team's workspace (docs/plans/coding-team.md R8, R9): for a team that declares one, the launch's workspace and
+   * A team's workspace (docs/plans/archive/coding-team.md R8, R9): for a team that declares one, the launch's workspace and
    * packages volumes, made once the team is decided onto the channel and before its first member starts, and each
    * member's launch given the workspace at its path in the member's mode (`prepared` is in team.json's order). The run
    * is noted on `decided`, so a launch that fails removes its volumes. A team with none is returned unchanged.
@@ -2195,7 +2342,7 @@ export class AgentSupervisor {
     const volumes = this.props.workspaces;
     if (volumes === undefined)
       throw new Error(
-        `team ${team.id} declares a workspace (docs/plans/coding-team.md R8), but this daemon has no workspace volumes: it cannot launch`,
+        `team ${team.id} declares a workspace (docs/plans/archive/coding-team.md R8), but this daemon has no workspace volumes: it cannot launch`,
       );
     // R21: the records the user keeps, said before the run makes another.
     const runsDir = join(this.props.ashaHome, TEAM_RUNS_FOLDER);
@@ -2260,7 +2407,7 @@ export class AgentSupervisor {
     await this.refuseTeamOverTheMemoryRule(team, members);
     this.refuseTeamNotesOffTheMachine(team, members);
     await this.askScheduler(`team ${team.id}`, residentOf(members));
-    // Each member's ladders over the whole team's residents (docs/plans/image-generation.md R4).
+    // Each member's ladders over the whole team's residents (docs/plans/archive/image-generation.md R4).
     const machine = await this.machine();
     const prepared: PreparedLaunch[] = await Promise.all(
       members.map(async (m) => ({ ...m, ladders: await this.laddersOf(m, residentOf(members), machine) })),
@@ -2292,9 +2439,7 @@ export class AgentSupervisor {
     for (const launch of launches) {
       sink.member(present(launch.name, "a team member's name"), launch.recipe.id);
       try {
-        const agent = await this.start(launch, channel, sink);
-        started.push(agent);
-        sink.launched(agent);
+        await this.startMember(launch, channel, sink, started);
       } catch (error) {
         throw await this.rollBackTeam(team, channel, present(launch.name, "a team member's name"), error, started);
       }
@@ -2334,6 +2479,24 @@ export class AgentSupervisor {
     return started;
   }
 
+  /**
+   * One member of a team started and added to `started`, then — once the sink has had its say — announced. It is in
+   * `started` before the sink is asked, so a member the sink refuses is stopped by the rollback with the rest.
+   */
+  private async startMember(
+    launch: PreparedLaunch,
+    channel: Channel,
+    sink: TeamSink,
+    started: OnlineAgent[],
+  ): Promise<void> {
+    const agent = await this.start(launch, channel, sink);
+    started.push(agent);
+    // No extra turn for a sink that waits for nothing: a team without an API member launches as it always did.
+    const joined = sink.joined?.(agent);
+    if (joined !== undefined) await joined;
+    sink.launched(agent);
+  }
+
   /** Whole: a team that evicts its oldest files makes room so from now until its space goes (image-generation R40). */
   private evictIfDeclared(team: Team, channel: Channel): void {
     if (team.evict === 'oldest') this.props.files.evictOldest(channel.name);
@@ -2352,13 +2515,11 @@ export class AgentSupervisor {
     error: unknown,
     stopping: readonly OnlineAgent[],
   ): Promise<TeamLaunchFailed> {
-    this.props.logger.error('team.launch_failed', {
-      team: team.id,
-      channel: channel.name,
-      member,
-      stopping: stopping.map((a) => a.handle),
-      error,
-    });
+    const failure = { team: team.id, channel: channel.name, member, stopping: stopping.map((a) => a.handle), error };
+    // An API document's refusal is logged once, at error, by the registry that refused it, and a stop of the daemon is
+    // no error: the rollback it causes is said, with whom it stops, below an error, never a second one.
+    if (error instanceof ApiLaunchRefused) this.props.logger.warn('team.launch_failed', failure);
+    else this.props.logger.error('team.launch_failed', failure);
     await Promise.all(
       stopping.map((agent) => {
         const record = [...this.records.values()].find((r) => r.channel === channel && r.handle === agent.handle);
@@ -2663,6 +2824,7 @@ export class AgentSupervisor {
         : undefined;
     const { pending: fill, filled } = await this.fillSavedFiles(channel, team, pointer, phase);
     if (filled || fill !== undefined) launch.resume = record;
+    if (filled) this.launchSpaces.add(channel.name);
     const spaceFills = await this.fillSavedSpaces(channel, team, pointer, phase);
     const saved = team.persist.includes('board')
       ? await savedBoard(this.props.state, pointer, channel.name)
@@ -2689,7 +2851,7 @@ export class AgentSupervisor {
       keepsMemoryOnline: () => this.online().some((r) => r.channel === channel && r.keepsMemory),
       pointer,
       stopDeadlines: () => this.stopDeadlines ?? this.channelStopDeadlines.get(channel.name),
-      // A team that declares an allowance saves its files in increments (docs/plans/film-crew.md R34).
+      // A team that declares an allowance saves its files in increments (docs/plans/archive/film-crew.md R34).
       ...(team.allowance === undefined ? {} : { increments: true as const }),
       // Its spaces with its files, as they are saved (model-training-team R29).
       ...(team.spaces.length === 0
@@ -2768,7 +2930,7 @@ export class AgentSupervisor {
     const record = this.require(token);
     if (record.handle !== undefined)
       throw new AgentRequestInvalid(`${record.handle} already has a channel stream open`);
-    // Its stream hears each raise of its channel space's bounds (docs/plans/film-crew.md R32), until it closes.
+    // Its stream hears each raise of its channel space's bounds (docs/plans/archive/film-crew.md R32), until it closes.
     if (onBounds !== undefined) this.boundsListeners.set(token, onBounds);
     const delivered = (delivery: Delivery): void => {
       const traceId = traceIdFor(delivery.message.conversation);
@@ -2782,11 +2944,11 @@ export class AgentSupervisor {
       deliveryTimeoutMs: record.recipe.messageTimeoutMs,
       topics: record.launch.topics,
       nestedCalls: record.recipe.nestedCalls === true,
-      // Its gathers carry its earlier calls in the conversation (docs/plans/nonneural-3d-modeler.md R15a), only when its recipe says so.
+      // Its gathers carry its earlier calls in the conversation (docs/plans/archive/nonneural-3d-modeler.md R15a), only when its recipe says so.
       singleConsult: record.recipe.singleConsult === true,
-      // Its message to itself is its next unit (docs/plans/film-crew.md R3a), only when its recipe says so.
+      // Its message to itself is its next unit (docs/plans/archive/film-crew.md R3a), only when its recipe says so.
       selfDelivery: record.recipe.selfDelivery === true,
-      // Its statuses restart its bound (docs/plans/coding-team.md R27), only when its recipe says so.
+      // Its statuses restart its bound (docs/plans/archive/coding-team.md R27), only when its recipe says so.
       progressBound: record.recipe.progressBound === true,
       noPass: record.recipe.noPass === true,
       // Its consults of any one addressee in a conversation are capped (PAT-0), only when its recipe says so.
@@ -2851,7 +3013,7 @@ export class AgentSupervisor {
       return;
     }
     // An online agent gone with no stop of it begun — the daemon's and a channel's stops begin one for each agent — is a
-    // failure, said once as its status before it is suspended or leaves (docs/plans/demo-scene-refresh.md R6).
+    // failure, said once as its status before it is suspended or leaves (docs/plans/archive/demo-scene-refresh.md R6).
     this.sayFailed(record);
     if (this.restartable(record)) record.channel.suspend(record.handle);
     else if (!this.ownedByRestart(record)) record.channel.leave(record.handle, 'channel stream closed');
@@ -2869,7 +3031,7 @@ export class AgentSupervisor {
 
   /**
    * An online agent gone with no stop of it begun — the daemon's and a channel's stops begin one for each agent — is a
-   * failure, said once as its status before it is suspended or leaves (docs/plans/demo-scene-refresh.md R6): from the
+   * failure, said once as its status before it is suspended or leaves (docs/plans/archive/demo-scene-refresh.md R6): from the
    * stream's close or the exit, whichever the daemon sees first.
    */
   private sayFailed(record: AgentRecord): void {
@@ -2908,7 +3070,7 @@ export class AgentSupervisor {
     if (record.announcement === undefined && request.kind !== 'status') {
       throw new AgentRequestInvalid('announce yourself with a status message before posting');
     }
-    // The harness's statuses for an agent are its alone (docs/plans/demo-scene-refresh.md R6, R14).
+    // The harness's statuses for an agent are its alone (docs/plans/archive/demo-scene-refresh.md R6, R14).
     if (request.kind === 'status' && isHarnessStatus(request.text))
       throw new AgentRequestInvalid(`"${request.text}" is a status only the harness posts`);
     // Only an agent offered ask_user asks the user (patterns-phase-3 R23), as only one offered reply_with_files returns files.
@@ -2930,7 +3092,7 @@ export class AgentSupervisor {
       record.markOnline();
     }
     // A hand-off — an agent's message to a named agent, itself included — is followed by a checkpoint of a channel
-    // saved in increments (docs/plans/film-crew.md R34 item 2).
+    // saved in increments (docs/plans/archive/film-crew.md R34 item 2).
     if (request.kind === 'internal' && request.to !== undefined) this.persistedChannels.get(record.channel)?.wrote();
     return message;
   }
@@ -2941,6 +3103,245 @@ export class AgentSupervisor {
     record.channel.ack(present(record.handle, "the agent's handle"), deliveryId);
     // A persisted channel is checkpointed after every acknowledged delivery on it, coalesced (R10, R14).
     this.persistedChannels.get(record.channel)?.request();
+  }
+
+  /**
+   * The token's agent asks for its persisted folders to be saved now, outside a message (docs/plans/chat.md, step 11; R51):
+   * answered once a checkpoint that began after the request is promoted, told `StateSaveFailed` when it failed, and
+   * `StateSaveEnded` when the agent is being stopped or has left. An agent that persists nothing is refused loudly.
+   */
+  saveState(token: string): Promise<void> {
+    const record = this.requireOnline(token);
+    if (record.persisted === undefined) {
+      this.props.logger.warn('state.save_refused', {
+        handle: record.handle ?? null,
+        channel: record.channel.name,
+        reason: 'not_persisted',
+      });
+      throw new AgentRequestInvalid('this agent persists nothing, so there is nothing to save');
+    }
+    return record.persisted.saveState();
+  }
+
+  /**
+   * The token's agent erases one thread of one user from everywhere the daemon keeps it (docs/plans/chat.md, step 11; R14,
+   * R53, R54, R55, R61, R63): refused `AgentRequestForbidden`, with nothing read, unless the agent holds a delivery or an API
+   * call of that user now. Then, all begun in the turn it is accepted, before anything is awaited — so what began after it
+   * is not of it (R63) — that user's inputs of the thread leave the record of unsaved deliveries of every persisted agent
+   * of the channel, online or not, and what an agent's launch was about to re-send of it, so no restart sends it again;
+   * what the channel and the application keep in memory of it is forgotten; and its lines leave the channel's transcripts,
+   * the conversations the channel holds of it written no more. The pages' memory of a send's key is not touched, since a
+   * repeat would post the message again (R64). It answers once all are done; a record or a file that could not be erased is
+   * told after the others are (`ThreadEraseIncomplete`, or `ThreadEraseFailed` for the transcripts alone), and repeating
+   * the erase finishes it. Logged with the channel and the counts, never the thread or the user.
+   */
+  async eraseThread(
+    token: string,
+    user: string,
+    thread: string,
+  ): Promise<{ readonly lines: number; readonly bytes: number }> {
+    const record = this.requireOnline(token);
+    const { channel } = record;
+    const handle = present(record.handle, "the agent's handle");
+    if (!channel.holdsDeliveryOf(handle, user) && this.props.apiUsers?.(token).includes(user) !== true) {
+      this.props.logger.warn('state.erase_thread_refused', { channel: channel.name });
+      throw new AgentRequestForbidden('this agent holds no call or delivery of that user');
+    }
+    // The cut-off (R63): the conversations of the thread that began before now.
+    const begun = channel.conversationsOf(user, thread);
+    const forgotten = this.props.forgetThread?.(channel.name, user, thread) ?? { prompts: 0 };
+    const resent = channel.forgetThread(user, thread);
+    // Every part has ended before an error is told (R61): one that failed does not answer for another still running.
+    const [pendingEnded, transcriptsEnded] = await Promise.allSettled([
+      this.erasePending(channel, user, thread, begun),
+      this.eraseTranscripts(channel, user, thread, begun),
+    ]);
+    if (pendingEnded.status === 'rejected' && transcriptsEnded.status === 'rejected')
+      throw new AggregateError(
+        [pendingEnded.reason, transcriptsEnded.reason],
+        'an erase of a thread failed in its records and in its transcripts',
+      );
+    if (pendingEnded.status === 'rejected') throw pendingEnded.reason as Error;
+    if (transcriptsEnded.status === 'rejected') throw transcriptsEnded.reason as Error;
+    const pending = pendingEnded.value;
+    const { erased, failure } = transcriptsEnded.value;
+    // Told only once every part is done: an erase that failed somewhere logs its failures, each by its own event, and no erase.
+    if (pending.failed > 0) throw new ThreadEraseIncomplete({ failed: pending.failed, of: pending.of }, failure);
+    if (failure !== undefined) throw failure;
+    this.props.logger.info('state.thread_erased', {
+      channel: channel.name,
+      ...erased,
+      pending: pending.removed,
+      ...forgotten,
+      resent,
+    });
+    return erased;
+  }
+
+  /**
+   * An erase of a thread, the part that is the channel's transcripts: what was erased, and the failure of the files that
+   * could not be, if any. `begun` are the conversations of the thread the channel holds: the writer stops writing lines of
+   * them, and spares one that begins after.
+   */
+  private async eraseTranscripts(
+    channel: Channel,
+    user: string,
+    thread: string,
+    begun: readonly string[],
+  ): Promise<{
+    readonly erased: { readonly lines: number; readonly bytes: number };
+    readonly failure?: ThreadEraseFailed;
+  }> {
+    try {
+      return { erased: await this.props.state.eraseThreadTranscript(channel.name, user, thread, begun) };
+    } catch (error) {
+      if (!(error instanceof ThreadEraseFailed)) throw error;
+      return { erased: error.erased, failure: error };
+    }
+  }
+
+  /**
+   * An erase of a thread, the part that is the records of unsaved deliveries (R61): every persisted agent of the channel.
+   * The ones online are erased through their own record, which is what writes it, and what their launch was about to
+   * re-send is dropped from its plan, both in the turn this is called (R63); the ones that are not, through a record
+   * loaded for it, the identity held in use while it is, the erases of one channel one after another (R63). An identity in
+   * use for a launch cannot be reached and counts as failed. Each failure is logged with the identity and the error, never
+   * the user or the thread.
+   */
+  private async erasePending(
+    channel: Channel,
+    user: string,
+    thread: string,
+    begun: readonly string[],
+  ): Promise<{ readonly removed: number; readonly failed: number; readonly of: number }> {
+    const online = [...this.records.values()].filter((r) => r.channel === channel);
+    // The messages each launch's plan no longer holds: no re-send of them will come, so their agent keeps no id of them.
+    const notResent = new Map<AgentRecord, ReadonlySet<string>>();
+    for (const record of online) {
+      const resends = record.resendPlan.resends.filter((r) => !(r.user === user && r.thread === thread));
+      if (resends.length === record.resendPlan.resends.length) continue;
+      notResent.set(
+        record,
+        new Set(record.resendPlan.resends.filter((r) => !resends.includes(r)).map((r) => r.originalMessage)),
+      );
+      record.resendPlan = { ...record.resendPlan, resends };
+    }
+    const own = online.flatMap((r) => (r.persisted === undefined || r.identityKey === null ? [] : [r]));
+    const keys = new Set(own.map((r) => r.identityKey));
+    const ownErased = own.map((r) =>
+      this.erased(present(r.identityKey, 'identity key'), () =>
+        present(r.persisted, 'persistence').eraseThread(user, thread, begun, notResent.get(r) ?? NOTHING_DROPPED),
+      ),
+    );
+    const offline = await this.afterEarlierErases(
+      channel.name,
+      () => this.eraseOffline(channel, keys, user, thread, begun),
+      EARLIER_ERASE_NOT_ENDED,
+    );
+    if (offline === EARLIER_ERASE_NOT_ENDED)
+      this.props.logger.error('state.pending_erase_failed', {
+        identity: channel.name,
+        error: new Error(`an earlier erase of this channel had not ended in ${String(THREAD_ERASE_MAX_MS)} ms`),
+      });
+    const outcomes = [...(await Promise.all(ownErased)), ...offline.outcomes];
+    const done = outcomes.filter((o): o is number => o !== undefined);
+    return {
+      removed: done.reduce((sum, o) => sum + o, 0),
+      failed: outcomes.length - done.length + offline.unlisted,
+      of: outcomes.length + offline.unlisted,
+    };
+  }
+
+  /**
+   * `run` once the offline parts of the erases of `channel` asked before it have ended (R63): two of them at once would
+   * each load a record and write it, the second's write bringing back what the first removed. `run` answers its own
+   * failures, but it can still reject: the logging of a failure throws when the log cannot be written (a full disk). That
+   * rejection is the caller's alone, and the chain does not carry it: the erase after it still runs once `run` has ended,
+   * and none is left unhandled. The wait is bounded by THREAD_ERASE_MAX_MS, the erase route's own bound: an earlier part
+   * that has not ended by then is answered `tooLate`, a failure the person may repeat, and `run` does not run afterwards.
+   * The next one still waits for the earlier part as well, so none runs beside it. A `run` that has begun is not bounded
+   * here.
+   */
+  private afterEarlierErases<T>(channel: string, run: () => Promise<T>, tooLate: T): Promise<T> {
+    const earlier = this.offlineErases.get(channel) ?? Promise.resolve();
+    let gaveUp = false;
+    let timer: NodeJS.Timeout | undefined;
+    const result = new Promise<T>((resolve) => {
+      timer = setTimeout(() => {
+        gaveUp = true;
+        resolve(tooLate);
+      }, THREAD_ERASE_MAX_MS);
+      void earlier.then(() => {
+        clearTimeout(timer);
+        if (!gaveUp) resolve(run());
+      });
+    });
+    // The chain ends when `run` has ended, however it ended: its rejection goes to the caller through `result`, not on.
+    const ended = Promise.all([
+      earlier,
+      result.then(
+        () => undefined,
+        () => undefined,
+      ),
+    ]).then(() => undefined);
+    this.offlineErases.set(channel, ended);
+    void ended.then(() => {
+      if (this.offlineErases.get(channel) === ended) this.offlineErases.delete(channel);
+    });
+    return result;
+  }
+
+  /**
+   * The identities of `channel` that are not online, each one's record erased (R61). When the store cannot list them, none
+   * and one record counted as failed (`unlisted`), logged by the channel, so the erase of the rest is still done and told.
+   */
+  private async eraseOffline(
+    channel: Channel,
+    online: ReadonlySet<string | null>,
+    user: string,
+    thread: string,
+    begun: readonly string[],
+  ): Promise<OfflineErase> {
+    let offline: AgentIdentity[];
+    try {
+      offline = (await this.props.state.agentsOf(channel.name)).filter((id) => !online.has(identityKey(id)));
+    } catch (error) {
+      this.props.logger.error('state.pending_erase_failed', { identity: channel.name, error });
+      return { outcomes: [], unlisted: 1 };
+    }
+    return {
+      outcomes: await Promise.all(offline.map((id) => this.erasedOffline(id, user, thread, begun))),
+      unlisted: 0,
+    };
+  }
+
+  /** One identity's erase: its count, or undefined, the failure logged with the identity alone (R61). */
+  private async erased(key: string, run: () => Promise<number>): Promise<number | undefined> {
+    try {
+      return await run();
+    } catch (error) {
+      this.props.logger.error('state.pending_erase_failed', { identity: key, error });
+      return undefined;
+    }
+  }
+
+  /** An identity that is not online: its record loaded, erased and written, the identity held in use meanwhile (R61). */
+  private erasedOffline(
+    identity: AgentIdentity,
+    user: string,
+    thread: string,
+    begun: readonly string[],
+  ): Promise<number | undefined> {
+    const key = identityKey(identity);
+    return this.erased(key, async () => {
+      if (this.inUse.has(key)) throw new IdentityInUse(key);
+      this.inUse.set(key, 'erase');
+      try {
+        return await erasePendingThread(key, await this.props.state.pending(identity), user, thread, begun);
+      } finally {
+        this.inUse.delete(key);
+      }
+    });
   }
 
   /** The conversation of a delivery the token's agent holds pending; refused not_holding_delivery otherwise. */
@@ -3010,7 +3411,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * What the OpenAI-compatible route needs before it translates a request (docs/plans/openai-compatible-endpoint.md R5,
+   * What the OpenAI-compatible route needs before it translates a request (docs/plans/archive/openai-compatible-endpoint.md R5,
    * R6, R15): the agent's chat model id, as the `model.chat` record names it, and its recipe's bound on generated
    * tokens. The agent must be online, as for a chat.
    */
@@ -3032,7 +3433,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * Where a workspace team's install runs (docs/plans/coding-team.md R36, R35), for its member running in `container`
+   * Where a workspace team's install runs (docs/plans/archive/coding-team.md R36, R35), for its member running in `container`
    * (the install route's asking director): the image that container runs, its run's workspace and packages volumes,
    * and its team's pack's hosts. Throws for a container no live workspace team's member runs: the route asks only for
    * a folder member of a run, so that is a defect.
@@ -3063,7 +3464,7 @@ export class AgentSupervisor {
 
   /**
    * One chat, as `chat` makes it, with what the OpenAI-compatible route answers beside the response
-   * (docs/plans/openai-compatible-endpoint.md R2, R11–R13): the call's `asha.chat` span id, its stream's figures, and
+   * (docs/plans/archive/openai-compatible-endpoint.md R2, R11–R13): the call's `asha.chat` span id, its stream's figures, and
    * the model's finish reason — llama-server's for a local model on an ok answer, else null (a provider's contract
    * carries none). `onOutput`, when given, receives with the span id: `begin` once every check has passed and before
    * the model call (a slot's wait included); `progress` for each prompt-reading progress chunk, which the channel's
@@ -3084,7 +3485,7 @@ export class AgentSupervisor {
     if (typeof body === 'object' && body !== null && 'model' in body)
       return this.measurementCall(record, body, parent, requestClosed);
     requireChatModel(record);
-    // The call's bound is the recipe's own (docs/plans/nonneural-3d-modeler.md R26(e)): a thinking modeler's
+    // The call's bound is the recipe's own (docs/plans/archive/nonneural-3d-modeler.md R26(e)): a thinking modeler's
     // thinking comes before its answer, so 4,096 cut it mid-thought.
     const request = parseChatRequest(body, record.recipe.maxTokens ?? DEFAULT_MAX_TOKENS);
     const conversation = this.callConversation(record, request, parent);
@@ -3451,7 +3852,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A measurement call (docs/plans/model-training-team.md R33 "The call", R37): a chat call naming a run model, from its
+   * A measurement call (docs/plans/archive/model-training-team.md R33 "The call", R37): a chat call naming a run model, from its
    * pack's runModels member alone, refused as an unknown model from anyone else. Its body takes `messages`,
    * `maxTokens`, `tools` and `model` alone, `maxTokens` within the recipe's bound. It is sent to the run model's own
    * server with its base entry's `chat_template_kwargs` and tools' form and no sampling field, its reply never
@@ -3626,6 +4027,7 @@ export class AgentSupervisor {
       conversation: call.conversation,
       // The conversation came from a trace delivered on this channel (requireDeliveredTrace): the channel holds it.
       user: present(record.channel.askerOf(call.conversation), "the model call's conversation's asker"),
+      ...record.channel.threadOf(call.conversation),
       handle: present(record.handle, "the agent's handle"),
       recipe: record.recipe.id,
       model: call.model ?? modelName(record),
@@ -3717,7 +4119,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * The agent `token` names, as the run-model routes need it (docs/plans/model-training-team.md R33): its channel, its
+   * The agent `token` names, as the run-model routes need it (docs/plans/archive/model-training-team.md R33): its channel, its
    * team's pack, its member name, and that pack manifest's `runModels` — undefined for an agent of no team, of a team
    * of the tree, or of a pack that declares none, each of which the service refuses. An agent not online is refused as
    * a module call is.
@@ -3727,7 +4129,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * The agent `token` names, as the dataset stage needs it (docs/plans/model-training-team.md R20, Answered 30): whether
+   * The agent `token` names, as the dataset stage needs it (docs/plans/archive/model-training-team.md R20, Answered 30): whether
    * its recipe says `datasets: true`, its team, and the values of its team's pack's `adapt_dataset` command's `measure`
    * enum ([] for an agent of no pack, or a pack with no such enum), and the data folder its team's launch holds (R21),
    * fixed at that launch, never folders.json read again. An agent not online is refused as a module call is.
@@ -3828,12 +4230,36 @@ export class AgentSupervisor {
   }
 
   /**
-   * A granted module tool's call (docs/plans/extension-modules.md R8): its conversation from the call's validated
+   * A granted module tool's call (docs/plans/archive/extension-modules.md R8): its conversation from the call's validated
    * trace, never the body; 403 `module_forbidden` for a tool the recipe does not grant, logged; 400 `bad_request` for a
    * body or arguments its schema refuses; otherwise 200 with every outcome, failures included. A consequential call —
    * or one that sends local files off the machine after untrusted input (R15) — is held for the user's approval and
    * never sent (R12 (a)).
    */
+  /**
+   * docs/plans/chat.md, "Capabilities": a tool of a module that is not set up is answered here, never reaching the module
+   * or the meter: the model reads `capability_off`, and the description it was offered said why. A job's command is
+   * answered here too. Undefined for any other call, which is made.
+   */
+  private answeredBeforeCall(
+    record: AgentRecord,
+    granted: GrantedTool,
+  ): { readonly status: 200; readonly body: ModuleCallResponse } | undefined {
+    // resource-scheduler R16: a job runs only as a job, never as a call.
+    if (granted.kind === 'command' && (granted.declaration as { readonly job?: unknown }).job !== undefined)
+      return {
+        status: 200,
+        body: { ok: false, reason: 'invalid_arguments', detail: `${granted.tool} is a job: start it with jobs` },
+      };
+    if (granted.off === undefined) return undefined;
+    this.props.logger.info('module.capability_off', {
+      agent: record.handle,
+      module: granted.module,
+      tool: granted.tool,
+    });
+    return { status: 200, body: { ok: false, reason: 'capability_off', detail: granted.off } };
+  }
+
   async moduleCall(
     token: string,
     body: unknown,
@@ -3861,13 +4287,15 @@ export class AgentSupervisor {
       return bad('the body is {tool: <wire name>, arguments: {…}}');
     const granted = record.modules.tools.get(tool);
     if (granted === undefined) {
+      // The name the agent sent, logged with the daemon's secrets taken out before it is cut (R192).
+      const named = this.props.redacted(tool).slice(0, 64);
       this.props.logger.error('module.failed', {
         agent: record.handle,
         channel: record.channel.name,
-        tool: tool.slice(0, 64),
+        tool: named,
         reason: 'module_forbidden',
         error: new Error(
-          `${present(record.handle, "the agent's handle")}'s recipe ${record.recipe.id} grants no ${tool.slice(0, 64)}`,
+          `${present(record.handle, "the agent's handle")}'s recipe ${record.recipe.id} grants no ${named}`,
         ),
       });
       return {
@@ -3878,12 +4306,8 @@ export class AgentSupervisor {
         },
       };
     }
-    // resource-scheduler R16: a job runs only as a job, never as a call.
-    if (granted.kind === 'command' && (granted.declaration as { readonly job?: unknown }).job !== undefined)
-      return {
-        status: 200,
-        body: { ok: false, reason: 'invalid_arguments', detail: `${granted.tool} is a job: start it with jobs` },
-      };
+    const answered = this.answeredBeforeCall(record, granted);
+    if (answered !== undefined) return answered;
     let readsLocal = false;
     if (granted.kind === 'tool') {
       const problem = argumentsProblem(granted.parameters, args);
@@ -4083,10 +4507,10 @@ export class AgentSupervisor {
   }
 
   /**
-   * One module call, told to the channel's watchers (docs/plans/portal-agent-activity.md R3): a `tool_start` before
+   * One module call, told to the channel's watchers (docs/plans/archive/portal-agent-activity.md R3): a `tool_start` before
    * anything else, with its arguments' summary (R4) — none for a consequential call, whose arguments stay off the
    * channel (R12 (a)) — and a laddered command's estimate, its rung's on this host, or `firstRunHere` when it has none
-   * (docs/plans/image-generation.md R25, R26); then makeModuleCall, its host server's step lines a `tool_progress` each,
+   * (docs/plans/archive/image-generation.md R25, R26); then makeModuleCall, its host server's step lines a `tool_progress` each,
    * at most one a second; then exactly one `tool_done`, `internal` when the call threw, which still throws, and no
    * `tool_progress` after it. A laddered call that ended ok has its wall time recorded as this host's, before it
    * answers (R26); a refused, failed or thrown one has not.
@@ -4106,7 +4530,7 @@ export class AgentSupervisor {
       module: granted.module,
       tool: granted.tool,
     };
-    const summary = opts.consequential ? '' : argumentSummary(args);
+    const summary = opts.consequential ? '' : argumentSummary(args, this.props.redacted);
     const rung = this.ladderRung(record, granted, args);
     const estimate =
       rung === undefined
@@ -4209,6 +4633,7 @@ export class AgentSupervisor {
       channel: record.channel.name,
       conversation: call.conversation,
       user: present(record.channel.askerOf(call.conversation), "the module call's conversation's asker"),
+      ...record.channel.threadOf(call.conversation),
       handle: call.handle,
       call: call.call,
       module: granted.module,
@@ -4234,7 +4659,7 @@ export class AgentSupervisor {
 
   /**
    * The launch's budget for a laddered command, less — for a host environment's rung — what every other host
-   * environment's server still holds over its floor from its last call (docs/plans/film-crew.md R33). The offer in the
+   * environment's server still holds over its floor from its last call (docs/plans/archive/film-crew.md R33). The offer in the
    * welcome is unchanged.
    */
   private ladderBudget(ladder: LaunchLadder): { readonly budgetGiB: number; readonly breakdown: string } {
@@ -4268,7 +4693,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A laddered command's call naming a rung this launch cannot run (docs/plans/image-generation.md R5, R6), refused
+   * A laddered command's call naming a rung this launch cannot run (docs/plans/archive/image-generation.md R5, R6), refused
    * before anything runs: one over the budget `insufficient_resources` with what the budget is made of; one within it
    * whose models this machine's server is not given `module_unavailable`; each logged at warn. Undefined otherwise.
    */
@@ -4299,7 +4724,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * After a host environment's laddered call has returned, whatever its outcome (docs/plans/film-crew.md R33): its
+   * After a host environment's laddered call has returned, whatever its outcome (docs/plans/archive/film-crew.md R33): its
    * rung is what that environment's server now holds, at its declared peak, for as long as the server runs. The
    * holdings record it only when that server answered the call: one the plugin runner refused before posting it — a
    * refused path, a read set too large — or that started no server, records nothing (the short review's
@@ -4507,6 +4932,84 @@ export class AgentSupervisor {
           `${String(unsettled)} approved call(s) had not ended ${String(ms)} ms after the reclaim: their outcome is not audited`,
         ),
       });
+  }
+
+  /** The secrets `module` declares that the store does not hold ([] for an unknown module, which declares none). */
+  private async missingSecrets(module: string): Promise<readonly string[]> {
+    const declared = this.props.modules.installed.get(module)?.manifest.secrets ?? [];
+    if (declared.length === 0) return [];
+    const stored = await this.props.modules.secrets.names(module);
+    return declared.filter((name) => !stored.includes(name));
+  }
+
+  /**
+   * Whether an agent on `channel` was launched with `module` off, as not set up (docs/plans/chat.md, "Capabilities"):
+   * such a team gets the module only when it starts again.
+   */
+  launchedWithout(channel: string, module: string): boolean {
+    return [...this.records.values()].some((r) => r.channel.name === channel && r.modules.off.includes(module));
+  }
+
+  /**
+   * One call of a module's tool for an application's setup page (docs/plans/chat.md, "Capabilities"): the owner's
+   * "Test the key", made as an agent's call is, through the module's own container and egress proxy on a channel of its
+   * own, `module-setup`, so the key just stored is the one read; metered as every call is, on the conversation
+   * `module-setup`, a credit reserved before and settled to what the module reports after. Never throws for a module
+   * that cannot be made ready: that is the outcome's `module_unavailable`, with the host's words.
+   */
+  async moduleSetupCall(module: string, tool: string, args: Readonly<Record<string, unknown>>): Promise<CallOutcome> {
+    const installed = this.props.modules.installed.get(module);
+    const declared =
+      installed?.manifest.kind === 'ToolModule' ? installed.manifest.tools.find((t) => t.name === tool) : undefined;
+    if (installed === undefined || declared === undefined)
+      return { ok: false, reason: 'module_unavailable', detail: `module ${module} has no tool ${tool}` };
+    const { manifest } = installed;
+    const perCall =
+      manifest.cost.model === 'metered' && manifest.kind === 'ToolModule' ? manifest.cost.perCall : undefined;
+    const fields: CallFields = { agent: MODULE_SETUP, channel: MODULE_SETUP, module, tool };
+    const reserved =
+      perCall === undefined
+        ? undefined
+        : await this.props.modules.meter.reserve(module, MODULE_SETUP, perCall.units * perCall.unitUsd);
+    if (reserved !== undefined && !reserved.ok)
+      return {
+        ok: false,
+        reason: reserved.reason,
+        detail: reservedRefusal(reserved, module),
+      };
+    const reservation = reserved?.reservation;
+    const { host } = this.props.modules;
+    try {
+      await host.acquire(module, MODULE_SETUP);
+    } catch (error) {
+      // Nothing was sent to the vendor: the reservation is settled to nothing.
+      if (reservation !== undefined) await this.props.modules.meter.settle(reservation, 0);
+      if (!(error instanceof ModuleUnavailable)) throw error;
+      this.props.logger.warn('module.setup_unavailable', { module, error });
+      return { ok: false, reason: 'module_unavailable', detail: error.message.slice(0, 500) };
+    }
+    try {
+      const outcome = await host.call({
+        agent: MODULE_SETUP,
+        module,
+        channel: MODULE_SETUP,
+        tool,
+        arguments: args,
+        timeoutMs: declared.timeoutMs,
+        consequential: false,
+        abandon: new AbortController().signal,
+      });
+      if (perCall !== undefined)
+        await settleCall(
+          { meter: this.props.modules.meter, logger: this.props.logger },
+          reservation,
+          fields,
+          reportedUnits(outcome, perCall.unitUsd),
+        );
+      return outcome;
+    } finally {
+      await host.release(module, MODULE_SETUP);
+    }
   }
 
   /** `POST /v1/modules/enable` (R18b, R36): a metered module's caps, checked against its approved cap. */
@@ -4805,7 +5308,7 @@ export class AgentSupervisor {
     // Which of the restarts its policy allows in the window this is — counted as the limit counts them.
     const nth = recent.length + 1;
     channel.suspend(handle);
-    // The chat says the supervisor is at work, the agent still down (docs/plans/demo-scene-refresh.md R16).
+    // The chat says the supervisor is at work, the agent still down (docs/plans/archive/demo-scene-refresh.md R16).
     channel.failed(handle, restartingStatus(nth, policy.max, policy.withinMs));
     this.props.logger.warn('agent.restarting', {
       handle,
@@ -5007,6 +5510,7 @@ export class AgentSupervisor {
     this.storesAbandoned.abort();
     this.remoteAbandoned.abort();
     this.engineBuildsAbandoned.abort(new Error('the daemon is stopping'));
+    this.launchesAbandoned.abort(new Error('the daemon is stopping'));
     this.stopDeadlines = deadlines;
     const records = [...this.records.values()];
     // No delivery is released to a persisted agent from here on (R10).
@@ -5037,6 +5541,10 @@ export class AgentSupervisor {
     // A restart begun before the stop ends now (R14): its start refuses to begin once the daemon is closing, or its
     // container was among the records stopped above; its suspended member is removed either way.
     await this.restartsSettled();
+    // A launch still staging its image has no record, so none of the stops above reached it: it has been told to give up
+    // (launchesAbandoned) and is waited for here, at its next step, so that nothing of it is written once this resolves
+    // (leftover 17). Its model's download and its image's build write nowhere under the home, and are not waited for.
+    await Promise.all(this.stagings);
     // A container whose exit was never seen (agent.stop_failed) is treated as gone: its calls are abandoned too.
     for (const record of this.records.values()) record.exited.abort();
     if (this.inFlight.size > 0) await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
@@ -5066,7 +5574,7 @@ export class AgentSupervisor {
 
   /**
    * Whether `channel` has a running persisted channel that saves its file space (agent-files R15): a live delete on it is
-   * recorded in the saved state (docs/plans/files-delete-rename.md R17; the short review of 2026-12-06, CR-M2), as one
+   * recorded in the saved state (docs/plans/archive/files-delete-rename.md R17; the short review of 2026-12-06, CR-M2), as one
    * on a channel whose promoted generation saved files is with none running (`SavedDownloads.recordLive`, D-M1).
    */
   persistsFiles(channel: string): boolean {
@@ -5076,7 +5584,7 @@ export class AgentSupervisor {
 
   /**
    * A checkpoint asked of the channel's running persisted channel, after a returned file was deleted from its space
-   * (docs/plans/files-delete-rename.md R18), so the next whole save holds none of its bytes: false when the channel has
+   * (docs/plans/archive/files-delete-rename.md R18), so the next whole save holds none of its bytes: false when the channel has
    * none running, and nothing is asked.
    */
   checkpointChannel(channel: string): boolean {
@@ -5342,9 +5850,16 @@ export class AgentSupervisor {
     deadlines: StopDeadlines,
     rollback: boolean,
   ): Promise<void> {
-    let checkpointed!: () => void;
-    record.stopCheckpointed = new Promise<void>((resolve) => (checkpointed = resolve));
     const persisted = present(record.persisted, "a persisted agent's persistence");
+    let checkpointed!: () => void;
+    record.stopCheckpointed = new Promise<void>((resolve) => {
+      // A save request still waiting when the stop's checkpoint step has ended is told so: nothing answers it after (R51).
+      checkpointed = () => {
+        persisted.endSaves('stopping');
+        resolve();
+      };
+    });
+    persisted.beginStop();
     record.stopping = true;
     if (record.handle !== undefined) record.channel.freeze(record.handle);
     try {
@@ -5372,14 +5887,8 @@ export class AgentSupervisor {
         await this.stopContainer(record, reason, 'kill', undefined, false);
         return;
       }
-      // The ack began its checkpoint, or one ran before the stop; with neither, one at once (R10).
-      const running = persisted.checkpointing;
-      if (running !== undefined) {
-        persisted.bound(deadlines);
-        await running;
-      } else {
-        await persisted.checkpoint(null);
-      }
+      // The ack began its checkpoint, or one ran before the stop; with neither, one at once (R10); after one of a save's, its own (R62).
+      await persisted.stopCheckpoint(deadlines);
       checkpointed();
       const graceS = rollback
         ? STATE_FULL_GRACE_MS / 1_000
@@ -5503,7 +6012,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * A launch's recipes with their models fixed (docs/plans/model-ladder.md R5): each ladder given its one rung, said on
+   * A launch's recipes with their models fixed (docs/plans/archive/model-ladder.md R5): each ladder given its one rung, said on
    * `phase` and logged, before the licence check, the module ensure and `prepare`.
    */
   private async resolved(
@@ -5553,7 +6062,7 @@ export class AgentSupervisor {
 
   /**
    * Everything about a launch of one agent that can be checked before a container starts, the memory rule over what
-   * it alone would hold resident among them (docs/plans/nonneural-3d-modeler.md R11); throws, starting nothing, on the first
+   * it alone would hold resident among them (docs/plans/archive/nonneural-3d-modeler.md R11); throws, starting nothing, on the first
    * problem.
    */
   private async prepare(target: LaunchTarget): Promise<PreparedLaunch> {
@@ -5587,7 +6096,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * Each granted laddered command's fit at this launch (docs/plans/image-generation.md R4, R6), by wire name: its
+   * Each granted laddered command's fit at this launch (docs/plans/archive/image-generation.md R4, R6), by wire name: its
    * budget over every other contributor `resident` holds — the whole team's for a team's member — and the rungs whose
    * models this machine does not hold.
    */
@@ -5672,7 +6181,7 @@ export class AgentSupervisor {
     const { definitions } = this.props;
     const { recipe } = target;
     const image = await definitions.image(recipe.image);
-    // The boot's tree-module ensure (docs/plans/boot-module-ensure.md R2) has settled: the checks below read the
+    // The boot's tree-module ensure (docs/plans/archive/boot-module-ensure.md R2) has settled: the checks below read the
     // installed map the ensure's adoption rebuilds, so every entry waits for it before calling this — between its two
     // licence checks (agreedOnceEnsured), its progress in the launch's events where the caller has a sink.
     // The module checks read the runtime for a pack grant (a pack environment's image, a host venv): on a daemon
@@ -5700,6 +6209,7 @@ export class AgentSupervisor {
         installCommand: this.props.modules.installCommand,
         installFailure: this.props.modules.installFailure,
         loadRefusal: this.props.modules.loadRefusal,
+        missingSecrets: (m) => this.missingSecrets(m),
       },
       recipe,
       target.recipeFile,
@@ -5707,6 +6217,13 @@ export class AgentSupervisor {
       image.manifest.keepsMemory,
       image.name,
     );
+    // docs/plans/chat.md, "Capabilities": an optional module not set up is left out, and the launch goes on.
+    if (modules.off.length > 0)
+      this.props.logger.info('module.optional_off', {
+        recipe: recipe.id,
+        modules: modules.off,
+        remedy: "set it up on the application's page, or with asha --set-secret and asha --enable-module",
+      });
     if (modules.roots.length > 0 && (image.manifest.keepsMemory || modules.cloudGranted)) {
       const launched: ComparedRecipe = {
         file: target.recipeFile,
@@ -5793,24 +6310,24 @@ export class AgentSupervisor {
     return { owner, path: held.folder, release: held.release };
   }
 
-  /** docs/plans/nonneural-3d-modeler.md R10: look_at shows the model images, which only an entry pinning an mmproj can take. */
+  /** docs/plans/archive/nonneural-3d-modeler.md R10: look_at shows the model images, which only an entry pinning an mmproj can take. */
   private refuseLookAtWithoutMmproj(target: LaunchTarget, recipe: Recipe, entry: ChatModelEntry | undefined): void {
     if (!recipe.tools.includes('look_at')) return;
     const hasMmproj = entry !== undefined && entry.mmproj !== undefined;
     if (hasMmproj) return;
     const model = entry === undefined ? (recipe.model ?? NO_MODEL) : entry.id;
     throw new ModuleRefused(
-      `${target.recipeFile}: it selects look_at, and its model ${model} pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
+      `${target.recipeFile}: it selects look_at, and its model ${model} pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)`,
     );
   }
 
-  /** docs/plans/film-crew.md R35: listen_to lets the model hear, which only an entry naming serve.audio can. */
+  /** docs/plans/archive/film-crew.md R35: listen_to lets the model hear, which only an entry naming serve.audio can. */
   private refuseListenToWithoutAudio(target: LaunchTarget, recipe: Recipe, entry: ChatModelEntry | undefined): void {
     if (!recipe.tools.includes('listen_to')) return;
     if (entry?.serve.audio === true) return;
     const model = entry === undefined ? (recipe.model ?? NO_MODEL) : entry.id;
     throw new ModuleRefused(
-      `${target.recipeFile}: it selects listen_to, and its model ${model} has no serve.audio (docs/plans/film-crew.md R35)`,
+      `${target.recipeFile}: it selects listen_to, and its model ${model} has no serve.audio (docs/plans/archive/film-crew.md R35)`,
     );
   }
 
@@ -5833,7 +6350,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * docs/plans/nonneural-3d-modeler.md R11: what a launch of this agent would hold resident — its chat model's server at its
+   * docs/plans/archive/nonneural-3d-modeler.md R11: what a launch of this agent would hold resident — its chat model's server at its
    * recorded peak (none for a provider's model), then each host environment a grant of it would run, at its declared
    * memory — for the memory rule to sum with the rest of its launch. Every chat entry records its peak: the definitions
    * refuse one that does not (resource-scheduler R6).
@@ -5846,7 +6363,7 @@ export class AgentSupervisor {
   }
 
   /**
-   * docs/plans/nonneural-3d-modeler.md R11 for a team: the memory rule over what all its members would hold resident together —
+   * docs/plans/archive/nonneural-3d-modeler.md R11 for a team: the memory rule over what all its members would hold resident together —
    * each model server once, however many members chat with its model, and each host environment once — refused
    * before any member starts, naming the member whose start would take the sum over, the refusal the whole launch's.
    */
@@ -6258,12 +6775,25 @@ export class AgentSupervisor {
     const { image, modules } = launch;
     const stagingStarted = Date.now();
     const stopWatching = watchPauses();
-    const staged = await stageAgentImage({
+    const staging = stageAgentImage({
       root: this.props.root,
       image,
       stagingParent: this.props.stagingDir,
       contexts: this.stagedContexts,
       ...(this.props.vendor === undefined ? {} : { vendor: this.props.vendor }),
+      signal: this.launchesAbandoned.signal,
+    });
+    const settled = staging.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.stagings.add(settled);
+    void settled.then(() => this.stagings.delete(settled));
+    const staged = await staging.catch((error: unknown) => {
+      // The stop told the staging to give up: the launch is refused as at each of its closing checks.
+      throw error === this.launchesAbandoned.signal.reason
+        ? new AgentStartFailed(launch.name ?? launch.recipe.id, 'the daemon is stopping')
+        : error;
     });
     const pauses = stopWatching();
     // Staging is paid at every launch, warm or cold: its time is on record (otel-traces R13, A10), each phase's
@@ -6450,6 +6980,13 @@ export class AgentSupervisor {
     },
   ): Promise<{ readonly detail: string; readonly logTail: boolean }> {
     const { runtime, logger } = this.props;
+    const timeZone = containerTimeZone(hostResolvedTimeZone());
+    if (!timeZone.host)
+      logger.warn('agent.time_zone_unknown', {
+        container,
+        given: timeZone.zone,
+        resolved: hostResolvedTimeZone() ?? null,
+      });
     logger.info('agent.starting', {
       channel: channel.name,
       recipe: launch.recipe.id,
@@ -6465,6 +7002,8 @@ export class AgentSupervisor {
       env: {
         [AgentEnv.harnessUrl]: `http://${runtime.hostAddress}:${String(this.props.daemonPort())}`,
         [AgentEnv.agentToken]: record.token,
+        // The host's zone, so the agent's clock reads the server's local date (time-zone.ts).
+        [AgentEnv.timeZone]: timeZone.zone,
       },
       logFile: record.logFile,
       // A restore streams the documents in its own archive (R11, R13); otherwise they are copied in as ever.
@@ -6646,6 +7185,8 @@ export class AgentSupervisor {
       record.gone = gone;
       await this.awaitOnline(online, gone, recipe, abandon, record, container);
       logger.info('agent.online', { handle: record.handle, channel: channel.name, container });
+      // What a solo agent may have written to the space is no failed team launch's to remove.
+      if (launch.team === null) this.launchSpaces.delete(channel.name);
       await this.finishStart(record, channel, key, modules, restored);
       return describe(record);
     } finally {
@@ -6772,9 +7313,20 @@ export class StateOperations {
     },
   ) {}
 
-  /** What is saved, by identity and channel (`GET /v1/state`, R5). */
-  list(): Promise<StateListResponse> {
-    return this.props.state.list();
+  /**
+   * What is saved, by identity and channel (`GET /v1/state`, R5), each agent workspace an erase of one user reaches
+   * marked `erasable`, by the erase's own check (`erasedAssets`; ruling R197).
+   */
+  async list(): Promise<StateListResponse> {
+    const listed = await this.props.state.list();
+    const reached = await this.erasedAssets(listed.assets.filter((a) => a.kind === 'agent'));
+    const erasable = new Set(reached.flatMap((a) => (a.asset === 'workspace' ? [a.identity] : [])));
+    return {
+      ...listed,
+      assets: listed.assets.map((a) =>
+        a.kind === 'agent' && a.asset === 'workspace' && erasable.has(a.identity) ? { ...a, erasable: true } : a,
+      ),
+    };
   }
 
   /** Removes exactly what the selector names, or refuses: `online`, `nothing_matches` (R5). */
@@ -6822,9 +7374,10 @@ export class StateOperations {
   }
 
   /**
-   * R16's erase, checked before it begins: every identity the selector names whose saved state holds memory, each
-   * offline and not being erased (else `online`, nothing erased for any), or `nothing_matches`. The returned run
-   * erases each in turn, holding it in use until it finishes, and reports every event.
+   * R16's erase, checked before it begins: every identity the selector names whose saved state holds memory, and
+   * every one whose saved /workspace its recorded image can erase (docs/plans/chat.md 5.13, ruling R74), each offline
+   * and not being erased (else `online`, nothing erased for any), or `nothing_matches`. The returned run erases each
+   * in turn, holding it in use until it finishes, and reports every event.
    */
   async prepareErase(
     selector: { readonly channel: string; readonly name?: string; readonly team?: string },
@@ -6834,16 +7387,26 @@ export class StateOperations {
   > {
     const listed = await this.props.state.list();
     const agentOf = (identity: string) => identity.split('/');
-    const named = listed.assets.filter(
-      (a) => a.kind === 'agent' && a.asset === 'memory' && matchesAgent(agentOf(a.identity), selector),
+    const named = await this.erasedAssets(
+      listed.assets.filter((a) => a.kind === 'agent' && matchesAgent(agentOf(a.identity), selector)),
     );
+    const erasedWorkspaces = new Set(named.flatMap((a) => (a.asset === 'workspace' ? [a.identity] : [])));
     // The channel's transcript holds the user's lines whatever agent is named (docs/plans/archive/inspectable-logs.md R6 (c)).
     const transcribed = listed.assets.some(
       (a) => a.kind === 'channel' && a.asset === 'transcript' && a.identity === selector.channel,
     );
     // The user's notes file of the channel in every team, without name= (docs/plans/archive/team-notes.md R16).
     const noted = selector.name === undefined ? userNotesOf(listed.assets, selector.channel, user) : [];
-    if (named.length === 0 && !transcribed && noted.length === 0)
+    // Agents whose only saved state is a workspace the erase does not reach are answered with their `kept` lines,
+    // not as nothing saved (ruling R197).
+    const keptWorkspace = listed.assets.some(
+      (a) =>
+        a.kind === 'agent' &&
+        a.asset === 'workspace' &&
+        !erasedWorkspaces.has(a.identity) &&
+        matchesAgent(agentOf(a.identity), selector),
+    );
+    if (named.length === 0 && !transcribed && noted.length === 0 && !keptWorkspace)
       return { ok: false, reason: 'nothing_matches', detail: `nothing saved matches ${describeSelector(selector)}` };
     const team = this.teamOnlineOf(noted.map(teamOfNotes));
     if (team !== undefined) return { ok: false, reason: 'online', detail: team };
@@ -6853,12 +7416,16 @@ export class StateOperations {
     // Held in use for the whole erase: a launch is refused identity_in_use, a reset or a second erase as online.
     for (const a of named) this.usage.inUse.set(a.identity, 'erase');
     // An unreadable identity is not erased and not "kept": a reset is its remedy, and --list-state shows it.
-    // A transcript is not kept: the user's lines are erased from it (R6 (c)).
+    // A transcript is not kept: the user's lines are erased from it (R6 (c)); nor a workspace the erase reaches.
     const kept = listed.assets.flatMap((a) =>
       a.asset !== 'unreadable' &&
       a.asset !== 'transcript' &&
+      a.asset !== 'uploads' &&
       a.asset !== 'notes' &&
-      ((a.kind === 'agent' && a.asset === 'workspace' && matchesAgent(agentOf(a.identity), selector)) ||
+      ((a.kind === 'agent' &&
+        a.asset === 'workspace' &&
+        !erasedWorkspaces.has(a.identity) &&
+        matchesAgent(agentOf(a.identity), selector)) ||
         (a.kind === 'channel' && selector.name === undefined && a.identity === selector.channel))
         ? [{ ...a, asset: a.asset }]
         : [],
@@ -6876,7 +7443,7 @@ export class StateOperations {
           try {
             for (const a of named) {
               const [channel, team, name] = agentOf(a.identity) as [string, string, string];
-              write(await this.eraseOne({ channel, team: team === '-' ? null : team, name }, user));
+              write(await this.eraseOne({ channel, team: team === '-' ? null : team, name }, user, a.asset));
               this.usage.inUse.delete(a.identity);
             }
           } catch (error) {
@@ -6907,16 +7474,55 @@ export class StateOperations {
   }
 
   /**
-   * `eraseOne`'s generation: its /memory copied out and checked, without knowing its layout, to be the current
-   * generation less exactly what the erase reported; only then promoted, with its workspace carried over unchanged.
-   * Anything else keeps the previous generation byte-identical (its discard logged, never allowed to replace the
-   * erase's own outcome) and says why. The user's unsaved messages removed from the record either way, counted into
-   * `pendingRemoved` as soon as they are, so a later failure here still reports them.
+   * Of an agent's saved assets the selector names, those an erase of one user reaches, one an identity: its memory,
+   * or else its workspace when the image it was saved by declares `eraseUser` and does not keep memory
+   * (docs/plans/chat.md 5.13, ruling R74; by ruling R170 a memory image's erase mode promises /memory alone, so its
+   * workspace stays kept). Never throws for an image: one no longer defined, or whose definition does not read, is
+   * named too, and `eraseOne` answers it `erase_unsupported`, as memory's is (the review of T7, I1 and I2): its
+   * workspace may hold a person's data, and saying nothing of it would leave that data unmentioned.
+   */
+  private async erasedAssets(
+    assets: readonly StateAsset[],
+  ): Promise<{ readonly identity: string; readonly asset: AgentAsset }[]> {
+    const memories = new Set(assets.flatMap((a) => (a.asset === 'memory' ? [a.identity] : [])));
+    const out: { identity: string; asset: AgentAsset }[] = [];
+    for (const a of assets) {
+      if (a.asset === 'memory') out.push({ identity: a.identity, asset: 'memory' });
+      else if (a.asset === 'workspace' && !memories.has(a.identity) && (await this.erasesWorkspace(a.identity)))
+        out.push({ identity: a.identity, asset: 'workspace' });
+    }
+    return out;
+  }
+
+  /**
+   * Whether the image an agent's saved state was recorded with erases one user's /workspace, or cannot be read (see
+   * erasedAssets).
+   */
+  private async erasesWorkspace(identity: string): Promise<boolean> {
+    const [channel, team, name] = identity.split('/') as [string, string, string];
+    const pointer = await this.props.state.readAgentPointer({ channel, team: team === '-' ? null : team, name });
+    if (pointer === undefined) return false;
+    try {
+      const image = await this.props.definitions.image(pointer.image);
+      return image.manifest.eraseUser && !image.manifest.keepsMemory;
+    } catch {
+      // Its failure is the erase's to say, named and logged there (`erase_unsupported`).
+      return true;
+    }
+  }
+
+  /**
+   * `eraseOne`'s generation: its erased asset, /memory or /workspace, copied out and checked, without knowing its
+   * layout, to be the current generation less exactly what the erase reported; only then promoted, with the other
+   * asset carried over unchanged. Anything else keeps the previous generation byte-identical (its discard logged, never
+   * allowed to replace the erase's own outcome) and says why. The user's unsaved messages removed from the record
+   * either way, counted into `pendingRemoved` as soon as they are, so a later failure here still reports them.
    */
   private async eraseGeneration(props: {
     readonly identity: AgentIdentity;
     readonly user: string;
     readonly key: string;
+    readonly asset: AgentAsset;
     readonly dir: string;
     readonly pointer: AgentPointer;
     readonly before: readonly TarEntry[];
@@ -6926,22 +7532,38 @@ export class StateOperations {
     readonly failed: (reason: EraseFailureReason, error: unknown) => StateEraseEvent;
     readonly cleanupFailed: (what: string) => (error: unknown) => void;
   }): Promise<StateEraseEvent> {
-    const { identity, user, key, dir, pointer, before, reported, oneShot, pendingRemoved, failed, cleanupFailed } =
-      props;
+    const {
+      identity,
+      user,
+      key,
+      asset,
+      dir,
+      pointer,
+      before,
+      reported,
+      oneShot,
+      pendingRemoved,
+      failed,
+      cleanupFailed,
+    } = props;
     const { state, logger } = this.props;
+    // Which asset, said only of a workspace: an event or a log line without it is memory's, as before (ruling R170).
+    const which = asset === 'memory' ? {} : { asset };
     const gen = await state.begin(dir);
     let promoted = false;
     try {
       let copied: CopyOutcome = { ok: true };
-      const after = await gen.writeTar('memory', ASSET_BOUNDS.memory, async (push) => {
-        copied = await oneShot.copyOut('/memory', async (chunk) =>
+      const after = await gen.writeTar(asset, ASSET_BOUNDS[asset], async (push) => {
+        copied = await oneShot.copyOut(`/${asset}`, async (chunk) =>
           (await push(chunk)) === undefined ? 'more' : 'stop',
         );
       });
       const c = copied as CopyOutcome;
-      if (!after.ok) return failed('save_failed', new Error(`${after.entry}: ${after.detail}`));
+      // A workspace's failure names no entry: a person's file is named by a hash of the user (the review of T7, M1).
+      const check = ERASE_CHECKS[asset];
+      if (!after.ok) return failed('save_failed', new Error(check.bound(after)));
       if (!c.ok) return failed('save_failed', new Error(c.detail));
-      const problem = subsetProblem(before, after.entries, reported);
+      const problem = check.subset(before, after.entries, reported);
       if (problem !== undefined) return failed('erase_not_subset', new Error(problem));
       const pending = await state.pending(identity);
       const { removed, written } = pending.remove((e) => e.kind === 'input' && e.user === user);
@@ -6949,15 +7571,15 @@ export class StateOperations {
       if (!w.ok) return failed('save_failed', w.error);
       pendingRemoved.count = removed.length;
       if (reported.files === 0 && reported.bytes === 0) {
-        logger.info('state.user_erased', { identity: key, files: 0, bytes: 0 });
-        return { type: 'no_memory', identity: key, pendingMessages: removed.length };
+        logger.info('state.user_erased', { identity: key, ...which, files: 0, bytes: 0 });
+        return { type: 'no_memory', identity: key, ...which, pendingMessages: removed.length };
       }
-      if (pointer.assets.workspace !== undefined)
-        await gen.writeBytes(
-          'workspace',
-          await state.readAsset(dir, pointer, 'workspace'),
-          pointer.assets.workspace.files,
-        );
+      // An agent that persists both loses neither: the asset not erased goes into the new generation as it was.
+      for (const other of AGENT_ASSETS) {
+        const record = pointer.assets[other];
+        if (other !== asset && record !== undefined)
+          await gen.writeBytes(other, await state.readAsset(dir, pointer, other), record.files);
+      }
       await gen.promote<AgentPointer>(
         {
           kind: 'agent',
@@ -6967,16 +7589,18 @@ export class StateOperations {
           schema: pointer.schema,
           lastDelivery: pointer.lastDelivery,
           handle: pointer.handle,
+          ...(pointer.ladder === undefined ? {} : { ladder: pointer.ladder }),
         },
         key,
       );
       promoted = true;
-      // The smaller memory is under its bound again, whatever the last checkpoint said (the completion review, finding 8).
-      await state.setFull(dir, 'memory', false).catch(cleanupFailed('full.json'));
-      logger.info('state.user_erased', { identity: key, files: reported.files, bytes: reported.bytes });
+      // The smaller asset is under its bound again, whatever the last checkpoint said (the completion review, finding 8).
+      await state.setFull(dir, asset, false).catch(cleanupFailed('full.json'));
+      logger.info('state.user_erased', { identity: key, ...which, files: reported.files, bytes: reported.bytes });
       return {
         type: 'erased',
         identity: key,
+        ...which,
         files: reported.files,
         bytes: reported.bytes,
         pendingMessages: removed.length,
@@ -6991,28 +7615,30 @@ export class StateOperations {
 
   /**
    * One identity's erase (R16): the recorded image built as a launch builds it and its erase label re-checked; run
-   * once over a copy of its saved /memory, with no network, no environment and no --rm, bounded at 60 s; its one
-   * stdout line read (at most 4 KiB); its /memory copied out and checked, without knowing its layout, to be the
-   * current generation less exactly what it reported; only then promoted. Anything else keeps the previous
-   * generation byte-identical and says why. The container is removed on every path. The user's inputs are removed
-   * from the agent's record of unsaved deliveries too. No event carries the user ID.
+   * once over a copy of its saved `asset` — /memory or, for an image that erases one user's /workspace, that
+   * (docs/plans/chat.md 5.13, ruling R74) — with no network, no environment and no --rm, bounded at 60 s; its one
+   * stdout line read (at most 4 KiB); the asset copied out and checked, without knowing its layout, to be the current
+   * generation less exactly what it reported; only then promoted. Anything else keeps the previous generation
+   * byte-identical and says why. The container is removed on every path. The user's inputs are removed from the
+   * agent's record of unsaved deliveries too. No event carries the user ID.
    */
-  private async eraseOne(identity: AgentIdentity, user: string): Promise<StateEraseEvent> {
+  private async eraseOne(identity: AgentIdentity, user: string, asset: AgentAsset): Promise<StateEraseEvent> {
     const { state, runtime, logger } = this.props;
     const key = identityKey(identity);
-    // The user's unsaved messages removed so far: said even when the memory's erase then fails (the completion
+    const which = asset === 'memory' ? {} : { asset };
+    // The user's unsaved messages removed so far: said even when the asset's erase then fails (the completion
     // review, finding 9) — a box, not a plain variable, so `eraseGeneration` can update it once it knows.
     const pendingRemoved = { count: 0 };
     const failed = (reason: EraseFailureReason, error: unknown): StateEraseEvent => {
-      logger.error('state.erase_failed', { identity: key, reason, error });
+      logger.error('state.erase_failed', { identity: key, asset, reason, error });
       return { type: 'erase_failed', identity: key, reason, pendingMessages: pendingRemoved.count };
     };
     const cleanupFailed = (what: string) => (error: unknown) => {
       logger.error('state.cleanup_failed', { identity: key, what, error });
     };
     const pointer = await state.readAgentPointer(identity);
-    if (pointer?.assets.memory === undefined)
-      return failed('save_failed', new Error('its saved memory went while the erase was waiting'));
+    if (pointer?.assets[asset] === undefined)
+      return failed('save_failed', new Error(`its saved ${asset} went while the erase was waiting`));
     const dir = state.agentDir(identity);
     await state.verify(dir, pointer);
     // The recorded image, as a launch builds it (R12): its erase label, and its state schema, must fit what is saved.
@@ -7020,7 +7646,8 @@ export class StateOperations {
     try {
       image = await this.props.definitions.image(pointer.image);
     } catch (error) {
-      if (error instanceof UnknownImage) return failed('erase_unsupported', error);
+      // A workspace's image is named whatever its definition's failure (erasesWorkspace): each is its erase's own.
+      if (error instanceof UnknownImage || asset === 'workspace') return failed('erase_unsupported', error);
       throw error;
     }
     await runtime.ensureReady(this.props.daemonPort());
@@ -7046,9 +7673,9 @@ export class StateOperations {
           `image ${ensured.tag} keeps state schema ${ensured.labels[STATE_SCHEMA_LABEL] ?? 'none'}, not the saved ${pointer.schema}`,
         ),
       );
-    const memoryFile = state.assetPath(dir, pointer, 'memory');
-    const memorySize = await state.fileSize(memoryFile);
-    const before = await readStoredEntries(memoryFile, 'memory', (file) => state.stream(file));
+    const assetFile = state.assetPath(dir, pointer, asset);
+    const assetSize = await state.fileSize(assetFile);
+    const before = await readStoredEntries(assetFile, asset, (file) => state.stream(file));
     const name = `asha-erase-${identity.channel}-${randomBytes(3).toString('hex')}`;
     const oneShot = runtime.oneShot({
       name,
@@ -7056,13 +7683,13 @@ export class StateOperations {
       args: ['erase-user', '--channel', identity.channel, '--user', user],
       logFile: join(this.props.agentLogsDir, `${name}.log`),
       archive: async function* () {
-        yield* state.stream(memoryFile, { start: 0, end: memorySize - 2 * TAR_BLOCK - 1 });
+        yield* state.stream(assetFile, { start: 0, end: assetSize - 2 * TAR_BLOCK - 1 });
         yield Buffer.alloc(2 * TAR_BLOCK);
       },
       timeoutMs: ERASE_TIMEOUT_MS,
       maxStdoutBytes: ERASE_MAX_STDOUT_BYTES,
     });
-    logger.info('state.erase_started', { identity: key });
+    logger.info('state.erase_started', { identity: key, ...which });
     try {
       const run = await oneShot.run();
       if (run.kind === 'timeout')
@@ -7084,6 +7711,7 @@ export class StateOperations {
         identity,
         user,
         key,
+        asset,
         dir,
         pointer,
         before,
@@ -7262,29 +7890,55 @@ const ERASE_TIMEOUT_MS = 60_000;
 /** The most of a one-shot's stdout the daemon reads (R16). */
 const ERASE_MAX_STDOUT_BYTES = 4 * 1024;
 
+/** The messages of a launch's plan an erase dropped, when it dropped none. */
+const NOTHING_DROPPED: ReadonlySet<string> = new Set();
+
+/** What the offline part of an erase of a thread found: each record's outcome, and the records that could not be listed. */
+interface OfflineErase {
+  readonly outcomes: readonly (number | undefined)[];
+  readonly unlisted: number;
+}
+
+/** The answer of an erase that waited THREAD_ERASE_MAX_MS for the erases before it, in vain: one record counted as failed. */
+const EARLIER_ERASE_NOT_ENDED: OfflineErase = { outcomes: [], unlisted: 1 };
+
 /** The erase mode's one line, `{"erased":{"files":<n>,"bytes":<b>}}` and its newline, exactly; undefined otherwise. */
 export function parseErased(stdout: string): { readonly files: number; readonly bytes: number } | undefined {
   const m = /^\{"erased":\{"files":(0|[1-9]\d{0,9}),"bytes":(0|[1-9]\d{0,15})\}\}\n?$/.exec(stdout);
   return m === null ? undefined : { files: Number(m[1]), bytes: Number(m[2]) };
 }
 
+/** One entry of an erase's result that breaks the subset check, and which part of the check it breaks. */
+interface SubsetFinding {
+  readonly name: string;
+  readonly check: 'new' | 'type' | 'mode' | 'changed';
+  /** For `type`: what the entry was and is. */
+  readonly types?: readonly [TarEntry['type'], TarEntry['type']];
+}
+
 /**
- * Checks an erase's result against the generation before it, knowing nothing of the image's layout (R16): every
- * entry after must be before, the same kind, a file with the same sha256; and the files and bytes before and not
- * after must be exactly what the image reported. Undefined when it holds; else what does not.
+ * The entries of an erase's result that are not in the generation before it as they were: new, of another kind, a
+ * file whose mode (its executable bit, all a normalised tar keeps of it) or sha256 changed. Times are not compared:
+ * a copy may carry other mtimes for the same file (ruling R201).
  */
-export function subsetProblem(
+function subsetFindings(before: readonly TarEntry[], after: readonly TarEntry[]): SubsetFinding[] {
+  const was = new Map(before.map((e) => [e.name, e]));
+  return after.flatMap((e): SubsetFinding[] => {
+    const b = was.get(e.name);
+    if (b === undefined) return [{ name: e.name, check: 'new' }];
+    if (b.type !== e.type) return [{ name: e.name, check: 'type', types: [b.type, e.type] }];
+    if (b.type !== 'file' || e.type !== 'file') return [];
+    if ((b.executable === true) !== (e.executable === true)) return [{ name: e.name, check: 'mode' }];
+    return b.sha256 === e.sha256 ? [] : [{ name: e.name, check: 'changed' }];
+  });
+}
+
+/** What the files and bytes gone from `before` are against what the image reported; undefined when equal. */
+function removedProblem(
   before: readonly TarEntry[],
   after: readonly TarEntry[],
   reported: { readonly files: number; readonly bytes: number },
 ): string | undefined {
-  const was = new Map(before.map((e) => [e.name, e]));
-  for (const e of after) {
-    const b = was.get(e.name);
-    if (b === undefined) return `${e.name} is new`;
-    if (b.type !== e.type) return `${e.name} changed from a ${b.type} to a ${e.type}`;
-    if (b.type === 'file' && e.type === 'file' && b.sha256 !== e.sha256) return `${e.name} changed`;
-  }
   const kept = new Set(after.map((e) => e.name));
   const gone = before.filter((e): e is Extract<TarEntry, { type: 'file' }> => e.type === 'file' && !kept.has(e.name));
   const files = gone.length;
@@ -7293,6 +7947,75 @@ export function subsetProblem(
     return `${String(files)} files and ${String(bytes)} bytes were removed, and the erase reported ${String(reported.files)} and ${String(reported.bytes)}`;
   return undefined;
 }
+
+/**
+ * Checks an erase's result against the generation before it, knowing nothing of the image's layout (R16): every
+ * entry after must be before, the same kind, a file with the same mode and sha256; and the files and bytes before
+ * and not after must be exactly what the image reported. Undefined when it holds; else what does not, naming the
+ * first entry that breaks it.
+ */
+export function subsetProblem(
+  before: readonly TarEntry[],
+  after: readonly TarEntry[],
+  reported: { readonly files: number; readonly bytes: number },
+): string | undefined {
+  const [first] = subsetFindings(before, after);
+  if (first !== undefined)
+    switch (first.check) {
+      case 'new':
+        return `${first.name} is new`;
+      case 'type':
+        return `${first.name} changed from a ${first.types?.[0] ?? ''} to a ${first.types?.[1] ?? ''}`;
+      case 'mode':
+        return `${first.name} changed its mode`;
+      case 'changed':
+        return `${first.name} changed`;
+      default: {
+        const unknown: never = first.check;
+        throw new Error(`unknown subset check: ${String(unknown)}`);
+      }
+    }
+  return removedProblem(before, after, reported);
+}
+
+/**
+ * subsetProblem's check, said without any entry's name: how many entries break which part of it. A workspace's file
+ * is named by a hash of its user alone, the same on every channel (the review of T7, M1).
+ */
+function namelessSubsetProblem(
+  before: readonly TarEntry[],
+  after: readonly TarEntry[],
+  reported: { readonly files: number; readonly bytes: number },
+): string | undefined {
+  const found = subsetFindings(before, after);
+  if (found.length === 0) return removedProblem(before, after, reported);
+  const count = (check: SubsetFinding['check']) => found.filter((f) => f.check === check).length;
+  const parts = [
+    [count('new'), 'entries are new'],
+    [count('type'), 'entries changed kind'],
+    [count('mode'), 'files changed their mode'],
+    [count('changed'), 'files changed'],
+  ] as const;
+  const said = parts.flatMap(([n, what]) => (n === 0 ? [] : [`${String(n)} ${what}`])).join(', ');
+  return `${said}: the copy is not the saved workspace less what the erase reported`;
+}
+
+/**
+ * How an erase of each asset says a failed check: memory's names the entry (its directories are the image's own
+ * keys); a workspace's names none, its files being named by a hash of their user (the review of T7, M1).
+ */
+const ERASE_CHECKS: Readonly<
+  Record<
+    AgentAsset,
+    {
+      readonly bound: (failure: { readonly entry: string; readonly detail: string }) => string;
+      readonly subset: typeof subsetProblem;
+    }
+  >
+> = {
+  memory: { bound: (f) => `${f.entry}: ${f.detail}`, subset: subsetProblem },
+  workspace: { bound: (f) => f.detail, subset: namelessSubsetProblem },
+};
 
 /** Resolves at `deadline` (ms since the epoch; never for +Infinity); cancelled with the returned function. */
 function sleepUntil(deadline: number): { readonly done: Promise<void>; readonly cancel: () => void } {
@@ -7483,7 +8206,7 @@ export function welcomeChatFields(
   };
 }
 
-/** The root a data folder team's pack's jobs read its folder by (docs/plans/model-training-team.md R21). */
+/** The root a data folder team's pack's jobs read its folder by (docs/plans/archive/model-training-team.md R21). */
 const DATA_ROOT = 'job';
 
 /** R21: a member of a data folder team names no root `job`, its team's data folder's; refused before anything starts. */
@@ -7541,7 +8264,7 @@ function containerLimits(task: FolderTask | undefined): { readonly folder?: { me
 
 /**
  * A record's granted module tools as its welcome carries them, in its recipe's order (extension-modules R10), a
- * laddered command's with its fit at this launch (docs/plans/image-generation.md R4).
+ * laddered command's with its fit at this launch (docs/plans/archive/image-generation.md R4).
  */
 function moduleOffers(modules: LaunchModules, ladders: ReadonlyMap<string, LaunchLadder>): ModuleToolOffer[] {
   return [...modules.tools.values()].map((t) => {
@@ -7585,7 +8308,7 @@ export function parseEmbedRequest(body: unknown): EmbedRequest {
 
 /** An agent's chat request body, checked against the wire's shape; throws on anything else. */
 /**
- * A provider model sees no images (docs/plans/nonneural-3d-modeler.md R10) and hears no sound (film-crew R35): the
+ * A provider model sees no images (docs/plans/archive/nonneural-3d-modeler.md R10) and hears no sound (film-crew R35): the
  * refusal, before the vendor is called.
  */
 function providerMediaRefused(
@@ -7597,7 +8320,7 @@ function providerMediaRefused(
       response: {
         ok: false,
         reason: 'images_unsupported',
-        detail: `the request carries ${String(request.images.length)} image(s), and provider model ${model.ref.model.id} pins no mmproj (docs/plans/nonneural-3d-modeler.md R10)`,
+        detail: `the request carries ${String(request.images.length)} image(s), and provider model ${model.ref.model.id} pins no mmproj (docs/plans/archive/nonneural-3d-modeler.md R10)`,
       },
       stats: NO_STATS,
     };
@@ -7606,7 +8329,7 @@ function providerMediaRefused(
       response: {
         ok: false,
         reason: 'audio_unsupported',
-        detail: `the request carries ${String(request.audio.length)} sound(s), and provider model ${model.ref.model.id} has no serve.audio (docs/plans/film-crew.md R35)`,
+        detail: `the request carries ${String(request.audio.length)} sound(s), and provider model ${model.ref.model.id} has no serve.audio (docs/plans/archive/film-crew.md R35)`,
       },
       stats: NO_STATS,
     };
@@ -7614,7 +8337,7 @@ function providerMediaRefused(
 }
 
 /**
- * What `launches` would hold resident together (docs/plans/nonneural-3d-modeler.md R11): each contributor once by its name, in
+ * What `launches` would hold resident together (docs/plans/archive/nonneural-3d-modeler.md R11): each contributor once by its name, in
  * the order first named — a model's one server, whichever agents chat with it, and a pack's one server per host
  * environment.
  */
@@ -7625,7 +8348,7 @@ function residentOf(launches: readonly { readonly resident: readonly MemoryContr
 }
 
 /**
- * The launch's memory rule (docs/plans/nonneural-3d-modeler.md R11, the owner's record `model-server-memory` applied to
+ * The launch's memory rule (docs/plans/archive/nonneural-3d-modeler.md R11, the owner's record `model-server-memory` applied to
  * environments): the peaks of the servers and environments the launch would hold resident, beside the allocation of
  * the colima VM asha runs in and of every other colima VM running (docs/plans/archive/asha-vm.md R10), against the machine's
  * memory less the system's 4 GiB. A refusal names the sum, each contributor and the machine — the other VMs after
@@ -7642,7 +8365,7 @@ export function memoryRuleRefusal(
   if (sumGiB * 2 ** 30 <= limitBytes) return undefined;
   const each = contributors.map((c) => `${c.name} ${String(c.peakGiB)} GiB`).join(', ');
   const others = otherVmsGiB > 0 ? `, other colima VMs ${otherVmsGiB.toString()} GiB` : '';
-  return `the launch would hold ${sumGiB.toString()} GiB resident (${each}, colima ${colimaGiB.toString()} GiB${others}), over the machine's ${(hwMemsizeBytes / 2 ** 30).toString()} GiB less the system's ${SYSTEM_MEMORY_GIB.toString()} GiB (docs/plans/nonneural-3d-modeler.md R11)`;
+  return `the launch would hold ${sumGiB.toString()} GiB resident (${each}, colima ${colimaGiB.toString()} GiB${others}), over the machine's ${(hwMemsizeBytes / 2 ** 30).toString()} GiB less the system's ${SYSTEM_MEMORY_GIB.toString()} GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`;
 }
 
 /** A chat body, checked as data: `maxTokens` an integer in 1..`maxTokensCap` (the agent's recipe's bound), never clamped. */
@@ -7677,7 +8400,7 @@ export function parseChatRequest(body: unknown, maxTokensCap: number = DEFAULT_M
 }
 
 /**
- * A chat request's `images` (docs/plans/nonneural-3d-modeler.md R10: 1 to 12) or `audio` (docs/plans/film-crew.md R35:
+ * A chat request's `images` (docs/plans/archive/nonneural-3d-modeler.md R10: 1 to 12) or `audio` (docs/plans/archive/film-crew.md R35:
  * 1 to 4): `/channel/…` paths by the file tools' path rule. The agent never sends the bytes; the gateway reads them
  * from the channel space.
  */
@@ -7830,13 +8553,15 @@ const CLASSIFIERS: readonly (readonly [(error: unknown) => boolean, Conversation
   [(error) => error instanceof StateInsideGitTree, 'state_inside_git_tree'],
   [(error) => error instanceof PendingFull, 'pending_full'],
   [(error) => error instanceof UnknownHandle, 'unknown_handle'],
-  [(error) => error instanceof ChannelNameInvalid || error instanceof NoAgentToRead, 'bad_request'],
+  [(error) => error instanceof ChannelNameInvalid, 'bad_request'],
 ];
 
 /** Maps a failure to bring an agent online onto the wire's reason set. */
 export function classify(error: unknown): ConversationErrorReason {
   // A team's failure is its member's: the reason is the cause's; the message names the member.
   if (error instanceof TeamLaunchFailed) return classify(error.cause);
+  // An application's API that its agent does not serve says which way, `api_invalid` or `api_version` (chat R6).
+  if (error instanceof ApiLaunchRefused) return error.reason;
   const matched = CLASSIFIERS.find(([test]) => test(error));
   // Anything else — a malformed checked-in definition included — is a harness
   // defect, not an expected failure.

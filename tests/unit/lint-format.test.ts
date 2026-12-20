@@ -1,5 +1,5 @@
 // The linter and the formatter are guards too (PRINCIPLES §3), so their configuration is pinned here
-// (docs/plans/lint-format.md R1–R5, A6). The real eslint.config.mjs is compared rule by rule with the bare presets it
+// (docs/plans/archive/lint-format.md R1–R5, A6). The real eslint.config.mjs is compared rule by rule with the bare presets it
 // declares: any rule switched off, set to warn or given looser options fails, naming the rule, unless it is one of the
 // exemptions listed below, each of which the config states a reason for. Canaries prove the type-aware, SonarJS and
 // inline-comment checks fire through the real config, and that Prettier reads the repo's settings.
@@ -106,7 +106,7 @@ function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-/** A code file in each folder neither tool may read, whether or not one exists there now. */
+/** A code file in each folder neither tool may read, whether or not one exists there now (the last, the vendored renderer). */
 const UNTRACKED = [
   'node_modules/x/index.js',
   'dist/src/x.js',
@@ -119,12 +119,15 @@ const UNTRACKED = [
   '.qa/code-review/20261012T000000Z/round-1/review/evidence/x.mjs',
   'evals/probes/x-2026-10-12/x.mjs',
   'tests/fixtures/probes/x-2026-10-12/x.mjs',
+  'src/app-shell/vendor/x.js',
 ];
 
 const CODE = /\.(ts|mts|cts|js|mjs|cjs)$/;
 /** The dated probes, and the copies of them the shipped tests read (tests/fixtures/README.md): kept byte for byte. */
 const RECORDS = ['evals/probes/', 'tests/fixtures/probes/'];
-const isRecord = (f: string): boolean => RECORDS.some((r) => f.startsWith(r));
+/** The A2UI renderer the website built, kept byte for byte with its declarations (tests/unit/a2ui-vendor.test.ts). */
+const VENDORED = ['src/app-shell/vendor/'];
+const isRecord = (f: string): boolean => [...RECORDS, ...VENDORED].some((r) => f.startsWith(r));
 
 function trackedFiles(): string[] {
   return execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' })
@@ -132,7 +135,7 @@ function trackedFiles(): string[] {
     .filter((f) => f !== '');
 }
 
-/** Every tracked file npm run lint reads: TypeScript and JavaScript but the dated probes and their copies. */
+/** Every tracked file npm run lint reads: TypeScript and JavaScript but the dated probes, their copies and the vendored renderer. */
 function linted(): string[] {
   return trackedFiles().filter((f) => CODE.test(f) && !isRecord(f));
 }
@@ -291,14 +294,14 @@ describe('eslint.config.mjs', () => {
     expect(reachingAgentContainerCode(host)).toEqual([]);
   });
 
-  it('lints every tracked TypeScript and JavaScript file but the dated probes and their copies', async () => {
+  it('lints every tracked TypeScript and JavaScript file but the dated probes, their copies and the vendored renderer', async () => {
     const code = trackedFiles().filter((f) => CODE.test(f));
     const ignored = await Promise.all(code.map(async (f) => [f, await eslint.isPathIgnored(join(ROOT, f))] as const));
     expect(ignored.filter(([f, isIgnored]) => isIgnored !== isRecord(f)).map(([f]) => f)).toEqual([]);
     expect(linted().length).toBeGreaterThan(0);
   });
 
-  it("lints nothing in the folders git keeps out, the agents' checkouts, the reviews' runs or the dated probes", async () => {
+  it("lints nothing in the folders git keeps out, the agents' checkouts, the reviews' runs, the dated probes or the vendored renderer", async () => {
     const ignored = await Promise.all(UNTRACKED.map((f) => eslint.isPathIgnored(join(ROOT, f))));
     expect(UNTRACKED.filter((_, i) => ignored[i] !== true)).toEqual([]);
   });
@@ -393,7 +396,7 @@ describe('Prettier', () => {
     });
   });
 
-  it('checks every tracked TypeScript and JavaScript file but the dated probes and their copies, and no other kind of file', async () => {
+  it('checks every tracked TypeScript and JavaScript file but the dated probes, their copies and the vendored renderer, and no other kind of file', async () => {
     const ignorePath = [join(ROOT, '.gitignore'), join(ROOT, '.prettierignore')];
     // Resolved together, as the next test does: one at a time took over 5 s at a load of 16 to 23. Together they still
     // take 1.1 s unloaded (7,336 files, 2026-11-26), 0.26 s of it without the two ignore files, which Prettier reads
@@ -404,7 +407,7 @@ describe('Prettier', () => {
     expect(checked).toEqual(linted());
   }, 30_000);
 
-  it("checks nothing in the folders git keeps out, the agents' checkouts, the reviews' runs or the dated probes", async () => {
+  it("checks nothing in the folders git keeps out, the agents' checkouts, the reviews' runs, the dated probes or the vendored renderer", async () => {
     const ignorePath = [join(ROOT, '.gitignore'), join(ROOT, '.prettierignore')];
     const infos = await Promise.all(UNTRACKED.map((f) => prettier.getFileInfo(join(ROOT, f), { ignorePath })));
     expect(UNTRACKED.filter((_, i) => infos[i]?.ignored !== true)).toEqual([]);

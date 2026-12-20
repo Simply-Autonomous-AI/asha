@@ -1,4 +1,4 @@
-// The module commands (docs/plans/extension-modules.md R4, R7, R24, R36; A4, A31, A36): install and uninstall only
+// The module commands (docs/plans/archive/extension-modules.md R4, R7, R24, R36; A4, A31, A36): install and uninstall only
 // while no daemon of the home answers, holding daemon.lock, with the summary and the confirmation; the image built
 // at install; `--set-secret` from standard input alone, into a 0600 file in a 0700 directory, never over HTTP, under
 // secrets.lock.
@@ -2796,7 +2796,7 @@ describe('--approve: the refusals, outcomes and stream endings the cases above d
   });
 });
 
-// ---- The CLI's half of a pack install: the pack's runtime steps, given their adapters (docs/plans/nonneural-3d-modeler.md
+// ---- The CLI's half of a pack install: the pack's runtime steps, given their adapters (docs/plans/archive/nonneural-3d-modeler.md
 // R2 (c), R5, R7, B7). installModule's orchestration of them is tests/unit/team-pack.test.ts's, with a fake
 // PackRuntime; these are the steps themselves, on a recording runner, a fake runtime and a fake model server. ----
 
@@ -3488,7 +3488,7 @@ describe("the pack's runtime steps, each through the adapters it is given (3d-mo
       });
     });
 
-    it('takes only the entries `wanted` answers true for, asking it of each entry the environment serves once, in order (docs/plans/image-generation.md R6)', async () => {
+    it('takes only the entries `wanted` answers true for, asking it of each entry the environment serves once, in order (docs/plans/archive/image-generation.md R6)', async () => {
       const t = await steps(
         new FakeRunner(),
         new FakeFetch((url) => Promise.reject(new TypeError(`unexpected ${url}`))),

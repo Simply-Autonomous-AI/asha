@@ -49,7 +49,7 @@
   "serve": {
     "contextSize": 8192,
     "trainedContext": 1048576,
-    "contextReason": "Served at 8,192 tokens a slot, as every chat entry off the coding ladder is, by the owner's record model-server-memory, until the window probe of docs/plans/model-ladder.md R21 and R24 decides its window.",
+    "contextReason": "Served at 8,192 tokens a slot, as every chat entry off the coding ladder is, by the owner's record model-server-memory, until the window probe of docs/plans/archive/model-ladder.md R21 and R24 decides its window.",
     "residentPeakGiB": 194
   },
   "chat": {

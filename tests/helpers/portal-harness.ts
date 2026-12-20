@@ -163,8 +163,15 @@ const NO_IMAGE_TOOLS = {
   handlers: {},
 } as const;
 
-export async function portalHarness(): Promise<PortalHarness> {
+/**
+ * The harness: the daemon on a fixture tree. `prepare` puts more in that tree before the daemon starts, which reads its
+ * applications once, then (the Applications view's page test gives it a few: tests/helpers/apps-root.ts putFixtureApps).
+ */
+export async function portalHarness(
+  options: { readonly prepare?: (root: string) => Promise<void> } = {},
+): Promise<PortalHarness> {
   const root = await fixtureRoot(HELLO_RECIPE);
+  await options.prepare?.(root);
   const home = await mkdtemp(join(tmpdir(), 'asha-portal-'));
   const workspace = await mkdtemp(join(tmpdir(), 'asha-portal-ws-'));
   const paths = harnessPaths({ ASHA_HOME: home });

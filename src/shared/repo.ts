@@ -35,7 +35,7 @@ export interface CopyOutRequest {
 }
 
 /**
- * A team's copy-out body (docs/plans/coding-team.md R5): whether /result/result.bundle holds a result, the run's R17
+ * A team's copy-out body (docs/plans/archive/coding-team.md R5): whether /result/result.bundle holds a result, the run's R17
  * line, and where the director packed its record (R21), which is always RECORD_ARCHIVE.
  */
 export interface TeamCopyOutRequest {

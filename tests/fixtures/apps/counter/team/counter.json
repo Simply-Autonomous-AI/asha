@@ -1,0 +1,15 @@
+{
+  "id": "counter",
+  "image": "suite-app-counter",
+  "description": "TEST-ONLY. Counter's scripted member: it answers a message from its own code, counting what it is told, and serves the REST routes of images/suite-app-counter/src/api.ts; no model call, and it names no model, so its launch fetches and serves none.",
+  "prompt": "you answer exactly as your image's script does, with no model call.",
+  "startupTimeoutMs": 60000,
+  "messageTimeoutMs": 60000,
+  "chat": {
+    "temperature": 0
+  },
+  "tools": [],
+  "persist": [
+    "workspace"
+  ]
+}

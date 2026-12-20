@@ -243,7 +243,7 @@ export interface TaskChild {
 /** The daemon's half, through the harness (R12, R20, R8's model id). */
 export interface FolderTaskHarness {
   copyIn(traceparent: string): Promise<CopyInAnswer | RepoRefusal>;
-  /** A single agent's body, or a workspace team's director's (docs/plans/coding-team.md R5), whose answer names its record. */
+  /** A single agent's body, or a workspace team's director's (docs/plans/archive/coding-team.md R5), whose answer names its record. */
   copyOut(request: CopyOutRequest | TeamCopyOutRequest, traceparent: string): Promise<CopyOutAnswer | RepoRefusal>;
   /** `data[0].id` of `GET /agent/v1/models`. */
   modelId(): Promise<string>;
@@ -271,7 +271,7 @@ export interface FolderTaskDeps {
 
 /**
  * What a task's processes are run with, the harness and the shim aside: the part of FolderTaskDeps a coding team
- * member's session reuses too (docs/plans/coding-team.md R12, R34).
+ * member's session reuses too (docs/plans/archive/coding-team.md R12, R34).
  */
 export type TaskDeps = Omit<FolderTaskDeps, 'harness' | 'shim'>;
 

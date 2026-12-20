@@ -1,5 +1,5 @@
 // The pattern demos the portal's watch view can run (docs/plans/archive/portal-scene-chat.md R16): each docs/patterns/pNN-*.md
-// page under the daemon's root, and each product-team demo's docs/patterns/dNN-*.md (docs/plans/nonneural-3d-modeler.md R21),
+// page under the daemon's root, and each product-team demo's docs/patterns/dNN-*.md (docs/plans/archive/nonneural-3d-modeler.md R21),
 // read with the agent suite's own parser (src/shared/run-block.ts) at each request, its team, bound and scenarios given
 // as requests the page sends, on the first channel `pNN-<k>` (`dNN-<k>`) the daemon has not used — a channel new to
 // it, so the team's members join as `<name>-1`, as the page's commands address them. A page holding

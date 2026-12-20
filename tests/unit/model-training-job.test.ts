@@ -1,4 +1,4 @@
-// The model training pack's `train` job entry and its `inspect` block (docs/plans/model-training-team.md R1, R2, R36;
+// The model training pack's `train` job entry and its `inspect` block (docs/plans/archive/model-training-team.md R1, R2, R36;
 // its build notes "The blocks" and "out/result.json"; Answered 46, 50, 68, 80 and 81), without a daemon:
 // modules/model_training/python/train/job.py run by the host's Python 3.14 as resource-scheduler R17 runs a job, in a
 // job folder with its args.json and the read set in in/, as the daemon gives them. Every output compared whole.

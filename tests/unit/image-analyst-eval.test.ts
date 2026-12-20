@@ -1,4 +1,4 @@
-// The analyst's eval, its cases and its scoring (evals/image-analyst/score.ts; docs/plans/image-generation.md A26):
+// The analyst's eval, its cases and its scoring (evals/image-analyst/score.ts; docs/plans/archive/image-generation.md A26):
 // the committed cases file read whole — A26's 30 cases, six of each kind, ten ambiguous with a reason, and R32's eight
 // of "another model", six of them ambiguous or near misses (A29) — each history its
 // builds' records rendered by the director's own recordLine, each IMAGE or BASE one its channel holds — each refusal of

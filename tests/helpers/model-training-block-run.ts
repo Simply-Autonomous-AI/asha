@@ -1,4 +1,4 @@
-// Runs one block of the model training pack's `train` environment (docs/plans/model-training-team.md, its build notes
+// Runs one block of the model training pack's `train` environment (docs/plans/archive/model-training-team.md, its build notes
 // "The blocks"), without a daemon: `modules/model_training/python/train/job.py` under the host's Python 3.14 as
 // resource-scheduler R17 runs a job — `-I -B job.py --job --command --dir --attempt`, then one `--model <id>=<folder>`
 // element a hosted entry — in a job folder whose in/ holds each job argument's copy (with its job.json) and every path
@@ -11,7 +11,7 @@
 //    block finds its profile and the entry it names where it finds them in the tree.
 
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -47,6 +47,12 @@ export interface BlockCase {
   readonly files?: Readonly<Record<string, string | Uint8Array>>;
   /** The arguments, from `at` (a path under in/) and `out` (a path under out/). */
   readonly args: (at: (p: string) => string, out: (p: string) => string) => Record<string, unknown>;
+  /**
+   * Files under in/ of the size given, no byte of them written (a sparse file): for a block that refuses a file by its
+   * size before it reads a byte of it, so that the test pays for no content. A file named here and in `files` is a
+   * fault of the test's.
+   */
+  readonly sparse?: Readonly<Record<string, number>>;
   /** Links under in/: each path with the target it is a link to. */
   readonly links?: Readonly<Record<string, string>>;
   /** Hosted entries: each id with the files of its folder (`--model <id>=<folder>`). */
@@ -87,6 +93,21 @@ async function put(root: string, files: Readonly<Record<string, string | Uint8Ar
   );
 }
 
+/** Makes each of `files` (paths under `root`) as long as its size says, by setting its length, which writes no byte. */
+async function putSparse(root: string, files: Readonly<Record<string, number>>): Promise<void> {
+  await Promise.all(
+    Object.entries(files).map(async ([path, size]) => {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      const file = await open(join(root, path), 'wx');
+      try {
+        await file.truncate(size);
+      } finally {
+        await file.close();
+      }
+    }),
+  );
+}
+
 /** A fresh temporary folder, removed by `cleanUp`. */
 async function scratch(prefix = 'asha-block-'): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -100,6 +121,7 @@ export async function runBlock(command: string, c: BlockCase): Promise<BlockRan>
   const dir = join(root, 'jobs', JOB);
   await mkdir(join(dir, 'out'), { recursive: true });
   await put(join(dir, 'in'), c.files ?? {});
+  await putSparse(join(dir, 'in'), c.sparse ?? {});
   await Promise.all(
     Object.entries(c.links ?? {}).map(async ([path, target]) => {
       await mkdir(dirname(join(dir, 'in', path)), { recursive: true });

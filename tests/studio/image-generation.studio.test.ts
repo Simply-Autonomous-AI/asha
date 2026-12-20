@@ -22,9 +22,10 @@ import { writeSheet } from './sheet.js';
 
 const SUBJECTS = ['a ceramic coffee mug', 'a toy sailboat', 'a garden snail', 'a desk lamp'] as const;
 /** One build's bound (image-generation R37 (g) as amended 2026-12-07, the critic's by R48 (j)): the analyst's 300,000, the
- * writer's six turns at 300,000 and the critic's six at 900,000 (the first and one per correction, up to five), the artist's six commands at
+ * writer's twelve turns at 300,000 (six, each perhaps asked again: docs/plans/archive/image-team-decides.md R12) and the critic's
+ * six at 900,000 (the first and one per correction, up to five), the artist's six commands at
  * 1,800,000 and the 4,445,000 margin. */
-const BUILD_MS = 22_745_000;
+const BUILD_MS = 24_545_000;
 
 let suite: AgentSuite;
 let work: string;

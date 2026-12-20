@@ -1,4 +1,4 @@
-// docs/plans/coding-team.md R12, R34 (A12's and A14's member half): a coding team member's session, one headless
+// docs/plans/archive/coding-team.md R12, R34 (A12's and A14's member half): a coding team member's session, one headless
 // opencode session per consult, as uid 1001 in /repo with coding-agent R8's environment and R12's
 // OPENCODE_PERMISSION; its final text's last line one of the member's forms; the answer file taken by lstat, a regular
 // file of at most 1 MiB, written to /channel/<member>-<n>.<json|md> at 0444 and named by the form's line; every
@@ -647,7 +647,7 @@ describe("a member's session through the loop shim (coding-team R12, R34, A12, A
 // R27, R34 (A14's recipe cases): a member's recipe carries memberTask, exactly coding-agent's folderTask keys and
 // ranges — {callLimit, opencodeBoundMs, memoryGiB, cpus} — and a messageTimeoutMs of at least opencodeBoundMs + 30,000;
 // memberTask only on a "workspace": true image, required there, and folderTask never there. The lead's calls under the
-// owner's 2026-11-26 instruction (docs/plans/coding-team.md Answered 34, 35).
+// owner's 2026-11-26 instruction (docs/plans/archive/coding-team.md Answered 34, 35).
 describe("a member recipe's memberTask (R27, R34; A14's recipe cases)", () => {
   const FILE = 'modules/coding_team/code-reviewer.json';
   const TASK = { callLimit: 40, opencodeBoundMs: 600_000, memoryGiB: 4, cpus: 2 };
@@ -721,14 +721,14 @@ describe("a member recipe's memberTask (R27, R34; A14's recipe cases)", () => {
 
   it('refuses a messageTimeoutMs of opencodeBoundMs + 29,999 and takes + 30,000', () => {
     expect(refused({ ...MEMBER, messageTimeoutMs: 629_999 })).toBe(
-      `${FILE}: messageTimeoutMs 629999 is under memberTask.opencodeBoundMs 600000 + 30000, the member's two kills of 10,000 ms and 10,000 ms to take and answer its file (docs/plans/coding-team.md R27, R34)`,
+      `${FILE}: messageTimeoutMs 629999 is under memberTask.opencodeBoundMs 600000 + 30000, the member's two kills of 10,000 ms and 10,000 ms to take and answer its file (docs/plans/archive/coding-team.md R27, R34)`,
     );
     expect(parseRecipe({ ...MEMBER, messageTimeoutMs: 630_000 }, FILE).messageTimeoutMs).toBe(630_000);
   });
 
   it('refuses a recipe naming both memberTask and folderTask, naming both keys', () => {
     expect(refused({ ...MEMBER, messageTimeoutMs: 2_490_000, folderTask: TASK })).toBe(
-      `${FILE}: names both folderTask and memberTask: a folder task is the single coding agent's, a member task a coding team member's (docs/plans/coding-team.md R34)`,
+      `${FILE}: names both folderTask and memberTask: a folder task is the single coding agent's, a member task a coding team member's (docs/plans/archive/coding-team.md R34)`,
     );
   });
 
@@ -755,13 +755,13 @@ describe("a member recipe's memberTask (R27, R34; A14's recipe cases)", () => {
       `${FILE}: names no folderTask: its image "coding" says "folder": true and declares loopTools (docs/plans/archive/coding-agent.md R14)`,
     );
     expect(launchRefusal({ memberTask: TASK }, image('coding-team-director', { folder: true }))).toBe(
-      `${FILE}: memberTask is only for a recipe whose image says "workspace": true; image "coding-team-director" does not (docs/plans/coding-team.md R34)`,
+      `${FILE}: memberTask is only for a recipe whose image says "workspace": true; image "coding-team-director" does not (docs/plans/archive/coding-team.md R34)`,
     );
     expect(launchRefusal({ folderTask: TASK }, WORKSPACE)).toBe(
       `${FILE}: folderTask is only for a recipe whose image says "folder": true and declares loopTools; image "coding-team-member" does not (docs/plans/archive/coding-agent.md R14)`,
     );
     expect(launchRefusal({}, WORKSPACE)).toBe(
-      `${FILE}: names no memberTask: its image "coding-team-member" says "workspace": true (docs/plans/coding-team.md R34)`,
+      `${FILE}: names no memberTask: its image "coding-team-member" says "workspace": true (docs/plans/archive/coding-team.md R34)`,
     );
   });
 
@@ -777,10 +777,10 @@ describe("a member recipe's memberTask (R27, R34; A14's recipe cases)", () => {
       return true;
     };
     expect((thrownBy(() => fits({ ...TASK, memoryGiB: 9 }, { memoryGiB: 8, cpus: 4 })) as Error).message).toBe(
-      `${FILE}: memberTask asks for memoryGiB 9 and cpus 2, over the colima VM's 8 GiB and 4 CPUs (docs/plans/coding-team.md R34)`,
+      `${FILE}: memberTask asks for memoryGiB 9 and cpus 2, over the colima VM's 8 GiB and 4 CPUs (docs/plans/archive/coding-team.md R34)`,
     );
     expect((thrownBy(() => fits({ ...TASK, cpus: 4 }, { memoryGiB: 8, cpus: 3 })) as Error).message).toBe(
-      `${FILE}: memberTask asks for memoryGiB 4 and cpus 4, over the colima VM's 8 GiB and 3 CPUs (docs/plans/coding-team.md R34)`,
+      `${FILE}: memberTask asks for memoryGiB 4 and cpus 4, over the colima VM's 8 GiB and 3 CPUs (docs/plans/archive/coding-team.md R34)`,
     );
     expect(fits({ ...TASK, memoryGiB: 8, cpus: 4 }, { memoryGiB: 8, cpus: 4 })).toBe(true);
   });
@@ -806,7 +806,7 @@ describe("a member's consult, as its image answers it (coding-team R12, R34)", (
     expect(memberOf('skeptic-12')).toBe('skeptic');
     for (const handle of ['director-1', 'coder', 'constructor-1', 'tester-x'])
       expect(() => memberOf(handle)).toThrow(
-        `the coding team's member image serves analyst, tester, coder, code-reviewer, test-reviewer and skeptic; this agent's handle "${handle}" names none (docs/plans/coding-team.md R12)`,
+        `the coding team's member image serves analyst, tester, coder, code-reviewer, test-reviewer and skeptic; this agent's handle "${handle}" names none (docs/plans/archive/coding-team.md R12)`,
       );
   });
 
@@ -952,7 +952,7 @@ describe("a member's consult, as its image answers it (coding-team R12, R34)", (
       {
         conversation: 'c-1',
         kind: 'output',
-        text: "coder answers only the director's consults (docs/plans/coding-team.md R12)",
+        text: "coder answers only the director's consults (docs/plans/archive/coding-team.md R12)",
       },
     ]);
     expect(w.spawned).toStrictEqual([]);

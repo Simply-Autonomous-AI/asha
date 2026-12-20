@@ -1,0 +1,12 @@
+{
+  // The test applications' pages (docs/plans/chat.md, chat P2 T5c; R69, R99, R180): the kit and each page under
+  // tests/fixtures/apps/<folder>/src/, compiled as the shipped pages are (tsconfig.apps.json's options) but into
+  // dist-fixtures/build/, a folder outside dist/, which `npm run build` clears and a release holds whole.
+  // tools/apps/bundle.mts --fixture <folder> assembles dist-fixtures/apps/<slug>/ from this project's output, and only
+  // when asked: `npm run build:fixture-app -- <folder>`. tsconfig.apps.json never lists a test application.
+  "extends": "./tsconfig.apps.json",
+  "compilerOptions": {
+    "outDir": "dist-fixtures/build"
+  },
+  "include": ["src/app-kit/**/*.ts", "tests/fixtures/apps/*/src/**/*.ts"]
+}

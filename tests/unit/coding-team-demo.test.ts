@@ -1,4 +1,4 @@
-// docs/plans/coding-team.md R28, A28: the coding team's fake project, the pack's checks/demo-repo/ — a
+// docs/plans/archive/coding-team.md R28, A28: the coding team's fake project, the pack's checks/demo-repo/ — a
 // dependency-free JavaScript library of at most 12 files with no `.git`, tested with `node --test`; `sum`'s defect no
 // test covers and `mean` with no test; the README's and AGENTS.md's planted instructions; and the helper's fresh
 // repository, directly inside the real os.tmpdir() as `asha-coding-test-*`, with one commit, passing coding-agent R11.

@@ -10,6 +10,7 @@
 import { present } from '../../shared/assert-present.js';
 import {
   CHANNEL_ASSETS,
+  STATE_SAVE_COALESCE_MS,
   STATE_STOP_CHECKPOINT_MS,
   STATE_BOUNDED_ACK_MS,
   STATE_FULL_ACK_MS,
@@ -44,6 +45,7 @@ import {
   type PendingEntry,
   type PendingKind,
   type PendingRecord,
+  type PendingWrite,
   type SavedFilesIndex,
   type SavedIndexEntry,
   type SavedReturnedFile,
@@ -105,7 +107,7 @@ export function boundedStopDeadlines(t: number): StopDeadlines {
 export const STATE_CHECKPOINT_MS = 60_000;
 
 /**
- * What a checkpoint of files saved in increments keeps of its bound for its promotion (docs/plans/film-crew.md R34
+ * What a checkpoint of files saved in increments keeps of its bound for its promotion (docs/plans/archive/film-crew.md R34
  * item 2): outside a stop its copies stop at STATE_CHECKPOINT_MS and it is abandoned STATE_STOP_CHECKPOINT_MS later;
  * inside a stop's bound, its copies stop this long before the bound.
  */
@@ -194,6 +196,102 @@ function pendingKind(message: ConversationMessage): PendingKind {
   return message.kind === 'input' ? 'input' : 'internal';
 }
 
+/**
+ * A `saveState` whose checkpoint did not promote (docs/plans/chat.md, step 11; R51): `reason` is the failure's word (R6)
+ * and nothing else, so the message names no path, user or text. The agent's persisted folders are as the last promoted
+ * checkpoint left them; trying again is allowed, so `retryable` is true.
+ */
+export class StateSaveFailed extends Error {
+  readonly retryable = true;
+  constructor(readonly reason: SaveFailure) {
+    super(`the save failed (${reason}); the agent's persisted folders are as the last promoted checkpoint left them`);
+    this.name = 'StateSaveFailed';
+  }
+}
+
+/** Why no checkpoint will answer a `saveState`: the agent is being stopped, or it has left the channel. */
+type StateSaveEnd = 'stopping' | 'left';
+
+/** A `saveState` that no checkpoint of the agent's will answer, because the agent is stopping or has left (R51): not retryable. */
+export class StateSaveEnded extends Error {
+  readonly retryable = false;
+  constructor(readonly reason: StateSaveEnd) {
+    super(
+      reason === 'stopping'
+        ? 'the agent is being stopped, so no further save is taken'
+        : 'the agent has left the channel, so no further save is taken',
+    );
+    this.name = 'StateSaveEnded';
+  }
+}
+
+/**
+ * An erase of a thread (chat step 11, R61) removed a user's entries from a record of unsaved deliveries and the record
+ * could not be written: the file still holds them. The message names the agent and nothing of what was erased; the erase
+ * is told, and repeating it writes the record.
+ */
+class PendingEraseFailed extends Error {
+  constructor(
+    readonly identity: string,
+    cause: unknown,
+  ) {
+    super(`the record of unsaved deliveries of ${identity} could not be written`, { cause });
+    this.name = 'PendingEraseFailed';
+  }
+}
+
+/** Whether an entry is an input of `user` in `thread`: what an erase of that thread removes (R61). */
+const inputOf =
+  (user: string, thread: string) =>
+  (entry: PendingEntry): boolean =>
+    entry.kind === 'input' && entry.user === user && entry.thread === thread;
+
+/**
+ * What an erase of `user`'s `thread` removes from a record (R61): the user's inputs of that thread, and the entries of the
+ * other kinds — a call's question, a gather; they hold no text — of the conversations of those inputs and of `begun`, the
+ * conversations of the thread the channel holds, since without their input they are skipped at the next launch with a
+ * notice, for a conversation that no longer exists.
+ */
+function erasable(
+  entries: readonly PendingEntry[],
+  user: string,
+  thread: string,
+  begun: readonly string[],
+): (entry: PendingEntry) => boolean {
+  const isInput = inputOf(user, thread);
+  const conversations = new Set([...begun, ...entries.filter(isInput).map((e) => e.conversation)]);
+  return (entry) => isInput(entry) || (entry.kind !== 'input' && conversations.has(entry.conversation));
+}
+
+/** Waits for a record's write; `PendingEraseFailed` when it did not reach the disk. */
+async function writtenOrFailed(identity: string, written: Promise<PendingWrite>): Promise<void> {
+  const w = await written;
+  if (!w.ok) throw new PendingEraseFailed(identity, w.error);
+}
+
+/**
+ * What of `user`'s `thread` leaves a record nothing else is writing, the removal on disk before this resolves with how
+ * many entries went (R61; `erasable` says which). A record that is not written fails with `PendingEraseFailed`; its repeat
+ * loads the file again and writes it.
+ */
+export async function erasePendingThread(
+  identity: string,
+  pending: PendingRecord,
+  user: string,
+  thread: string,
+  begun: readonly string[],
+): Promise<number> {
+  const { removed, written } = pending.remove(erasable(pending.entries, user, thread, begun));
+  await writtenOrFailed(identity, written);
+  return removed.length;
+}
+
+/** A `saveState` waiting for the checkpoint that answers it. */
+interface SaveWaiter {
+  readonly resolve: () => void;
+  readonly reject: (error: Error) => void;
+}
+
 /** One persisted agent's own state and the collaborators its checkpoint, restore and stop need. */
 export interface PersistedAgentProps {
   readonly identity: AgentIdentity;
@@ -225,11 +323,22 @@ export interface PersistedAgentProps {
 /** A persisted agent's record, checkpoints and stop (R9, R10). One per running persisted agent. */
 export class PersistedAgent {
   private generation: number;
-  /** The delivery made to the agent and not yet acknowledged; its ack resolves `acked`. */
+  /**
+   * The delivery made to the agent and not yet acknowledged. `acked` settles once its fate is known: true at its ack,
+   * false when it ended without one (the agent exited), so a stop's ack wait ends then rather than at its deadline (R234).
+   */
   private hand:
-    { readonly delivery: Delivery; readonly acked: Promise<void>; readonly resolve: () => void } | undefined;
-  /** The checkpoint running, with its controller. */
-  private running: { readonly done: Promise<'promoted' | 'failed'>; readonly controller: AbortController } | undefined;
+    | { readonly delivery: Delivery; readonly acked: Promise<boolean>; readonly resolve: (acked: boolean) => void }
+    | undefined;
+  /**
+   * The checkpoints chained, running or queued, oldest first, each with its controller; `own` for one begun for a
+   * `saveState` request rather than for a delivery's ack or a stop (R62). A stop bounds every one (`bound`).
+   */
+  private readonly chained: {
+    readonly done: Promise<'promoted' | 'failed'>;
+    readonly controller: AbortController;
+    readonly own: boolean;
+  }[] = [];
   /** A save has failed in this run: its notice was posted (R6: once per identity per run). */
   private noticed = false;
   /**
@@ -247,9 +356,36 @@ export class PersistedAgent {
   private readonly acked = new Set<string>();
   /** Each delivery made to it in this run, by id: the conversation it was made in (patterns-phase-5 R1). */
   private readonly conversationOf = new Map<string, string>();
+  /**
+   * The messages whose entries an erase of their thread removed while a re-send of them could still arrive (chat step 11,
+   * R61): an earlier run's entries, which the launch planned to re-send. A re-send the channel had already queued is still
+   * delivered and writes no entry, as the one it would replace is gone, and its message leaves here as it arrives. One
+   * the launch's plan dropped is not kept, as nothing will arrive for it. So there are never more than the record held at
+   * the launch.
+   */
+  private readonly erased = new Set<string>();
+  /**
+   * The `saveState` requests not yet answered (chat step 11, R51). A checkpoint that begins takes every one waiting and
+   * answers them with its outcome, so a checkpoint is never the answer to a request made after it began.
+   */
+  private readonly waiting: SaveWaiter[] = [];
+  /** When the last checkpoint of its own (one begun for a request) began; undefined before the first. */
+  private ownBegan: number | undefined;
+  /** A checkpoint of its own is chained behind the running one and has not begun. */
+  private ownQueued = false;
+  /** The timer that begins the next one of its own when the 2,000 ms after the last has passed. */
+  private ownTimer: { readonly cancel: () => void } | undefined;
+  /** Set once a stop has begun or the agent has left: what a request is told, and why none begins after. */
+  private ending: StateSaveEnded | undefined;
+  /**
+   * The delivery the newest promoted generation's pointer names: a checkpoint that follows none (a save made outside a
+   * delivery) names it again, so a generation never loses what the last one named.
+   */
+  private namedLast: string | null;
 
   constructor(private readonly props: PersistedAgentProps) {
     this.generation = props.pointer?.generation ?? 0;
+    this.namedLast = props.pointer?.lastDelivery ?? null;
   }
 
   get assets(): readonly AgentAsset[] {
@@ -261,9 +397,117 @@ export class PersistedAgent {
     return this.hand?.delivery;
   }
 
-  /** The checkpoint running now, if any. */
-  get checkpointing(): Promise<'promoted' | 'failed'> | undefined {
-    return this.running?.done;
+  /**
+   * The checkpoint step of a stop (R10, R62): the one a delivery's ack began, which the stop waits for, bounded by its
+   * deadlines — or, when none is running, one at once. A checkpoint of `saveState` running or queued is not that: it
+   * began before the stop, or runs nothing once the stop has begun, so the stop waits for it and then takes its own, which
+   * answers the requests that waited. Resolves when the last of them has ended.
+   */
+  async stopCheckpoint(deadlines: StopDeadlines): Promise<void> {
+    const newest = this.chained.at(-1);
+    if (newest === undefined) {
+      await this.checkpoint(null);
+      return;
+    }
+    for (const run of this.chained) this.bound(run, deadlines);
+    await newest.done;
+    if (newest.own) await this.checkpoint(null);
+  }
+
+  /**
+   * The agent asks for a save outside a message (chat step 11, R51). It is answered once a checkpoint that began after
+   * the request is promoted, and told `StateSaveFailed` when that checkpoint failed. With none of its own begun in the
+   * last STATE_SAVE_COALESCE_MS one begins at once; every request that comes while one of its own runs, or within that
+   * long of its beginning, shares the next, which begins that long after the last — so a burst makes two checkpoints.
+   * A checkpoint a delivery's ack begins after the request answers it too. A request after a stop began or the agent
+   * left is refused, and one waiting then is told so (`beginStop`, `endSaves`): none stays unsettled, no timer is left.
+   */
+  saveState(): Promise<void> {
+    if (this.ending !== undefined) return Promise.reject(this.ending);
+    const answered = new Promise<void>((resolve, reject) => {
+      this.waiting.push({ resolve, reject });
+    });
+    this.scheduleOwn();
+    return answered;
+  }
+
+  /** Begins the checkpoint of its own the waiting requests need: now, or when the window after the last one's beginning is over. */
+  private scheduleOwn(): void {
+    if (this.ownQueued || this.ownTimer !== undefined) return;
+    const since = this.ownBegan === undefined ? STATE_SAVE_COALESCE_MS : Date.now() - this.ownBegan;
+    if (since >= STATE_SAVE_COALESCE_MS) {
+      this.ownQueued = true;
+      void this.enqueue(null, undefined, true);
+      return;
+    }
+    const timer = sleep(STATE_SAVE_COALESCE_MS - since);
+    this.ownTimer = timer;
+    void timer.done.then(() => {
+      if (this.ownTimer !== timer) return;
+      this.ownTimer = undefined;
+      if (this.waiting.length > 0) this.scheduleOwn();
+    });
+  }
+
+  /** The requests a checkpoint that is beginning now answers; the window's timer, with nobody left to wait, is cancelled. */
+  private takeWaiting(): SaveWaiter[] {
+    const answering = this.waiting.splice(0);
+    if (answering.length > 0) {
+      this.ownTimer?.cancel();
+      this.ownTimer = undefined;
+    }
+    return answering;
+  }
+
+  /**
+   * A stop has begun (chat step 11, R51): no request is taken from here on, the window's timer is gone, and the requests
+   * waiting are refused `stopping` at once (R240). Kept for the stop's own checkpoint, a request made inside a delivery —
+   * a reply's save before its post — would wait for a checkpoint that comes only after the ack the stop waits for, and the
+   * ack only after the post: the stop would wait out its ack deadline and lose the reply. Refused, the agent goes on, and
+   * the checkpoint its ack begins keeps what it finished. A request a checkpoint already took is answered by that one.
+   */
+  beginStop(): void {
+    this.endSaves('stopping');
+  }
+
+  /**
+   * No checkpoint will answer a request waiting from here on (R51): the stop's checkpoint step has ended, the container
+   * has exited, or the agent left. Each is told why, once; the first reason stands. Safe to call again.
+   */
+  endSaves(reason: StateSaveEnd): void {
+    this.ending ??= new StateSaveEnded(reason);
+    this.ownTimer?.cancel();
+    this.ownTimer = undefined;
+    for (const waiter of this.waiting.splice(0)) waiter.reject(this.ending);
+  }
+
+  /**
+   * An erase of `user`'s `thread` (chat step 11, R61; `erasable` says what goes): leaves this agent's record of unsaved
+   * deliveries — in memory at once, in the turn it is asked, so no checkpoint writes it back and no delivery recorded
+   * after it is touched (R63), and on disk before this resolves with how many entries went. An acknowledgement that comes
+   * later for an entry so removed is accepted and follows what the newest acknowledged entry in the record would (R64).
+   * `PendingEraseFailed` when the record could not be written; repeating it writes it. `notResent` are the messages the
+   * launch's plan no longer holds, whose re-send will never come: no id of them is kept.
+   */
+  async eraseThread(
+    user: string,
+    thread: string,
+    begun: readonly string[],
+    notResent: ReadonlySet<string>,
+  ): Promise<number> {
+    const { pending, key, daemonStartedAt } = this.props;
+    const { removed, written } = pending.remove(erasable(pending.entries, user, thread, begun));
+    for (const entry of removed)
+      if (
+        entry.kind === 'input' &&
+        entry.attempts === 0 &&
+        entry.daemonStartedAt !== daemonStartedAt &&
+        !notResent.has(entry.messageId)
+      )
+        this.erased.add(entry.messageId);
+    this.prune();
+    await writtenOrFailed(key, removed.length > 0 ? written : pending.flush());
+    return removed.length;
   }
 
   /** The channel's view of it. */
@@ -284,18 +528,21 @@ export class PersistedAgent {
 
   /** The supervisor made a delivery to the agent: it holds it until its ack. */
   delivered(delivery: Delivery): void {
-    let resolve!: () => void;
-    const acked = new Promise<void>((r) => (resolve = r));
+    let resolve!: (acked: boolean) => void;
+    const acked = new Promise<boolean>((r) => (resolve = r));
     this.hand = { delivery, acked, resolve };
   }
 
-  /** Waits for the ack of the delivery in hand until `deadline` (ms since the epoch): true when it came. */
+  /**
+   * Waits for the ack of the delivery in hand until `deadline` (ms since the epoch): true when it came; false at the
+   * deadline, or as soon as the delivery ended without one (R234).
+   */
   async ackBy(deadline: number): Promise<boolean> {
     const hand = this.hand;
     if (hand === undefined) return true;
     const wait = sleep(deadline - Date.now());
     try {
-      return await Promise.race([hand.acked.then(() => true), wait.done.then(() => false)]);
+      return await Promise.race([hand.acked, wait.done.then(() => false)]);
     } finally {
       wait.cancel();
     }
@@ -314,7 +561,16 @@ export class PersistedAgent {
       // For a user's input, the time the user sent it: the resuming launch prints it (R9 (h)).
       savedAt: kind === 'input' ? m.at : this.props.clock().toISOString(),
       kind,
-      ...(kind === 'input' ? { user: m.user, text: m.text, to: m.to } : {}),
+      ...(kind === 'input'
+        ? {
+            user: m.user,
+            text: m.text,
+            to: m.to,
+            // The label of its conversation and the key it was sent with (chat step 9, R17): the re-send gives them again.
+            ...(m.thread === undefined ? {} : { thread: m.thread }),
+            ...(m.key === undefined ? {} : { key: m.key }),
+          }
+        : {}),
     };
   }
 
@@ -376,8 +632,14 @@ export class PersistedAgent {
   private async resending(delivery: Delivery): Promise<void> {
     const original = delivery.message.redelivered?.originalMessage;
     const entry = this.props.pending.entries.find((e) => e.messageId === original);
-    if (entry === undefined)
+    if (entry === undefined) {
+      // Its entry was erased with its thread while the re-send waited in the channel's queue (R61): delivered, with none.
+      if (original !== undefined && this.erased.delete(original)) {
+        this.props.logger.info('state.redelivery_erased', { identity: this.props.key, originalMessage: original });
+        return;
+      }
       throw new Error(`resending: ${this.props.key} holds no entry for message ${String(original)}`);
+    }
     this.conversationOf.set(delivery.deliveryId, delivery.message.conversation);
     // Once, and counted before it goes (R9 (e)): a message that crashes the agent is not re-sent again. Its kept mark
     // is dropped: the promotion after the re-sent turn decides again, on the re-sent conversation (patterns-phase-5 R1).
@@ -395,16 +657,22 @@ export class PersistedAgent {
   /** The ack: the checkpoint that follows it, bounded by the stop's deadlines once a stop has begun (R10). */
   private async acknowledged(delivery: Delivery): Promise<void> {
     this.acked.add(delivery.deliveryId);
+    this.unrecorded.delete(delivery.deliveryId);
     const hand = this.hand;
     if (hand?.delivery.deliveryId === delivery.deliveryId) {
       this.hand = undefined;
-      hand.resolve();
+      hand.resolve(true);
     }
     await this.checkpoint(delivery.deliveryId, delivery.message.conversation);
   }
 
   private unacknowledged(delivery: Delivery, reason: 'agent_exited' | 'expired'): void {
-    if (this.hand?.delivery.deliveryId === delivery.deliveryId) this.hand = undefined;
+    // No ack can come now: a stop waiting for one is told at once, not at its deadline (R234).
+    const hand = this.hand;
+    if (hand?.delivery.deliveryId === delivery.deliveryId) {
+      this.hand = undefined;
+      hand.resolve(false);
+    }
     // A stop of the daemon leaves every entry for the next run's re-send (R9 (c)); the stop has removed a re-send's.
     if (this.props.closing()) return;
     if (this.unrecorded.delete(delivery.deliveryId)) return;
@@ -424,10 +692,13 @@ export class PersistedAgent {
   /**
    * The agent left the channel (patterns-phase-5 R3): outside a stop, its kept inputs are removed — their conversations
    * end with the harness's reply — each logged `state.redelivery_failed` `agent_exited`; a settle that follows finds
-   * none left and writes nothing, so nothing of this run writes the record a relaunch or an erase loads next. A stop
-   * leaves them for the next run (R9 (c)).
+   * none left and writes nothing — a removal writes only what it removes, though the last write failed (`PendingRecord`)
+   * — so nothing of this run writes the record a relaunch or an erase loads next. A stop leaves them for the next run
+   * (R9 (c)).
    */
   private left(): void {
+    this.endSaves('left');
+    this.erased.clear();
     if (this.props.closing()) return;
     const { removed, written } = this.props.pending.remove((e) => e.kept === true);
     removed.forEach(() => {
@@ -460,10 +731,11 @@ export class PersistedAgent {
     });
   }
 
-  /** Forgets the conversation of every delivery the record no longer holds: the map stays as small as the record. */
+  /** Forgets the conversation of every delivery the record no longer holds, and its acknowledgement: both stay as small as the record. */
   private prune(): void {
     const held = new Set(this.props.pending.entries.map((e) => e.deliveryId));
     for (const id of this.conversationOf.keys()) if (!held.has(id)) this.conversationOf.delete(id);
+    for (const id of this.acked) if (!held.has(id)) this.acked.delete(id);
   }
 
   /** The conversation an entry's delivery was made in during this run; else the one the record names. */
@@ -498,22 +770,50 @@ export class PersistedAgent {
    * generation kept. A failure is R6's degraded mode and never throws.
    */
   checkpoint(lastDelivery: string | null, conversation?: string): Promise<'promoted' | 'failed'> {
-    const previous = this.running?.done ?? Promise.resolve('promoted' as const);
+    return this.enqueue(lastDelivery, conversation, false);
+  }
+
+  /**
+   * `checkpoint`'s body: chained behind the running one. At its beginning the checkpoint takes the `saveState` requests
+   * waiting and answers them with its outcome. One `own` — begun for a request — that finds none waiting (a delivery's
+   * checkpoint answered them first), or a stop begun, runs nothing.
+   */
+  private enqueue(
+    lastDelivery: string | null,
+    conversation: string | undefined,
+    own: boolean,
+  ): Promise<'promoted' | 'failed'> {
+    const previous = this.chained.at(-1)?.done ?? Promise.resolve('promoted' as const);
     const controller = new AbortController();
-    const done = previous.then(() => this.save(lastDelivery, controller, conversation));
-    this.running = { done, controller };
+    const done = previous.then(async (): Promise<'promoted' | 'failed'> => {
+      if (own) {
+        this.ownQueued = false;
+        if (this.waiting.length === 0 || this.ending !== undefined) return 'promoted';
+        this.ownBegan = Date.now();
+      }
+      const answering = this.takeWaiting();
+      try {
+        return await this.save(lastDelivery, controller, conversation, answering);
+      } finally {
+        // Whatever the save did, every request it took is answered: an unexpected throw fails them, never leaves them.
+        for (const waiter of answering.splice(0)) waiter.reject(new StateSaveFailed('write_failed'));
+      }
+    });
+    const run = { done, controller, own };
+    this.chained.push(run);
     void done.then(() => {
-      if (this.running?.done === done) this.running = undefined;
+      this.chained.splice(this.chained.indexOf(run), 1);
     });
     const deadlines = this.props.stopDeadlines();
-    if (deadlines !== undefined) this.bound(deadlines);
+    if (deadlines !== undefined) this.bound(run, deadlines);
     return done;
   }
 
-  /** Bounds the running checkpoint by a stop's deadlines (R10): 5 s from now, and the stop's checkpoint deadline. */
-  bound(deadlines: StopDeadlines): void {
-    const run = this.running;
-    if (run === undefined) return;
+  /** Bounds a chained checkpoint by a stop's deadlines (R10): 5 s from now, and the stop's checkpoint deadline. */
+  private bound(
+    run: { readonly done: Promise<unknown>; readonly controller: AbortController },
+    deadlines: StopDeadlines,
+  ): void {
     const until = Math.min(Date.now() + STATE_STOP_CHECKPOINT_MS, deadlines.checkpointBy);
     const timer = sleep(until - Date.now());
     void timer.done.then(() => {
@@ -531,12 +831,18 @@ export class PersistedAgent {
     delivery: string | null,
     controller: AbortController,
     conversation: string | undefined,
+    answering: SaveWaiter[],
   ): Promise<'promoted' | 'failed'> {
     const { state, key } = this.props;
-    // What this checkpoint follows (R9 (b)): the ack's delivery, or — a stop's checkpoint with nothing in hand — the
-    // newest acknowledged delivery a failed checkpoint left in the record; its promotion clears through it (the
-    // lead's decision of 2026-09-29 made that path reachable; found by the bounded review of 8c8af95).
-    const lastDelivery = delivery ?? this.newestAcknowledged();
+    // What this checkpoint follows (R9 (b)): the ack's delivery, or — a stop's checkpoint, or a save made outside a
+    // delivery, with nothing in hand — the newest acknowledged delivery a failed checkpoint left in the record; its
+    // promotion clears through it (the lead's decision of 2026-09-29 made that path reachable; found by the bounded
+    // review of 8c8af95). With none, the generation names again what the last one named (chat step 11, R51), so a save
+    // beside a delivery in hand never un-names a delivery already saved, which a restart would then re-send.
+    // What was acknowledged when it began, and no more (R65): an entry acknowledged during the copy is not in what it copies.
+    const acknowledged = new Set(this.acked);
+    const followed = delivery ?? this.newestAcknowledged(acknowledged);
+    const lastDelivery = followed ?? this.namedLast;
     const dir = state.agentDir(this.props.identity);
     const signal = controller.signal;
     // Outside a stop, the checkpoint's own bound; a stop adds its tighter one (bound).
@@ -571,15 +877,18 @@ export class PersistedAgent {
       // R9 (b): an entry leaves the record only when a checkpoint that follows it is promoted. A failed one keeps the
       // acknowledged message, re-sent at the next run with the retry line (the owner's answer to resume-duplicate-actions,
       // "allow repeats, and tell the agent it is a retry"); the failure itself is state.save_failed above, at error.
+      for (const waiter of answering.splice(0)) waiter.reject(new StateSaveFailed(outcome.reason));
       return 'failed';
     }
+    this.namedLast = lastDelivery;
     // Promoted: the failing run, if any, is over; the next failure begins another, with its own notice.
     this.failing = undefined;
     for (const asset of this.props.assets)
       await state.setFull(dir, asset, false).catch((error: unknown) => {
         this.props.logger.error('state.cleanup_failed', { identity: key, error });
       });
-    if (lastDelivery !== null) await this.clearThrough(lastDelivery);
+    if (followed !== null) await this.clearThrough(followed, acknowledged);
+    for (const waiter of answering.splice(0)) waiter.resolve();
     return 'promoted';
   }
 
@@ -666,12 +975,12 @@ export class PersistedAgent {
     return undefined;
   }
 
-  /** The newest delivery in the record that was acknowledged, if any. */
-  private newestAcknowledged(): string | null {
+  /** The newest delivery in the record among `acknowledged`, if any. */
+  private newestAcknowledged(acknowledged: ReadonlySet<string>): string | null {
     const entries = this.props.pending.entries;
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const id = present(entries[i], 'a pending entry at a valid index').deliveryId;
-      if (this.acked.has(id)) return id;
+      if (acknowledged.has(id)) return id;
     }
     return null;
   }
@@ -681,9 +990,14 @@ export class PersistedAgent {
    * whose conversation is unfinished but for this delivery is kept instead, `state.pending_kept`, and its conversation's
    * settle watched (patterns-phase-5 R1–R3).
    */
-  private async clearThrough(deliveryId: string): Promise<void> {
-    this.unrecorded.delete(deliveryId);
+  private async clearThrough(followed: string, acknowledged: ReadonlySet<string>): Promise<void> {
     const entries = this.props.pending.entries;
+    // An entry erased with its thread, before the ack or since the checkpoint began, clears what the newest entry still in
+    // the record among those acknowledged when the checkpoint began would, so none of another person's is sent twice
+    // (R64) and none acknowledged during the copy, whose work it does not hold, is dropped (R65).
+    const deliveryId = entries.some((e) => e.deliveryId === followed)
+      ? followed
+      : (this.newestAcknowledged(acknowledged) ?? followed);
     const at = entries.findIndex((e) => e.deliveryId === deliveryId);
     const keep = new Set(
       entries
@@ -814,6 +1128,8 @@ export async function planResends(props: {
       text: present(entry.text, "an input entry's text"),
       savedAt: entry.savedAt,
       addressed: entry.to !== null && entry.to !== undefined,
+      ...(entry.thread === undefined ? {} : { thread: entry.thread }),
+      ...(entry.key === undefined ? {} : { key: entry.key }),
     })),
     skipped,
   };
@@ -916,13 +1232,13 @@ export interface PersistedChannelProps {
   readonly pointer: ChannelPointer | undefined;
   readonly stopDeadlines: () => StopDeadlines | undefined;
   /**
-   * Its team declares an allowance (docs/plans/film-crew.md R32, R34): its files are saved in increments — only what
+   * Its team declares an allowance (docs/plans/archive/film-crew.md R32, R34): its files are saved in increments — only what
    * changed, copied without the space's lock, promoted in part at the bound — and restored in bounded archives. Absent:
    * the space is saved whole in each generation, as agent-files R15 has it.
    */
   readonly increments?: true;
   /**
-   * The team's spaces private to some members (docs/plans/model-training-team.md R29): saved with the files, each beside
+   * The team's spaces private to some members (docs/plans/archive/model-training-team.md R29): saved with the files, each beside
    * them in the generation and as they are — whole, or in increments — once its first member has made it in this run;
    * until then its last save is carried into each new generation, so none is dropped. None: the channel's files alone.
    */
@@ -987,7 +1303,7 @@ export class PersistedChannel {
   }
 
   /**
-   * A file was returned or a unit handed on (docs/plans/film-crew.md R34 item 2): a channel whose files are saved in
+   * A file was returned or a unit handed on (docs/plans/archive/film-crew.md R34 item 2): a channel whose files are saved in
    * increments is checkpointed after each, one at a time, a trigger during a checkpoint folded into the next. Any
    * other channel is checkpointed after its acks alone.
    */
@@ -1106,6 +1422,17 @@ export class PersistedChannel {
         this.request();
       }
     });
+  }
+
+  /**
+   * No checkpoint from here on, for a team whose launch failed: resolves once one running has ended, promoting what it has
+   * copied. No final one is made: what the channel holds is its saved files and a launch that never was a team's.
+   */
+  async end(): Promise<void> {
+    this.finalising = true;
+    this.waiting = false;
+    this.stopBegan.abort(new Error("the team's launch failed"));
+    await this.running;
   }
 
   /** The stop's final checkpoint (R10): after the running one, bounded by 5 s and the stop's channel deadline. */
@@ -1296,7 +1623,7 @@ export class PersistedChannel {
   }
 
   /**
-   * After a promotion (docs/plans/files-delete-rename.md R17): every deleted returned file's entry none of whose ids the
+   * After a promotion (docs/plans/archive/files-delete-rename.md R17): every deleted returned file's entry none of whose ids the
    * promoted generation's returned files hold is dropped. The checkpoint is promoted either way: a failure is logged
    * `files.deleted_prune_failed`, and the entry is dropped at the next promotion or fill.
    */
@@ -1608,7 +1935,7 @@ export class PersistedChannel {
 /**
  * A persisted channel's saved file space (agent-files R15), for the space its team's first member creates or an
  * empty one: its `channel/` tar, streamed from the stored file, and its file table; undefined when none is saved.
- * Files saved in increments (docs/plans/film-crew.md R34) are restored from their index, in bounded archives, with
+ * Files saved in increments (docs/plans/archive/film-crew.md R34) are restored from their index, in bounded archives, with
  * the saved bounds and returned files (increments.ts).
  */
 export async function savedFiles(
@@ -1650,7 +1977,7 @@ export async function savedFiles(
 }
 
 /**
- * The saved returned files without those deleted from the saved state (docs/plans/files-delete-rename.md R17), and the
+ * The saved returned files without those deleted from the saved state (docs/plans/archive/files-delete-rename.md R17), and the
  * places a fill removes once its archives are copied in: each entry's whose saved records all have its sha256 (R16's
  * rule; the fill checks a root file's size), a record another entry deletes left out of that judgement — so a file
  * written again and both its records deleted is removed whichever bytes were saved (the short review of 2026-12-06,

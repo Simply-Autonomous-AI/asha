@@ -1,5 +1,5 @@
 // The `function-calling` measure's checker (modules/model_training/python/train/scorer/ast_checker.py, ported from the
-// benchmark BFCL's AST checker, and scorer/function_calling.py; docs/plans/model-training-team.md R16, R30, Answered
+// benchmark BFCL's AST checker, and scorer/function_calling.py; docs/plans/archive/model-training-team.md R16, R30, Answered
 // 88): its verdicts on the benchmark's own items equal the original checker's, recorded once by
 // tests/unit/fixtures/model-training-bfcl-cases.py, and its provenance is the same in the file's header, the pack's
 // NOTICE and THIRD_PARTY_LICENSES.md. Run by the host's Python 3.14 (tests/helpers/model-training-scorer.ts). Its licence's

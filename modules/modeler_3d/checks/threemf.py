@@ -1,4 +1,4 @@
-"""The 3MF package writer and reader (docs/plans/nonneural-3d-modeler.md R17, B11).
+"""The 3MF package writer and reader (docs/plans/archive/nonneural-3d-modeler.md R17, B11).
 
 The writer emits a 3MF package — ``[Content_Types].xml``, ``_rels/.rels`` and
 ``3D/3dmodel.model`` — with the core namespace and the Materials Extension
@@ -34,7 +34,7 @@ _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 MATERIALS = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02"
 
-#: The attachment bound every pack file refuses past (docs/plans/nonneural-3d-modeler.md R17).
+#: The attachment bound every pack file refuses past (docs/plans/archive/nonneural-3d-modeler.md R17).
 MAX_ATTACHMENT_BYTES = 25_000_000
 
 

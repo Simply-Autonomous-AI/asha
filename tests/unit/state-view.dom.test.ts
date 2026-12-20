@@ -460,6 +460,79 @@ describe('--reset-state with user= (R16): the erase, streamed', () => {
     expect(p.reset()[1]).toBe('✗ exception: RangeError: boom\n');
   });
 
+  it('an erase of a channel whose only match is a kept workspace streams at once, no confirmation, and says it was kept (R197)', async () => {
+    const p = page();
+    p.channel.value = 'lobby';
+    p.user.value = 'ann';
+    const kept = {
+      kind: 'agent',
+      identity: 'lobby/-/tally',
+      asset: 'workspace',
+      bytes: 40,
+      savedAt: SAVED,
+      full: false,
+      tainted: false,
+    } as const;
+    p.client.answers.set(Routes.state, { body: { assets: [kept], pending: [], totalBytes: 40 } });
+    p.client.streams.push(
+      streamOf([
+        { type: 'kept', kind: 'agent', identity: 'lobby/-/tally', asset: 'workspace' },
+        { type: 'erase_done' },
+      ]),
+    );
+    p.submit();
+    await until(() => {
+      expect(p.client.streamCalls.map((c) => c.init)).toEqual([
+        { method: 'POST', body: { channel: 'lobby', user: 'ann' } },
+      ]);
+    });
+    await until(() => {
+      expect(p.reset()).toEqual([
+        'kept agent lobby/-/tally workspace: shared by every user of the channel, not erased\n',
+        '',
+        '',
+      ]);
+    });
+    expect(p.confirm.hidden).toBe(true);
+    expect(p.reset().join('')).not.toContain('erased user');
+  });
+
+  it('an erase of a channel whose erasable workspace is all that is saved lists it, then streams once `reset` is typed (R197)', async () => {
+    const p = page();
+    p.channel.value = 'lobby';
+    p.user.value = 'ann';
+    const workspace = {
+      kind: 'agent',
+      identity: 'lobby/-/roomy',
+      asset: 'workspace',
+      bytes: 40,
+      savedAt: SAVED,
+      full: false,
+      tainted: false,
+      erasable: true,
+    } as const;
+    p.client.answers.set(Routes.state, { body: { assets: [workspace], pending: [], totalBytes: 40 } });
+    p.submit();
+    await until(() => {
+      expect(p.confirm.hidden).toBe(false);
+    });
+    expect(p.reset()[0]).toBe(lines([`agent lobby/-/roomy workspace 40 ${SAVED}`, 'total 40 in 1 assets']));
+    p.client.streams.push(
+      streamOf([
+        { type: 'erased', identity: 'lobby/-/roomy', asset: 'workspace', files: 2, bytes: 30, pendingMessages: 0 },
+        { type: 'erase_done' },
+      ]),
+    );
+    p.type('reset');
+    p.go.click();
+    await until(() => {
+      expect(p.reset()[0]).toContain('erased user ann from agent lobby/-/roomy workspace (2 files, 30 bytes)\n');
+    });
+    expect(p.client.streamCalls.map((c) => c.init)).toEqual([
+      { method: 'POST', body: { channel: 'lobby', user: 'ann' } },
+    ]);
+  });
+
   it('an erase of a channel (no name=) lists the user’s memory alone first, then streams once `reset` is typed', async () => {
     const p = page();
     p.channel.value = 'lobby';

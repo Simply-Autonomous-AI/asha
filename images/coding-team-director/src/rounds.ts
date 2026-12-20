@@ -1,4 +1,4 @@
-// The coding team's review rounds, the director's pure part (docs/plans/coding-team.md R19, R20): each review's list
+// The coding team's review rounds, the director's pure part (docs/plans/archive/coding-team.md R19, R20): each review's list
 // of files, the check of a reviewer's findings.json and of the skeptic's verdicts, a consult checked and re-asked once
 // with the round's inputs watched by sha256, the open set after a round, the fix sessions' plan and marks, round 3's
 // last check, and the loop's result. The owner's answers of 2026-11-26 decide three rules here: each review answers

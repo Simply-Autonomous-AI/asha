@@ -2,7 +2,7 @@
 // their loop tools, their vendored files against the plan's pins and THIRD_PARTY_LICENSES.md, none of them in the
 // repository, their Dockerfiles, opencode's managed configuration, a task's OPENCODE_CONFIG_CONTENT and the SDK's
 // refusal to start when /channel or /workspace is writable by others. The plan's own pins are checked by the internal
-// tests/unit/coding-image-plan.test.ts (the published tree holds no plan; docs/plans/oss-release.md R2, R12).
+// tests/unit/coding-image-plan.test.ts (the published tree holds no plan; docs/plans/archive/oss-release.md R2, R12).
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { chmod, mkdtemp, rm } from 'node:fs/promises';

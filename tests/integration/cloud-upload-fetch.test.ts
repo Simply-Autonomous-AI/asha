@@ -4,7 +4,7 @@
 // loopback client of the daemon's upload route (channel-control.ts) — against three stand-ins on loopback: the cloud's
 // fetch route, which checks the request signature; the stage's data bucket, an HTTPS server whose name the test's relay-token answer pins (its
 // certificate made for that name at the start, trusted by the test's agent alone, which takes the name to loopback); and
-// the daemon's `/v1/apps`, `/v1/channel/space` and `/v1/channel/files`. An HTTP proxy that answers CONNECT stands in for
+// the daemon's `/v1/apps` and `/v1/channel/files`. An HTTP proxy that answers CONNECT stands in for
 // a network's. Every bound and retry runs on the test's clock; the bytes move on the real event loop, each step waited
 // for by what the stand-ins saw. No model, no container, no colima: plain vitest on any machine.
 
@@ -30,7 +30,6 @@ import { canonicalBytes, newHostKey } from '../../src/daemon/cloud/signature.js'
 import { DiskSpool } from '../../src/daemon/cloud/spool.js';
 import { proxyFor, ProxyTunnelAgent } from '../../src/daemon/cloud/upload-proxy.js';
 import { HttpsObjectGet, HttpsUploadsCloud, IDLE_MS } from '../../src/daemon/cloud/uploads-cloud.js';
-import { sseEvent } from '../../src/shared/sse.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 import { pngOf, sha256Of } from '../helpers/upload-image.js';
 
@@ -218,7 +217,6 @@ class Cloud {
 /** The daemon's three routes an upload uses: each posted file kept whole. */
 class Daemon {
   readonly posted: { channel: string | null; user: string | null; manifest: unknown; bytes: Buffer }[] = [];
-  readonly spaces: string[] = [];
 
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.headers.authorization !== `Bearer ${CREDENTIAL}`) {
@@ -247,12 +245,6 @@ class Daemon {
           ],
         }),
       );
-      return;
-    }
-    if (url.pathname === '/v1/channel/space') {
-      this.spaces.push((JSON.parse((await bodyOf(req)).toString('utf8')) as { channel: string }).channel);
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(sseEvent({ type: 'space_ready' }));
       return;
     }
     const whole = await bodyOf(req);
@@ -537,7 +529,6 @@ describe('a direct upload fetched whole from the bucket (amend-sdk)', { timeout:
     r.ready('s1');
     await until(() => answered(r) === 1, 'the answer');
     expect(r.answers).toEqual([OK]);
-    expect(state.daemon.spaces).toEqual(['app-image-generation']);
     expect(state.daemon.posted).toHaveLength(1);
     expect(state.daemon.posted[0]?.manifest).toEqual([{ name: NAME, size: PNG.length, sha256: sha256Of(PNG) }]);
     expect([state.daemon.posted[0]?.channel, state.daemon.posted[0]?.user]).toEqual([
@@ -673,7 +664,7 @@ describe('a direct upload fetched whole from the bucket (amend-sdk)', { timeout:
     expect(r.answers).toEqual([
       { sid: 's1', rid: UID, ok: false, reason: 'mismatch', detail: 'the image did not arrive as it was sent' },
     ]);
-    expect([state.daemon.posted, state.daemon.spaces]).toEqual([[], []]);
+    expect(state.daemon.posted).toEqual([]);
   });
 
   it('answers mismatch for an object whose last byte differs from the file the page named, posting nothing', async () => {
@@ -686,7 +677,7 @@ describe('a direct upload fetched whole from the bucket (amend-sdk)', { timeout:
     expect(r.answers).toEqual([
       { sid: 's1', rid: UID, ok: false, reason: 'mismatch', detail: 'the image did not arrive as it was sent' },
     ]);
-    expect([state.daemon.posted, state.daemon.spaces]).toEqual([[], []]);
+    expect(state.daemon.posted).toEqual([]);
   });
 
   it('refuses an address on another host before any byte, logging both hosts and no path', async () => {
@@ -725,7 +716,6 @@ describe('a direct upload fetched whole from the bucket (amend-sdk)', { timeout:
     r.ready('s3');
     expect(r.answers).toEqual([OK, { ...OK, sid: 's2' }, { ...OK, sid: 's3' }]);
     expect([state.cloud.fetches.length, state.bucket.requests.length, state.daemon.posted.length]).toEqual([1, 1, 1]);
-    expect([r.up.spend('s3', DAEMON_ID), r.up.spend('s1', DAEMON_ID)]).toEqual([true, false]);
   });
 
   it('answers gone when the fetch route answers 404, asking the bucket nothing', async () => {
@@ -738,6 +728,39 @@ describe('a direct upload fetched whole from the bucket (amend-sdk)', { timeout:
     ]);
     expect([state.bucket.requests, state.daemon.posted]).toEqual([[], []]);
   });
+
+  // direct-uploads A16 (R16, R17 as amended 2026-12-11): an address after an upload's first counts the file again, so the
+  // account's day or the stage's month may refuse it.
+  it.each(['upload_limit', 'stage_limit'])(
+    'ends an upload whose repeated address is refused 403 %s fetch-failed, after the tries at 5, 30 and 120 s, posting nothing and holding no file',
+    async (error) => {
+      const r = run();
+      state.bucket.plans.push({ kind: 'cut', after: 1_000_000 });
+      state.cloud.fetchPlans.push(
+        { kind: 'grant' },
+        ...Array.from({ length: 3 }, () => ({ kind: 'status', status: 403, body: { error } }) as const),
+      );
+      r.ready('s1');
+      for (const [index, wait] of RETRY_MS.entries()) {
+        await until(() => state.clock.nextIn() === wait, `retry ${String(index + 1)} to be waiting`);
+        expect([r.answers, readdirSync(r.spool)]).toEqual([[], []]);
+        await state.clock.advance(wait);
+      }
+      await until(() => answered(r) === 1, 'the answer');
+      // Nothing more is asked once it has ended.
+      await state.clock.advance(600_000);
+      expect([r.answers, readdirSync(r.spool), state.daemon.posted]).toEqual([[FETCH_FAILED], [], []]);
+      expect(state.cloud.fetches.map((each) => each.at)).toEqual([0, 5_000, 35_000, 155_000]);
+      expect(state.bucket.requests).toHaveLength(1);
+      expect(lines(r, 'cloud.app_upload_s3_fetch')).toEqual([
+        tried(1, 0, 'dropped', 'aborted'),
+        ...[2, 3, 4].map((attempt) => tried(attempt, 0, 'dropped', 'the fetch route answered 403')),
+      ]);
+      expect(lines(r, 'cloud.app_upload_s3')).toEqual([
+        { cal: 'cal-s1', app: APP, size: PNG.length, ms: 155_000, outcome: 'fetch-failed' },
+      ]);
+    },
+  );
 
   it("answers fetch-failed at the route's fetch_limit, and retries its busy as a failed try", async () => {
     const r = run();

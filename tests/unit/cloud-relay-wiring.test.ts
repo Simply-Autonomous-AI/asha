@@ -2,7 +2,7 @@
 // R21, R23, R25, R38; A8's notice, ring and lifetime clauses, A9's `live off` and address clauses, A10's `end` and
 // unbound clauses). `cloud-relay.test.ts` holds the relay's own lifecycle; this file holds what it leaves to the seams
 // between the pieces: a signed notice delivered on the doorbell and on every other subscription, an `end` of each scope
-// through the relay, a refusal as unbound with sessions open, `live off` with one open, the reconnect delays' jitter, the
+// through the relay, a dropped notice logged by its reason a line a minute (the stage run stg-mxsuaig2-0c3319), a refusal as unbound with sessions open, `live off` with one open, the reconnect delays' jitter, the
 // work the daemon holds, and the mint's own request function in front of the relay. AppSync is a fake socket that
 // answers as the Event API does, the mint a fake request, the clock fake.
 
@@ -19,6 +19,7 @@ import { FIRST_RECONNECT_MS, Relay, SETTINGS_POLL_MS } from '../../src/daemon/cl
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import { DaemonLifetime, type LifetimeStop } from '../../src/daemon/lifetime.js';
 import { ManualSchedule, RecordingLogger } from '../helpers/fakes.js';
+import { taken } from '../helpers/publish-taken.js';
 
 class FakeClock {
   at = Date.parse('2026-11-28T12:00:00.000Z');
@@ -89,7 +90,8 @@ class FakeAppSync implements SocketLike {
     const id = message['id'];
     if (message['type'] === 'connection_init') this.say({ type: 'connection_ack', connectionTimeoutMs: 1e12 });
     if (message['type'] === 'subscribe') this.say({ type: 'subscribe_success', id });
-    if (message['type'] === 'publish') this.say({ type: 'publish_success', id, successful: [], failed: [] });
+    if (message['type'] === 'publish')
+      this.say({ type: 'publish_success', id, successful: taken(message), failed: [] });
   }
   close(): void {
     this.readyState = 3;
@@ -407,6 +409,22 @@ describe('a ring acts only from the doorbell subscription, and only when it pass
     ];
     for (const each of bad) await ringBell(w, each);
     expect(w.relay.drops.get('notice')).toBe(bad.length);
+    // Each reason's first is logged, never the notice; another of the same reason within a minute is counted only.
+    expect(
+      w.logger.entries.filter((entry) => entry.event === 'cloud.notice_dropped').map(({ fields }) => ({ ...fields })),
+    ).toEqual(
+      ['malformed', 'bad-signature', 'wrong-type', 'expired', 'not-mine', 'wrong-audience', 'wrong-stage'].map(
+        (reason) => ({ reason, skipped: 0 }),
+      ),
+    );
+    await w.clock.advance(60_000);
+    await ringBell(w, ring(w.clock, 8, CAL_A, { claims: { acct: 'b2'.repeat(20) } }));
+    expect(
+      w.logger.entries
+        .filter((entry) => entry.event === 'cloud.notice_dropped')
+        .map(({ fields }) => ({ ...fields }))
+        .at(-1),
+    ).toEqual({ reason: 'not-mine', skipped: 1 });
     expect(w.relay.openSessions).toBe(0);
     // A key is derived only on the way to a subscription or a published `hello`: neither happened.
     expect(w.socket.everSubscribed()).toEqual([BELL]);
@@ -591,7 +609,8 @@ describe('a refusal as unbound stops the client (R25; A10)', () => {
     expect(w.asked).toHaveLength(3);
     expect(w.relay.openSessions).toBe(0);
     expect(w.socket.readyState).toBe(3);
-    expect(w.events).toEqual(['begin', 'release']);
+    // One check-in at once, which finds the refusal and ends the binding (the stage run of 2026-12-18, S12).
+    expect(w.events).toEqual(['begin', 'release', 'checkin']);
     expect(w.logger.events('warn')).toEqual(['cloud.relay_unbound']);
     // The settings are read no more, and the mint is not asked again, however long the host stands.
     const reads = w.reads;

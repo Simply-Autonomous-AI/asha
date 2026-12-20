@@ -21,7 +21,7 @@ export const SELECTABLE_CHANNEL_TOOL_NAMES = ['reply_with_files', 'ask_user'] as
 export const LAUNCH_AGENT_TOOL_NAME = 'launch_agent';
 
 /**
- * The decision model's tool (docs/plans/decider-tool.md R10, R11): selected in a recipe's `tools` like a common tool, and
+ * The decision model's tool (docs/plans/archive/decider-tool.md R10, R11): selected in a recipe's `tools` like a common tool, and
  * offered only to a recipe that declares `decisions`, its parameter `decision` limited to their names.
  */
 export const DECIDE_TOOL_NAME = 'decide';
@@ -63,6 +63,12 @@ export const FULL_TEXT_MAX_BYTES = 8 * 1024;
 export const TOOL_NAME_PATTERN = /^[a-zA-Z_]\w{0,63}$/;
 
 /**
+ * An image's name, the folder it has under `images/`: what `Definitions.image` accepts, and what each entry of an image
+ * manifest's `includes` must match. It matches "alpha", "a.b" and "0-a_b" and rejects "Alpha", "-a", "a/b", ".." and "".
+ */
+export const IMAGE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+
+/**
  * Every reason a tool call can fail with as a tool-result error `{error: <reason>}` (R9's closed set). Nothing
  * else is returned as one: an unexpected throw fails the turn instead (R4).
  */
@@ -84,21 +90,22 @@ export const TOOL_FAILURE_REASONS = [
   'turn_budget_exceeded',
   // A reply_with_files the daemon refused (docs/plans/archive/agent-files.md R12; agent-tools R9's set, amended 2026-09-30).
   'file_refused',
-  // A granted module tool's call (docs/plans/extension-modules.md M10): refused, held, or failed.
+  // A granted module tool's call (docs/plans/archive/extension-modules.md M10): refused, held, or failed.
   'module_forbidden', // not a tool its recipe grants (R8, R29)
   'approval_required', // a consequential call, held for the user's approval (R12)
   'unknown_outcome', // a consequential call sent, and its outcome not known (R13)
   'budget_exceeded', // a metered call whose reservation would pass a cap (R18b)
   'budget_meter_unavailable', // metering.json does not parse (R18b)
   'module_unavailable', // the module could not be reached or failed (R34)
+  'capability_off', // its module is not set up, so its capability is off (docs/plans/chat.md, "Capabilities")
   'input_too_large', // a plugin call's read set over 1 GiB or 10,000 files (R30)
   'output_too_large', // a plugin call's write-back over 1 GiB or 10,000 entries (R30)
   'path_refused', // a plugin call's path outside its roots, on the deny list, a link, or unreadable (R30, R32)
   // A pack command's engineTool argument whose tool failed its check at the call (docs/plans/archive/model-builds.md R26).
   'engine',
-  // A laddered pack command's rung that does not fit this launch (docs/plans/image-generation.md R5): refused before it runs.
+  // A laddered pack command's rung that does not fit this launch (docs/plans/archive/image-generation.md R5): refused before it runs.
   'insufficient_resources',
-  // A decide call (docs/plans/decider-tool.md R8, R11): the decision model's alone, never a module's answer.
+  // A decide call (docs/plans/archive/decider-tool.md R8, R11): the decision model's alone, never a module's answer.
   'decider_busy', // four calls already wait for the decision model (R8)
   'decider_unavailable', // the decision model is not running, exited, was given up, or is stopping (R7, R9)
 ] as const;
@@ -118,16 +125,16 @@ export type ToolFailureReason = (typeof TOOL_FAILURE_REASONS)[number];
 
 /**
  * What an image tool does (R1, R13): `files` reads or writes the agent's files, the channel space included
- * (docs/plans/nonneural-3d-modeler.md R10's `look_at` is one). `command` (runs an external command) and `network` (sends a
+ * (docs/plans/archive/nonneural-3d-modeler.md R10's `look_at` is one). `command` (runs an external command) and `network` (sends a
  * request anywhere) are never implemented by an image: such a tool is a harness plugin module
- * (docs/plans/extension-modules.md R28–R33), and a recipe selecting one fails its launch.
+ * (docs/plans/archive/extension-modules.md R28–R33), and a recipe selecting one fails its launch.
  */
 type ToolClass = 'files' | 'command' | 'network' | 'container-command';
 
 /**
  * What a loop tool does (docs/plans/archive/coding-agent.md R7, R15): `files` reads or writes files, `container-command` runs a
  * command inside the agent's own container. A `container-command` loop tool is admitted only in an image that says
- * `"folder": true` or `"workspace": true` (docs/plans/coding-team.md R12); as an image tool, in `tools`, it is a class
+ * `"folder": true` or `"workspace": true` (docs/plans/archive/coding-team.md R12); as an image tool, in `tools`, it is a class
  * a recipe may never select.
  */
 type LoopToolClass = 'files' | 'container-command';
@@ -170,7 +177,7 @@ interface ToolParameter {
   readonly enum?: readonly string[];
   /** For array: every element's schema, itself never an array (one level of nesting is all a tool asks). */
   readonly items?: ToolParameter;
-  /** For array: the least and the greatest length allowed (docs/plans/nonneural-3d-modeler.md R10's `paths`). */
+  /** For array: the least and the greatest length allowed (docs/plans/archive/nonneural-3d-modeler.md R10's `paths`). */
   readonly minItems?: number;
   readonly maxItems?: number;
 }
@@ -202,7 +209,7 @@ export interface ImageManifest {
    */
   readonly answerTools: readonly string[];
   /**
-   * The image keeps users' memory (docs/plans/extension-modules.md R25's field, added by agent-persistence R1): a
+   * The image keeps users' memory (docs/plans/archive/extension-modules.md R25's field, added by agent-persistence R1): a
    * recipe may persist "memory" only on such an image. Optional in the file, only `true`; false when absent.
    */
   readonly keepsMemory: boolean;
@@ -217,13 +224,13 @@ export interface ImageManifest {
    */
   readonly stateSchema: number | null;
   /**
-   * The image's agent is a script that sends no tool to a model (docs/plans/film-crew.md decision 48): its recipe's
+   * The image's agent is a script that sends no tool to a model (docs/plans/archive/film-crew.md decision 48): its recipe's
    * selected and granted tools are the commands the script calls, never a model request's tools, so they are not held
    * to MAX_SELECTED_AND_GRANTED. Optional in the file, only `true`; absent when absent.
    */
   readonly scripted?: true;
   /**
-   * A pack's `runModels` may name this image's member though the image is not the pack's own (docs/plans/model-training-team.md
+   * A pack's `runModels` may name this image's member though the image is not the pack's own (docs/plans/archive/model-training-team.md
    * R33, Answered 60): the tree's director, which both the model training pack and its twin run. Only `true`, and only
    * beside `scripted`; absent when absent.
    */
@@ -235,7 +242,7 @@ export interface ImageManifest {
    */
   readonly folder?: true;
   /**
-   * The image is a coding team's model member (docs/plans/coding-team.md R11): it works in the team's workspace volume,
+   * The image is a coding team's model member (docs/plans/archive/coding-team.md R11): it works in the team's workspace volume,
    * never on the user's folder, so it is refused beside `folder`; like `folder` it admits a `container-command` loop
    * tool (R12). Optional in the file, a boolean (absent: false); present here only when true.
    */
@@ -247,6 +254,15 @@ export interface ImageManifest {
   readonly loopTools?: readonly LoopTool[];
   /** The files the image vendors (coding-agent R5), staged into its build context's `vendor/`. Absent: none. */
   readonly vendor?: readonly VendorFile[];
+  /**
+   * The other images of the same tree whose compiled code this image runs: the build context holds each one's
+   * `dist/images/<name>` as `app/images/<name>`, beside the image's own, and the source digest sees every file of it.
+   * Only that folder: not the included image's image.json, Dockerfile or vendored files, and not what it includes
+   * itself, which this image lists too if it runs it. Nothing of the included image is granted or run: this
+   * manifest alone decides the image's tools and rights. A non-empty list of names, none twice and never the image
+   * itself; absent: none.
+   */
+  readonly includes?: readonly string[];
 }
 
 const MAX_IMAGE_TOOL_TIMEOUT_MS = 60_000;
@@ -524,8 +540,12 @@ function parseImageTool(file: string, names: Set<string>, tool: unknown, i: numb
   return { name, description, parameters, class: toolClass, timeoutMs };
 }
 
-/** Parses images/<name>/image.json; every schema is closed, and every failure names the file and the key. */
-export function parseImageManifest(raw: unknown, file: string): ImageManifest {
+/**
+ * Parses images/<name>/image.json; every schema is closed, and every failure names the file and the key. `image` is the
+ * image's own name, given by a reader that knows it (the daemon, which read the file for that image), so that an
+ * `includes` of the image itself is refused; the agent in its container, which reads the same file, gives none.
+ */
+export function parseImageManifest(raw: unknown, file: string, image?: string): ImageManifest {
   if (!isObject(raw)) throw new ImageManifestInvalid(file, 'top level must be an object');
   for (const key of Object.keys(raw)) {
     if (
@@ -541,6 +561,7 @@ export function parseImageManifest(raw: unknown, file: string): ImageManifest {
         'workspace',
         'loopTools',
         'vendor',
+        'includes',
       ].includes(key)
     )
       throw new ImageManifestInvalid(file, `unknown field ${key}`);
@@ -573,6 +594,7 @@ export function parseImageManifest(raw: unknown, file: string): ImageManifest {
   const { folder, workspace } = whereItWorks(raw, file);
   const loopTools = parseLoopTools(file, names, raw['loopTools'], folder || workspace);
   const vendor = raw['vendor'] === undefined ? undefined : parseVendor(file, raw['vendor']);
+  const includes = parseIncludes(file, raw['includes'], image);
   return {
     ...declared,
     answerTools: answers as string[],
@@ -584,7 +606,31 @@ export function parseImageManifest(raw: unknown, file: string): ImageManifest {
     ...(workspace ? { workspace } : {}),
     ...(loopTools === undefined ? {} : { loopTools }),
     ...(vendor === undefined ? {} : { vendor }),
+    ...(includes === undefined ? {} : { includes }),
   };
+}
+
+/**
+ * `includes`: a non-empty list of the names of other images of the same tree (each matching IMAGE_NAME_PATTERN), none
+ * twice and, when `image` is given, never that image itself. Undefined when the key is absent; whether each image is
+ * in the tree is the loader's to say (`Definitions.image`), since this file knows no tree.
+ */
+function parseIncludes(file: string, raw: unknown, image: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new ImageManifestInvalid(file, 'includes must be a list of image names');
+  if (raw.length === 0)
+    throw new ImageManifestInvalid(file, 'includes is an empty list (omit it for an image that includes none)');
+  const seen = new Set<string>();
+  return raw.map((entry: unknown, i): string => {
+    const where = `includes[${String(i)}]`;
+    if (typeof entry !== 'string' || !IMAGE_NAME_PATTERN.test(entry))
+      throw new ImageManifestInvalid(file, `${where} must be an image name matching ${String(IMAGE_NAME_PATTERN)}`);
+    if (entry === image)
+      throw new ImageManifestInvalid(file, `${where} "${entry}" is the image itself, which its context always holds`);
+    if (seen.has(entry)) throw new ImageManifestInvalid(file, `${where} "${entry}" is listed twice`);
+    seen.add(entry);
+    return entry;
+  });
 }
 
 /**
@@ -600,7 +646,7 @@ function scriptedAndRunModels(
   if (runModels && !scripted)
     throw new ImageManifestInvalid(
       file,
-      'runModels is only for a scripted image: no model is given the run-model routes (docs/plans/model-training-team.md R33)',
+      'runModels is only for a scripted image: no model is given the run-model routes (docs/plans/archive/model-training-team.md R33)',
     );
   return { ...(scripted ? { scripted } : {}), ...(runModels ? { runModels } : {}) };
 }
@@ -617,7 +663,7 @@ function whereItWorks(raw: Record<string, unknown>, file: string): { folder: boo
   if (folder && workspace === true)
     throw new ImageManifestInvalid(
       file,
-      `workspace and folder are both true: an image works on the user's folder ("folder") or in a team's workspace ("workspace"), never both (docs/plans/coding-team.md R11)`,
+      `workspace and folder are both true: an image works on the user's folder ("folder") or in a team's workspace ("workspace"), never both (docs/plans/archive/coding-team.md R11)`,
     );
   return { folder, workspace: workspace === true };
 }
@@ -642,7 +688,7 @@ function closedKeys(
 /**
  * `loopTools` (docs/plans/archive/coding-agent.md R7, R15): a list of closed `{name, class}`, each name a tool name declared
  * nowhere else in the manifest, its class `files` or `container-command` — the second only in a `"folder": true` or a
- * `"workspace": true` image (docs/plans/coding-team.md R12). Undefined when the key is absent.
+ * `"workspace": true` image (docs/plans/archive/coding-team.md R12). Undefined when the key is absent.
  */
 function parseLoopTools(file: string, names: Set<string>, raw: unknown, commands: boolean): LoopTool[] | undefined {
   if (raw === undefined) return undefined;
@@ -662,7 +708,7 @@ function parseLoopTools(file: string, names: Set<string>, raw: unknown, commands
     if (toolClass === 'container-command' && !commands)
       throw new ImageManifestInvalid(
         file,
-        `${where}.class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/coding-team.md R12)`,
+        `${where}.class "container-command" is admitted only in an image that says "folder": true or "workspace": true (docs/plans/archive/coding-agent.md R15, docs/plans/archive/coding-team.md R12)`,
       );
     return { name, class: toolClass };
   });
@@ -745,7 +791,7 @@ const MODULE_PART = /^[a-z][a-z0-9_]*$/;
 
 /**
  * The name the model sees for a granted module command (R2): `<module>__<command>`, since the gateway's pattern
- * has no `/` (the allow list keeps `<module>/<command>`, docs/plans/extension-modules.md R29).
+ * has no `/` (the allow list keeps `<module>/<command>`, docs/plans/archive/extension-modules.md R29).
  */
 export function moduleToolWireName(module: string, command: string): string {
   if (!MODULE_PART.test(module))

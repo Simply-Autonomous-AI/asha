@@ -13,17 +13,14 @@
 
 import { basename } from 'node:path';
 
-import type { ModelDeltaEvent, WatchEvent } from '../../shared/protocol.js';
-import { redact } from '../modules/redact.js';
+import { SEND_LABEL, type ModelDeltaEvent, type WatchEvent } from '../../shared/protocol.js';
+import { MIN_FRAGMENT, redact } from '../modules/redact.js';
+import { isSharedUser, USER_CAL_CHARS } from '../../shared/shared-user.js';
 import { cutString, TRANSCRIPT_FIELD_CAP_BYTES } from '../transcripts/index.js';
 import { MAX_PARTS } from './channel-frames.js';
 
-/**
- * Another account's daemon user (Whose conversations): `c` and 31 lower-case hex characters. Matches
- * `"c0123456789abcdef0123456789abcde"`; rejects 30 or 32 hex characters and an upper-case digit.
- * https://regex101.com/?regex=%5Ec%5B0-9a-f%5D%7B31%7D%24&testString=c0123456789abcdef0123456789abcde
- */
-export const OTHER_ACCOUNT_USER = /^c[0-9a-f]{31}$/;
+// `sharedUserOf` lives in the shared module beside `isSharedUser`; re-exported for its existing importers.
+export { sharedUserOf } from '../../shared/shared-user.js';
 
 /** The roles a session can have: the owner's (this project) and an invited person's (Cloud Connect 5's operator). */
 export type Role = 'owner' | 'operator';
@@ -39,22 +36,6 @@ interface GrantCal {
   readonly cal: string;
 }
 
-/** The characters of a grant's `cal` that a shared person's daemon user carries after its `c`. */
-const USER_CAL_CHARS = 31;
-
-/** An invited person's daemon user (CC5 R12): `c` and the first 31 characters of their 40 hex `cal`. */
-export function sharedUserOf(cal: string): string {
-  // The ring's reader admits only such a `cal`; anything else is a defect, never an id to post under.
-  if (!CAL.test(cal)) throw new Error('a session cal is not 40 lower-case hex characters');
-  return `c${cal.slice(0, USER_CAL_CHARS)}`;
-}
-
-/**
- * A `cal` as the ring carries it: 40 lower-case hex characters. Matches 40 `"b"`s; rejects 39 and `"B"`.
- * https://regex101.com/?regex=%5E%5B0-9a-f%5D%7B40%7D%24&testString=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
- */
-const CAL = /^[0-9a-f]{40}$/;
-
 /**
  * Whose a conversation is (R37; the files plan's "Whose file it is"): the owner's for any user not of the cloud form;
  * for `c` and 31 hex, the account of the current grant whose `cal` starts with those 31; else nobody's.
@@ -64,7 +45,7 @@ type Person =
 
 /** The one rule for whose a conversation's `user` is (R37): the relay's routing and the files' `who` both read it. */
 function personOf(user: string, grants: readonly GrantCal[]): Person {
-  if (!OTHER_ACCOUNT_USER.test(user)) return { kind: 'owner' };
+  if (!isSharedUser(user)) return { kind: 'owner' };
   const chars = user.slice(1);
   const grant = grants.find((each) => each.cal.slice(0, USER_CAL_CHARS) === chars);
   return grant === undefined ? { kind: 'nobody' } : { kind: 'shared', cal: grant.cal };
@@ -115,6 +96,28 @@ function str(value: unknown): value is string {
 
 function num(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * What a builder carries beyond the relay's own column. Without it, or with `thread` false, a builder's output is what it
+ * was before the argument existed, byte for byte (the old `ch_event` bodies).
+ */
+export interface ContentOptions {
+  /**
+   * Carry a conversation's `thread` (chat step 9, R17) on a message and on the call and tool events that name one: only
+   * a {@link SEND_LABEL}, and only when the event or message has it.
+   */
+  readonly thread?: boolean;
+}
+
+/** A conversation's `thread` as a session key's stream carries it: the label itself, or nothing for anything else. */
+export function sendLabel(value: unknown): string | undefined {
+  return str(value) && SEND_LABEL.test(value) ? value : undefined;
+}
+
+/** The `thread` of an event or a message, when `options` ask for it. */
+function threadOf(value: { readonly thread?: unknown }, options: ContentOptions): string | undefined {
+  return options.thread === true ? sendLabel(value.thread) : undefined;
 }
 
 /** Only the keys whose values are defined. */
@@ -217,9 +220,10 @@ function messageShapeOk(value: Fields): boolean {
 
 /**
  * A channel message, live or a transcript line, as R29 relays it, field by field; undefined for one that is not of the
- * channel's shape. Never the `approved` result, a file's path or bytes, or any field the table does not name.
+ * channel's shape. Never the `approved` result, a file's path or bytes, or any field the table does not name. With
+ * `options.thread`, the conversation's `thread` is carried, and nothing else changes.
  */
-export function relayMessage(value: unknown, clean: Clean): RelayedMessage | undefined {
+export function relayMessage(value: unknown, clean: Clean, options: ContentOptions = {}): RelayedMessage | undefined {
   if (!isRecord(value) || !messageShapeOk(value)) return undefined;
   const conversation = str(value['conversation']) ? value['conversation'] : null;
   const user = str(value['user']) ? value['user'] : null;
@@ -232,6 +236,7 @@ export function relayMessage(value: unknown, clean: Clean): RelayedMessage | und
     at: value['at'],
     conversation,
     user: user ?? undefined,
+    thread: threadOf(value, options),
     asks: value['asks'] === true ? true : undefined,
     topic: str(value['topic']) ? value['topic'] : undefined,
     call: callOf(value['call'], clean),
@@ -248,6 +253,7 @@ const OUTCOME_MAX = 64;
 function toolOf(
   event: Extract<WatchEvent, { type: 'tool_start' | 'tool_progress' | 'tool_done' }>,
   clean: Clean,
+  thread: string | undefined,
 ): Record<string, unknown> {
   const base = {
     type: event.type,
@@ -265,6 +271,7 @@ function toolOf(
       summary: clean(event.summary),
       // image-generation R39: a rung id of the module's own ladder, the model the call runs on.
       rung: event.rung,
+      thread,
     });
   if (event.type === 'tool_progress')
     return defined({
@@ -274,8 +281,15 @@ function toolOf(
       elapsedMs: event.elapsedMs,
       leftMs: event.leftMs,
       at: event.at,
+      thread,
     });
-  return { ...base, at: event.at, durationMs: event.durationMs, outcome: clean(event.outcome).slice(0, OUTCOME_MAX) };
+  return {
+    ...base,
+    at: event.at,
+    durationMs: event.durationMs,
+    outcome: clean(event.outcome).slice(0, OUTCOME_MAX),
+    ...(thread === undefined ? {} : { thread }),
+  };
 }
 
 /**
@@ -296,11 +310,13 @@ function relayedModel(model: string): string | undefined {
 
 /**
  * An event of the channel's stream other than a message or a model's piece, as R29 relays it, with the conversation
- * it belongs to (null when none). `watching` is the relay's own and never relayed.
+ * it belongs to (null when none). `watching` is the relay's own and never relayed. With `options.thread`, the conversation's
+ * `thread` is carried on `model_start`, `model_done` and the three tool kinds, and nothing else changes.
  */
 export function relayEvent(
   event: WatchEvent,
   clean: Clean,
+  options: ContentOptions = {},
 ): { readonly event: Record<string, unknown>; readonly conversation: string | null } | undefined {
   switch (event.type) {
     // applications R125: a call begun, its agent and id only — no word of its output, so R29 holds for it; and
@@ -313,6 +329,7 @@ export function relayEvent(
           conversation: event.conversation,
           call: event.call,
           model: relayedModel(event.model),
+          thread: threadOf(event, options),
         }),
         conversation: event.conversation,
       };
@@ -325,13 +342,14 @@ export function relayEvent(
           call: event.call,
           outcome: event.outcome,
           model: relayedModel(event.model),
+          thread: threadOf(event, options),
         }),
         conversation: event.conversation,
       };
     case 'tool_start':
     case 'tool_progress':
     case 'tool_done':
-      return { event: toolOf(event, clean), conversation: event.conversation };
+      return { event: toolOf(event, clean, threadOf(event, options)), conversation: event.conversation };
     case 'agent_joined':
       return { event: { type: event.type, agent: event.agent }, conversation: null };
     case 'agent_left':
@@ -352,6 +370,14 @@ function escapedBytes(text: string): number {
   return Buffer.byteLength(JSON.stringify(text), 'utf8') - 2;
 }
 
+/** Whether the code unit before `at` is the high half of a character of two, which a cut at `at` would split. */
+function endsInHighSurrogate(text: string, at: number): boolean {
+  const HIGH_FIRST = 0xd800;
+  const HIGH_LAST = 0xdbff;
+  const code = text.charCodeAt(at - 1);
+  return code >= HIGH_FIRST && code <= HIGH_LAST;
+}
+
 /** The end of the longest slice of `text` from `start` whose escaped form fits `budget` bytes, whole characters only. */
 function sliceEnd(text: string, start: number, budget: number): number {
   let low = start;
@@ -361,11 +387,8 @@ function sliceEnd(text: string, start: number, budget: number): number {
     if (escapedBytes(text.slice(start, mid)) <= budget) low = mid;
     else high = mid - 1;
   }
-  const code = text.charCodeAt(low - 1);
   // A high surrogate at the end would split a character: leave it to the next slice.
-  const HIGH_FIRST = 0xd800;
-  const HIGH_LAST = 0xdbff;
-  return low > start + 1 && code >= HIGH_FIRST && code <= HIGH_LAST ? low - 1 : low;
+  return low > start + 1 && endsInHighSurrogate(text, low) ? low - 1 : low;
 }
 
 /**
@@ -413,7 +436,8 @@ export interface Piece {
  * in one redaction. One per channel, before the pieces are fanned out to its sessions.
  */
 export class PieceRedactor {
-  private readonly held = new Map<string, { piece: Piece; raw: string }>();
+  /** Each call and part's held text, and whether any of its text has left already (what is held is then mid-text). */
+  private readonly held = new Map<string, { piece: Piece; raw: string; released: boolean }>();
 
   constructor(private readonly secrets: () => readonly string[]) {}
 
@@ -435,29 +459,58 @@ export class PieceRedactor {
       }, cut);
   }
 
-  /** A piece in; what of its stream may leave now, redacted, or undefined. */
+  /**
+   * Where what leaves ends: the held-back length less one from the end, moved back before any secret or character it
+   * would split, until neither moves it (a step back for a character may land inside a secret, and the reverse).
+   */
+  private releasable(raw: string, cut = Math.max(0, raw.length - this.keep())): number {
+    const whole = this.safeCut(raw, cut);
+    const next = endsInHighSurrogate(raw, whole) ? whole - 1 : whole;
+    return next === cut ? cut : this.releasable(raw, next);
+  }
+
+  /**
+   * Whether the start of `raw` is, or may yet turn out to be, the second half of a secret that a slice of `cut` characters
+   * would not hold whole: the start of a text is redacted for one, as the saved message is, so such a start waits.
+   */
+  private mayBeginWithSecretsEnd(raw: string, cut: number): boolean {
+    return this.secrets().some((secret) =>
+      Array.from({ length: Math.max(0, secret.length - MIN_FRAGMENT) }, (_, i) => MIN_FRAGMENT + i).some(
+        (n) => cut < n && secret.slice(secret.length - n).startsWith(raw.slice(0, n)),
+      ),
+    );
+  }
+
+  /**
+   * A piece in; what of its stream may leave now, redacted, or undefined. What leaves is a slice of the text, so a secret
+   * is replaced where it is whole and a fragment of one is not (a word beside a secret that begins like it is text, and
+   * the held end keeps back any fragment that is the start of a secret still arriving); the text's own start, a secret's
+   * second half there, is redacted as the saved message redacts it, and the text's own end by `done`. What has left, and
+   * what is held until the call ends, are the saved message's text, cut in two.
+   */
   push(piece: Piece): Piece | undefined {
     const key = PieceRedactor.key(piece);
     const before = this.held.get(key);
     const raw = (before?.raw ?? '') + piece.text;
     const first = before?.piece ?? piece;
-    const cut = this.safeCut(raw, Math.max(0, raw.length - this.keep()));
-    if (cut === 0) {
-      this.held.set(key, { piece: first, raw });
+    const released = before?.released ?? false;
+    const cut = this.releasable(raw);
+    if (cut === 0 || (!released && this.mayBeginWithSecretsEnd(raw, cut))) {
+      this.held.set(key, { piece: first, raw, released });
       return undefined;
     }
     // What is held from here on is numbered from this piece.
-    this.held.set(key, { piece, raw: raw.slice(cut) });
-    return { ...first, text: redact(raw.slice(0, cut), this.secrets()) };
+    this.held.set(key, { piece, raw: raw.slice(cut), released: true });
+    return { ...first, text: redact(raw.slice(0, cut), this.secrets(), { leading: !released, trailing: false }) };
   }
 
-  /** The call ended: everything held for it, redacted. */
+  /** The call ended: everything held for it, redacted as the end of its text. */
   done(call: string): Piece[] {
     const out: Piece[] = [];
-    for (const [key, { piece, raw }] of [...this.held]) {
+    for (const [key, { piece, raw, released }] of [...this.held]) {
       if (piece.call !== call) continue;
       this.held.delete(key);
-      if (raw !== '') out.push({ ...piece, text: redact(raw, this.secrets()) });
+      if (raw !== '') out.push({ ...piece, text: redact(raw, this.secrets(), { leading: !released }) });
     }
     return out;
   }

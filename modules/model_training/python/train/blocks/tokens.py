@@ -1,4 +1,4 @@
-# The base's tokenizer, for the blocks that count tokens with no weights loaded (docs/plans/model-training-team.md R3b,
+# The base's tokenizer, for the blocks that count tokens with no weights loaded (docs/plans/archive/model-training-team.md R3b,
 # R31; its build notes "A base's profile"): `import-rows`' `tokens` and, for `validate-evals`, the window an item's
 # request must fit. The tokenizer is the one file `tokenizer.json` of the base's folder, which the daemon hands a job
 # that names the base as `--model <id>=<folder>`, read by the `tokenizers` package of the environment's lock. That

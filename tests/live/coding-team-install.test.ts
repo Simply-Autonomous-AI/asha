@@ -1,4 +1,4 @@
-// `npm run live:modules -- tests/live/coding-team-install.test.ts` (docs/plans/coding-team.md R36, R37; A34's live
+// `npm run live:modules -- tests/live/coding-team-install.test.ts` (docs/plans/archive/coding-team.md R36, R37; A34's live
 // part): the coding team's install, run for real against the three registries, the one way a suite reaches a vendor
 // (rules/gate-and-tests.md). It loads no model. For each manager, one pinned package — `is-number` 7.0.0 by npm,
 // `six` 1.17.0 by pip — is installed by the daemon's own runInstall into a fixture's workspace and packages volumes in

@@ -1,4 +1,4 @@
-"""The preview rasterizer (docs/plans/nonneural-3d-modeler.md R15, B13).
+"""The preview rasterizer (docs/plans/archive/nonneural-3d-modeler.md R15, B13).
 
 The pack's own rasterizer, numpy only: 512×512, white background, orthographic,
 the fixed views front, right, top and isometric front-left-top, a fixed light,

@@ -139,6 +139,7 @@ async function world(options: Options = {}) {
         () => true,
         () => false,
       ),
+    service: NO_PORTAL.service,
     portal: {
       ...NO_PORTAL.portal,
       open: (url: string) => {
@@ -501,7 +502,7 @@ describe('asha --login (R17–R19, A8)', () => {
     w.cloud.polls.push(bound);
     expect(await w.run('login', [`cloud=${BETA}`])).toBe(EXIT.ok);
     expect(w.text()).toContain(
-      'The daemon running now checks in from its next start (asha --stop; any command starts it again).\nBound to testuser2.\n',
+      'The daemon running now checks in from its next start (asha --stop, then asha --start).\nBound to testuser2.\n',
     );
   });
 });
@@ -862,7 +863,7 @@ describe('the command table (R26)', () => {
   });
 });
 
-describe("--login and an application's launch switch (docs/plans/applications.md R64, A46)", () => {
+describe("--login and an application's launch switch (docs/plans/archive/applications.md R64, A46)", () => {
   it('prints the line word for word with the other notices and stores the switch on for the binding it makes', async () => {
     const w = await world();
     w.cloud.polls.push(bound);

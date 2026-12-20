@@ -1,4 +1,4 @@
-// The low-text round's ground (docs/plans/low-text-round.md, package P0): the shared parts the Running, Results and
+// The low-text round's ground (docs/plans/archive/low-text-round.md, package P0): the shared parts the Running, Results and
 // New views draw with. The time pill and the sender's button with its words behind a press (R2 (a), R6; A6's sender
 // half), Download as an icon and a file as a chip (R3, R7), Share as a button outside the viewer (R3), the picture
 // opener's tooltip (R10) and the bar's name on the website (R13; A8's half). On the apps' fake DOM
@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Artifact } from '../../src/app-kit/activity.js';
 import type { ApplicationHost, Capability, Done, FileRef, RunEvent } from '../../src/app-kit/contract.js';
 import { CAPABILITIES } from '../../src/app-kit/contract.js';
-import { mount } from '../../modules/app_image_generation/src/app.js';
+import { mountImageGeneration } from '../../modules/app_image_generation/src/app.js';
 import {
   fileChip,
   saidLine,
@@ -24,6 +24,12 @@ import { recordingContext } from '../helpers/fake-canvas.js';
 import { FakeEvent } from '../helpers/fake-dom.js';
 import { AppElement, AppWindow, asFake, asHtml } from '../fixtures/apps/app-dom.js';
 import { GENERATION, RUN_UP, USER, asHistory } from '../fixtures/apps/generation.js';
+
+/**
+ * The page as the hosts mount it but for its start on opening (R285), which these cases of its other behaviours leave out:
+ * each begins from a team that is down and nothing under way. The start on opening has its own cases (app-image-page).
+ */
+const mount = mountImageGeneration({ startOnOpening: false });
 
 /** A sha256 in hex is this long; the fixtures' are one letter repeated. */
 const SHA_LENGTH = 64;

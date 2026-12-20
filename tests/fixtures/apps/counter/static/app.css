@@ -1,0 +1,41 @@
+/* TEST-ONLY, never shipped: Counter's page (docs/plans/chat.md, step 12). Plain, and scoped under the root the host mounts it in. */
+.asha-app .counter-page {
+  display: grid;
+  /* One column that may be narrower than its widest content, which breaks anywhere: a word no line holds does not widen the page. */
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 0.5rem;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.asha-app .counter-page textarea,
+.asha-app .counter-page input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.asha-app .counter-list,
+.asha-app .counter-steps,
+.asha-app .counter-changes {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.asha-app .counter-item {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.asha-app .counter-count {
+  min-width: 3ch;
+  font-weight: 600;
+}
+
+.asha-app .counter-problem {
+  min-height: 1.25rem;
+  margin: 0;
+  color: #ff9a9a;
+}

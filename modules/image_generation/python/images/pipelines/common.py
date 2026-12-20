@@ -1,4 +1,4 @@
-"""What the rung modules share (docs/plans/image-generation.md R10): the device, the dtype, the seeded generator, the
+"""What the rung modules share (docs/plans/archive/image-generation.md R10): the device, the dtype, the seeded generator, the
 sizes, the shared negative prompt and the edit suffix, and the named adaptations more than one rung needs.
 
 Nothing here imports torch, diffusers or transformers at import time: the server imports the registry before any call,
@@ -74,7 +74,7 @@ def resident(pipe: Any) -> Any:
 
 #: The call the server is sampling for, by its call folder's name (engine.run sets it): each step line names it, so the
 #: daemon credits the line to that call and to no other — not to the next call when one that timed out is still
-#: sampling (docs/plans/image-generation.md R25). None outside a call (a direct run): the line names no call.
+#: sampling (docs/plans/archive/image-generation.md R25). None outside a call (a direct run): the line names no call.
 CALL: ContextVar[str | None] = ContextVar("CALL", default=None)
 
 

@@ -1,4 +1,4 @@
-// The stage's placement (docs/plans/applications.md, Version 1, "The stage", R66, A48): layoutStage against the plan's
+// The stage's placement (docs/plans/archive/applications.md, Version 1, "The stage", R66, A48): layoutStage against the plan's
 // explicit places for the image roster, and against a reference copy of the chosen mock's own `centred()` — taken
 // verbatim from web/mockups/applications/b-production-board-v4.html at web 51d6285 (its lines 1294 to 1388), with what
 // it read from the page (the pills' offsetWidth, the host's width and height, the key line) passed in — over every

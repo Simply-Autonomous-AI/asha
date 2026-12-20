@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 470" role="img" aria-labelledby="tk-t tk-d">
-  <title id="tk-t">The control credential, the agent token, and how a request is authorised</title>
-  <desc id="tk-d">At each start, startDaemon makes the control credential with randomBytes(32) and writes it into daemon.json, mode 0600, which the CLI reads and sends as a bearer credential. At launch, AgentSupervisor.launch creates an agent token with randomBytes(32) and stores the agent's record under it; ColimaRuntime.start passes it to docker run by name as ASHA_AGENT_TOKEN, on the home's network asha-homeId, from which the container reaches only the daemon's port. Inside the container, readAgentEnvironment reads it and HarnessClient sends it as a bearer token. Every request enters route() in server.ts, whose guard runs before any route: first the Host header must be 127.0.0.1 or localhost with the daemon's port (or, under /agent/, the containers' name for the host), and an Origin, if sent, must be the daemon's own, else 403; then a path under /v1/ needs the control credential, compared in constant time, and a path under /agent/ needs a live agent token, else 401; each refusal is logged as http.refused, bounded. A request that passes is routed: the control routes, the agent routes with the token mapped to the agent's handle and channel, or 404. When the container exits, its record and token are deleted; at stop, daemon.json is removed.</desc>
+  <title id="tk-t">The credentials, the application keys, the agent token, and how a request is authorised</title>
+  <desc id="tk-d">At each start, startDaemon makes the control credential with randomBytes(32) and writes it into daemon.json, mode 0600, which the CLI reads and sends as a bearer credential. At launch, AgentSupervisor.launch creates an agent token with randomBytes(32) and stores the agent's record under it; ColimaRuntime.start passes it to docker run by name as ASHA_AGENT_TOKEN, on the home's network asha-homeId, from which the container reaches only the daemon's port. Inside the container, readAgentEnvironment reads it and HarnessClient sends it as a bearer token. Every request enters route() in server.ts, whose guard runs before any route: first the Host header must be 127.0.0.1 or localhost with the daemon's port (or, under /agent/, the containers' name for the host), and an Origin, if sent, must be the daemon's own, else 403; then a path under /v1/ needs the control credential or the relay's own, each compared in constant time, or an application key, found by its digest, and a path under /agent/ needs a live agent token, else 401; an application key reaches only its own application's routes, else 403; each refusal is logged as http.refused, bounded. A request that passes is routed: the control routes, the agent routes with the token mapped to the agent's handle and channel, or 404. When the container exits, its record and token are deleted; at stop, daemon.json is removed.</desc>
   <style>
   /* For a viewer showing this diagram on its own: docs/assets/docs.css, by tools/docs/svg-standalone.mts. */
   svg:root { background: #ffffff; font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -44,7 +44,7 @@
 
   <rect class="box accent" x="265" y="144" width="485" height="74" rx="6"/>
   <text class="label title" x="507" y="164" text-anchor="middle">route() in server.ts: the guard, before any route</text>
-  <text class="label mono" x="507" y="183" text-anchor="middle">Host and Origin → 403 · credential or token → 401</text>
+  <text class="label mono" x="507" y="183" text-anchor="middle">Host, Origin, a key off its routes → 403 · else → 401</text>
   <text class="label small" x="507" y="202" text-anchor="middle">each refusal logged as http.refused, bounded</text>
 
   <path class="edge" d="M240 181 H263" marker-end="url(#tk-a)"/>
@@ -54,8 +54,8 @@
 
   <rect class="box" x="265" y="250" width="150" height="84" rx="6"/>
   <text class="label title" x="340" y="268" text-anchor="middle">/v1/…</text>
-  <text class="label mono" x="340" y="287" text-anchor="middle">the credential</text>
-  <text class="label mono" x="340" y="303" text-anchor="middle">timingSafeEqual</text>
+  <text class="label mono" x="340" y="287" text-anchor="middle">credential · relay's</text>
+  <text class="label mono" x="340" y="303" text-anchor="middle">or an app key</text>
   <text class="label small" x="340" y="321" text-anchor="middle">Host: 127.0.0.1, localhost</text>
 
   <rect class="box" x="432" y="250" width="150" height="84" rx="6"/>

@@ -46,9 +46,10 @@ import {
 
 const block = readRunBlock('docs/patterns/d02-image-generation.md', REPO);
 /** One build's most (image-generation R37 (g) as amended 2026-12-07, the critic's by R48 (j)): the analyst's 300,000, the
- * writer's six turns at 300,000 and the critic's six at 900,000, the artist's six commands at 1,800,000 and the 4,445,000 margin; a minute's reads
+ * writer's twelve turns at 300,000 (six, each perhaps asked again: docs/plans/archive/image-team-decides.md R12) and the critic's
+ * six at 900,000, the artist's six commands at 1,800,000 and the 4,445,000 margin; a minute's reads
  * follow. */
-const DIRECTOR_MS = 22_745_000;
+const DIRECTOR_MS = 24_545_000;
 const READS_MS = 60_000;
 const CASE_MS = DIRECTOR_MS + READS_MS;
 /** The launch's bound, and the setup's: the launch waits for the host pack's install in this home. */

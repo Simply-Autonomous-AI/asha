@@ -1,4 +1,4 @@
-// The placement scenario's red-region measure (tests/studio/centroid.ts; docs/plans/image-generation.md R48, A73): on
+// The placement scenario's red-region measure (tests/studio/centroid.ts; docs/plans/archive/image-generation.md R48, A73): on
 // PNGs written here from a rule — a white field with one red block, a field with none, a block too small, one exactly at
 // the bound — the centroid exactly as fractions of the width and height, the share exactly, and no region said with its
 // share. The PNGs are encoded here with node:zlib, each scanline under one of PNG's five filters in turn, so the

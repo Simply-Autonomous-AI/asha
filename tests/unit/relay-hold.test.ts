@@ -2,7 +2,8 @@
 // cloud-connect-wake-telemetry.md R20 as amended 2026-12-06; the review
 // .qa/reviews/2026-12-06-short-review-receivers-hold.md M1, M2, L1, L5). The hold alone, over a clock whose timers run
 // only when the test says, so a timer that runs late is a test's choice: order within a kind, kinds apart, kinds held
-// together as one line, `stop`, a throw from `deliver`, and the worst case it may hold, from the registry.
+// together as one line, kinds of one registry group (one bucket, one count, arrival order: an application's own API, the
+// Part 2 list S1), `stop`, a throw from `deliver`, and the worst case it may hold, from the registry.
 
 import { describe, expect, it } from 'vitest';
 
@@ -66,6 +67,11 @@ function kind(name: string, burst: number, everySeconds: number): FrameKind {
     whenFull: 'drop-oldest',
     roles: null,
   };
+}
+
+/** A kind of a registry group: the kinds of one group share a bucket, a hold count and a line. */
+function grouped(name: string, group: string, burst: number, everySeconds: number): FrameKind {
+  return { ...kind(name, burst, everySeconds), group };
 }
 
 const SLOW = kind('slow', 1, 10);
@@ -203,6 +209,200 @@ describe('RateHold: kinds held together (review M1)', () => {
   });
 });
 
+describe('RateHold: the kinds of one registry group (the Part 2 list S1: ch_action with api_req and api_cancel, ch_event with api_res and api_end)', () => {
+  const ACT = grouped('act_a', 'act', 2, 1);
+  const REQUEST = grouped('act_b', 'act', 2, 1);
+
+  it('hands on a group at one bucket: any member spends the burst, then they follow in the order they came', () => {
+    const { clock, hold, delivered } = made();
+    hold.take(ACT, 'a1');
+    hold.take(REQUEST, 'b1');
+    hold.take(ACT, 'a2');
+    hold.take(REQUEST, 'b2');
+    hold.take(ACT, 'a3');
+    expect(delivered).toEqual(['a1', 'b1']);
+    expect(hold.size).toBe(3);
+    clock.advance(999);
+    expect(delivered).toEqual(['a1', 'b1']);
+    clock.advance(1);
+    expect(delivered).toEqual(['a1', 'b1', 'a2']);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['a1', 'b1', 'a2', 'b2']);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['a1', 'b1', 'a2', 'b2', 'a3']);
+    expect(hold.size).toBe(0);
+  });
+
+  it('without a group each kind has its own bucket and its own line, so the second kind overtakes the first', () => {
+    const { hold, delivered } = made();
+    const first = kind('act_a', 2, 1);
+    const second = kind('act_b', 2, 1);
+    [first, first, first].forEach((each, n) => {
+      hold.take(each, `a${String(n)}`);
+    });
+    hold.take(second, 'b0');
+    expect(delivered).toEqual(['a0', 'a1', 'b0']);
+  });
+
+  it('bounds the group by one holdLimit however its members mix, and names the frame that was one over', () => {
+    const { hold, flooded } = made();
+    const limit = holdLimit(ACT, 10_000);
+    expect(limit).toBe(13);
+    // The burst of 2 goes at once; then the limit waits, the members taking turns, none of them near its own limit alone.
+    Array.from({ length: ACT.burst + limit }).forEach((__, n) => {
+      hold.take(n % 2 === 0 ? ACT : REQUEST, `f${String(n)}`);
+    });
+    expect(flooded).toEqual([]);
+    expect(hold.size).toBe(limit);
+    hold.take(REQUEST, 'one more');
+    expect(flooded).toEqual([`act_b ${String(limit)}`]);
+    expect(hold.size).toBe(0);
+  });
+
+  it('holds back no kind outside the group: a frame of another group or of none goes at its own turn', () => {
+    const { hold, delivered } = made();
+    [ACT, ACT, ACT].forEach((each, n) => {
+      hold.take(each, `a${String(n)}`);
+    });
+    hold.take(FAST, 'f1');
+    hold.take(grouped('other', 'other', 1, 1), 'o1');
+    expect(delivered).toEqual(['a0', 'a1', 'f1', 'o1']);
+    expect(hold.size).toBe(1);
+  });
+
+  it("holds the last kind back behind a group's held frames, as behind any", () => {
+    const { clock, hold, delivered } = made({ last: 'bye' });
+    [ACT, ACT, ACT, REQUEST].forEach((each, n) => {
+      hold.take(each, `a${String(n)}`);
+    });
+    hold.take(BYE, 'bye');
+    expect(delivered).toEqual(['a0', 'a1']);
+    clock.advance(2_000);
+    expect(delivered).toEqual(['a0', 'a1', 'a2', 'a3', 'bye']);
+  });
+});
+
+describe('RateHold: a held frame withdrawn (the Part 2 review of T3, I6)', () => {
+  it('removes the held frames a predicate names, hands on none of them, and the rest follow in their order', () => {
+    const { clock, hold, delivered } = made();
+    hold.take(FAST, 'f1');
+    hold.take(FAST, 'f2');
+    hold.take(FAST, 'f3');
+    hold.take(FAST, 'f4');
+    expect(hold.drop((frame) => frame === 'f2')).toEqual(['f2']);
+    expect(hold.size).toBe(2);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['f1', 'f3']);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['f1', 'f3', 'f4']);
+    expect(hold.drop(() => true)).toEqual([]);
+  });
+
+  it('counts what it removes against the bound and the line: one more is no flood, and an emptied line hands on at once', () => {
+    const { clock, hold, delivered, flooded } = made();
+    const limit = holdLimit(FAST, 10_000);
+    hold.take(FAST, 'first');
+    Array.from({ length: limit }, (_, n) => `w${String(n)}`).forEach((frame) => {
+      hold.take(FAST, frame);
+    });
+    expect(hold.drop((frame) => frame !== 'w0')).toHaveLength(limit - 1);
+    hold.take(FAST, 'again');
+    expect(flooded).toEqual([]);
+    expect(hold.size).toBe(2);
+    clock.advance(2_000);
+    expect(delivered).toEqual(['first', 'w0', 'again']);
+    // The line is empty and the bucket refilled: a new frame goes at once.
+    clock.advance(1_000);
+    hold.take(FAST, 'late');
+    expect(delivered.at(-1)).toBe('late');
+  });
+
+  it('leaves no timer when nothing is held any more, and removes nothing from a stopped hold', () => {
+    const { clock, hold, delivered } = made();
+    hold.take(FAST, 'f1');
+    hold.take(FAST, 'f2');
+    expect(clock.pending).toBe(1);
+    expect(hold.drop((frame) => frame === 'f2')).toEqual(['f2']);
+    expect(clock.pending).toBe(0);
+    clock.advance(10_000);
+    expect(delivered).toEqual(['f1']);
+    hold.take(FAST, 'f3');
+    hold.take(FAST, 'f4');
+    hold.stop();
+    expect(hold.drop(() => true)).toEqual([]);
+  });
+
+  it('reaches a held frame of any kind of a group, as the group is one line', () => {
+    const { clock, hold, delivered } = made();
+    const act = grouped('act_a', 'act', 1, 1);
+    const request = grouped('act_b', 'act', 1, 1);
+    hold.take(act, 'a1');
+    hold.take(request, 'b1');
+    hold.take(act, 'a2');
+    expect(hold.drop((frame) => frame === 'b1')).toEqual(['b1']);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['a1', 'a2']);
+  });
+});
+
+describe('RateHold: what a frame keeps while it waits (the Part 2 review of T3, I2)', () => {
+  const kept = (frame: string): string => `kept(${frame})`;
+  const restored = (frame: string): string => frame.slice('kept('.length, -1);
+
+  it('keeps a frame that waits in its other form and restores it as its turn comes, never one handed on at once', () => {
+    const seen: string[] = [];
+    const { clock, hold, delivered } = made({
+      keep: (frame) => {
+        seen.push(`keep ${frame}`);
+        return kept(frame);
+      },
+      restore: (frame) => {
+        seen.push(`restore ${frame}`);
+        return restored(frame);
+      },
+    });
+    hold.take(FAST, 'f1');
+    hold.take(FAST, 'f2');
+    hold.take(FAST, 'f3');
+    expect(seen).toEqual(['keep f2', 'keep f3']);
+    expect(delivered).toEqual(['f1']);
+    clock.advance(1_000);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['f1', 'f2', 'f3']);
+    expect(seen).toEqual(['keep f2', 'keep f3', 'restore kept(f2)', 'restore kept(f3)']);
+  });
+
+  it('names a held frame to a predicate by its kept form, and keeps nothing of one that was removed', () => {
+    const { clock, hold, delivered } = made({ keep: kept, restore: restored });
+    hold.take(FAST, 'f1');
+    hold.take(FAST, 'f2');
+    hold.take(FAST, 'f3');
+    expect(hold.drop((frame) => frame === 'kept(f2)')).toEqual(['kept(f2)']);
+    clock.advance(1_000);
+    expect(delivered).toEqual(['f1', 'f3']);
+  });
+
+  it('is a failure of the hold when a kept frame cannot be restored: stopped, reported with its kind, nothing after', () => {
+    const { clock, hold, delivered, failed } = made({
+      keep: kept,
+      restore: (frame) => {
+        if (frame === 'kept(f2)') throw new Error('cannot read f2 again');
+        return restored(frame);
+      },
+    });
+    hold.take(FAST, 'f1');
+    hold.take(FAST, 'f2');
+    hold.take(FAST, 'f3');
+    expect(() => {
+      clock.advance(1_000);
+    }).not.toThrow();
+    expect(failed).toEqual([{ kind: 'fast', error: new Error('cannot read f2 again') }]);
+    expect(hold.size).toBe(0);
+    clock.advance(10_000);
+    expect(delivered).toEqual(['f1']);
+  });
+});
+
 describe('RateHold: stop', () => {
   it('discards what waits, cancels its timer, and hands on nothing after', () => {
     const { clock, hold, delivered } = made();
@@ -249,11 +449,23 @@ describe('RateHold: a throw from deliver (review L5)', () => {
 });
 
 describe("the most the host's holds may keep, from the registry (review L1)", () => {
-  /** A session's worst case: every kind its role may send, `holdLimit` of each at its largest. */
+  /**
+   * A session's worst case: every kind its role may send, `holdLimit` of each at its largest; the kinds of a group
+   * share one count, so a group is `holdLimit` frames of the largest of its members.
+   */
   function sessionBytes(kinds: readonly FrameKind[], role: 'owner' | 'operator'): number {
-    return kinds
-      .filter((each) => each.direction === 'tab>host' && each.roles?.includes(role) === true)
-      .reduce((sum, each) => sum + holdLimit(each, HEARTBEAT_SILENCE_MS) * each.maxBytes, 0);
+    const sent = kinds.filter((each) => each.direction === 'tab>host' && each.roles?.includes(role) === true);
+    const largest = new Map<string, { kind: FrameKind; maxBytes: number }>();
+    sent.forEach((each) => {
+      const key = each.group ?? each.kind;
+      const before = largest.get(key);
+      if (before === undefined || each.maxBytes > before.maxBytes)
+        largest.set(key, { kind: each, maxBytes: each.maxBytes });
+    });
+    return [...largest.values()].reduce(
+      (sum, each) => sum + holdLimit(each.kind, HEARTBEAT_SILENCE_MS) * each.maxBytes,
+      0,
+    );
   }
 
   it('is the figures docs/architecture/cloud-relay.md states, under a host-wide ceiling of 900 MB', () => {
@@ -288,14 +500,18 @@ const HOST_CEILING_BYTES = 900_000_000;
  * In bytes of plaintext: the review's table (87.9 MB, 21.3 MB, 184.4 MB; 85, 149, 738 and 823 MB), the owner's console
  * session 88.2 MB since `up_s3` (the web plan direct-uploads.md R3: 153 held frames of 2,048 bytes), both console
  * sessions 36,864 bytes more since `trace` (upload-10mb-failure instrumentation: 18 held frames of 2,048 bytes), and the
- * owner's console session 21.7 MB since `up_part` was retired (2026-12-09: 605 held frames of 110,000 bytes fewer).
+ * owner's console session 21.7 MB since `up_part` was retired (2026-12-09: 605 held frames of 110,000 bytes fewer), and both
+ * 17,408 bytes more since `again` (the web plan live-resilience R18: 34 held frames of 512 bytes). An invited person's
+ * console session is 4,096 bytes more since `app_req` was opened to the operator (an application's own API, the Part 2
+ * list S1: 8 held frames of 512 bytes); the owner's is unchanged, and the group of `ch_action` with `api_req` and
+ * `api_cancel` holds 303 frames of the largest of them, as `ch_action` alone did.
  */
 const PINNED = {
-  consoleOwner: 21_678_096,
-  consoleOperator: 21_360_656,
+  consoleOwner: 21_695_504,
+  consoleOperator: 21_382_160,
   inferenceOwner: 184_442_640,
-  oneInvited: 85_442_624,
-  allInvited: 149_524_592,
+  oneInvited: 85_528_640,
+  allInvited: 149_675_120,
   ownersOwn: 737_770_560,
-  host: 823_213_184,
+  host: 823_299_200,
 };

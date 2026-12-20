@@ -31,6 +31,7 @@ import { FakeFetch, NO_JOBS_TO_RESET, RecordingLogger, RecordingRunModels } from
 import { agreeToLicences } from '../helpers/licences.js';
 import { sseResponse } from '../helpers/llama-stream.js';
 import { testModules } from '../helpers/modules.js';
+import { redact } from '../../src/daemon/modules/redact.js';
 
 const CLOCK = (): Date => new Date('2026-09-26T00:00:00Z');
 /** A string that must never leave the call: it is in the prompt and in the answer. */
@@ -137,6 +138,8 @@ async function setup() {
     },
     jobs: NO_JOBS_TO_RESET,
     runModels: new RecordingRunModels(),
+    // No secret is stored in this test's home: the daemon's redaction with none (R192).
+    redacted: (text) => redact(text, []),
     transcript,
   });
   return { logger, store, modelServer, modelFetch, spans, transcript, supervisor };

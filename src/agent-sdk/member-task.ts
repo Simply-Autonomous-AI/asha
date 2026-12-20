@@ -1,4 +1,4 @@
-// A coding team member's session (docs/plans/coding-team.md R12, R34; the build notes' "The member's session"): one
+// A coding team member's session (docs/plans/archive/coding-team.md R12, R34; the build notes' "The member's session"): one
 // headless opencode session per consult, as uid 1001 in /repo, with coding-agent R8's environment and R12's
 // OPENCODE_PERMISSION, through coding-agent's shim within memberTask's call limit, bounded at its opencodeBoundMs.
 // When it ends, however it ends, every process of uid 1001 is killed and confirmed gone (coding-agent R14); then its
@@ -10,7 +10,7 @@
 // the member its handle names, its recipe document from /workspace, the consult's number from the channel's files,
 // the review round from the director's text and memberTask's bounds from the welcome.
 //
-// The lead's calls under the owner's 2026-11-26 instruction (docs/plans/coding-team.md Answered 27): a failed session
+// The lead's calls under the owner's 2026-11-26 instruction (docs/plans/archive/coding-team.md Answered 27): a failed session
 // answers `session failed: <reason>`, no form, so the director counts it failed; opencode past its bound or exiting
 // non-zero fails the session whatever it wrote; a BLOCKED line is answered as given, cut to 1,000 characters.
 
@@ -313,7 +313,7 @@ export function memberOf(handle: string): MemberName {
   const recipe = NUMBERED_HANDLE.exec(handle)?.[1];
   if (recipe !== undefined && Object.hasOwn(MEMBER_FORMS, recipe)) return recipe as MemberName;
   throw new Error(
-    `the coding team's member image serves analyst, tester, coder, code-reviewer, test-reviewer and skeptic; this agent's handle "${handle}" names none (docs/plans/coding-team.md R12)`,
+    `the coding team's member image serves analyst, tester, coder, code-reviewer, test-reviewer and skeptic; this agent's handle "${handle}" names none (docs/plans/archive/coding-team.md R12)`,
   );
 }
 
@@ -391,7 +391,7 @@ export async function answerConsult(
     await context.post({
       conversation: message.conversation,
       kind: 'output',
-      text: `${member} answers only the director's consults (docs/plans/coding-team.md R12)`,
+      text: `${member} answers only the director's consults (docs/plans/archive/coding-team.md R12)`,
     });
     return;
   }

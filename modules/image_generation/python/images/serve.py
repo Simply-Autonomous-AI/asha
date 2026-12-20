@@ -1,4 +1,4 @@
-"""The image_generation pack's `images` host server (docs/plans/archive/text-to-image.md R3, R5; docs/plans/image-generation.md R10).
+"""The image_generation pack's `images` host server (docs/plans/archive/text-to-image.md R3, R5; docs/plans/archive/image-generation.md R10).
 
 Launched by the daemon as ``<venv>/Python.app/Python -I -B serve.py --key-file <path> --model <id>=<folder> …``
 inside the App Sandbox bundle (src/daemon/python/server.ts ``launchArgsOf``), one ``--model`` for each catalogue entry
@@ -10,12 +10,12 @@ Then it binds ``$HOME/python.sock`` 0600 and answers one request at a time:
 - ``GET /health`` → ``200 {"ok": true, "sandboxed": true}``, before any model is loaded (the start's 60,000 ms bound
   covers the health poll only);
 - ``POST /call {"command", "args", "dir"}`` → ``200 {"exit_code", "stdout", "stderr"}`` for ``generate``,
-  ``edit`` and the model-free ``crops`` (docs/plans/film-crew.md R17a), each naming its rung in
+  ``edit`` and the model-free ``crops`` (docs/plans/archive/film-crew.md R17a), each naming its rung in
   ``args["pipeline"]``; any other command ``400``. The daemon has already mapped every
   path argument into the call folder ``dir`` (``in/`` for a read, ``out/`` for a write) and copies ``out/`` back to the
   channel afterwards. While a call samples, every rung but LongCat-Image-Edit's prints ``images server: step <i>/<n>``
   on stderr after each step (pipelines/common.py ``print_step``), which the daemon turns into the call's
-  ``tool_progress`` (docs/plans/image-generation.md R25). Every call that reaches the engine ends with
+  ``tool_progress`` (docs/plans/archive/image-generation.md R25). Every call that reaches the engine ends with
   ``images server: ru_maxrss <bytes>`` on stderr;
 - every request carries ``X-Asha-Key`` equal to the key (``hmac.compare_digest``), else ``401``.
 
@@ -76,7 +76,7 @@ def not_sandboxed() -> str | None:
 def print_maxrss() -> None:
     """The process's peak resident set so far, on stderr after every call that reached the engine — `images server:
     ru_maxrss <bytes>` (macOS counts it in bytes) — which the daemon relays as module.stderr. Recorded beside the
-    measured footprint, never budgeted by: RSS leaves out Metal's buffers (docs/plans/image-generation.md R11, P2)."""
+    measured footprint, never budgeted by: RSS leaves out Metal's buffers (docs/plans/archive/image-generation.md R11, P2)."""
     print(f"images server: ru_maxrss {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}", file=sys.stderr, flush=True)
 
 

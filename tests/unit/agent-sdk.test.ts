@@ -2,14 +2,14 @@
 // spans (otel-traces A1), export failures against a real listener (A4), flushing before the ack, on a throwing handler
 // and on SIGTERM (A8); on SIGTERM, finishing the delivery in hand and registered background work within `drainMs`, and
 // logging what is unfinished at the bound; SIGTERM before the stream opens, a handler throwing while draining; a pass
-// whose reason is not a string said as a bare "pass", never "[object Object]" (`docs/plans/lint-format.md` R11); a
+// whose reason is not a string said as a bare "pass", never "[object Object]" (`docs/plans/archive/lint-format.md` R11); a
 // granted command's integer offered with its minimum and maximum, a value above the maximum answered
 // `invalid_arguments` with no module call; a singleConsult persona's one-request consult, its gather's latest-answer
 // block (the current round's answer winning), its own tool's immediate identical repeat answered `repeated_call` while
 // any other persona's runs again, and a re-issued identical consult posted; a welcome's `nestedCalls` or
 // `singleConsult` other than `true` refused, and `singleConsult` handed to the session
-// (`docs/plans/nonneural-3d-modeler.md` R15a); the handler's `context.modules` the welcome's offers, a ladder whole
-// (`docs/plans/image-generation.md` R4); `context.jobs` is the client's own, or `NO_JOBS` for a client without them
+// (`docs/plans/archive/nonneural-3d-modeler.md` R15a); the handler's `context.modules` the welcome's offers, a ladder whole
+// (`docs/plans/archive/image-generation.md` R4); `context.jobs` is the client's own, or `NO_JOBS` for a client without them
 // (resource-scheduler R32)
 
 import { EventEmitter } from 'node:events';
@@ -132,7 +132,7 @@ const HANDLE = 'hewo-1';
 /** The consult cap's closing instruction (PAT-0, the lead's decision (b) of 2026-12-08), word for word. */
 const FINISH =
   'Finish now: call reply, from what your consults have brought you; if you were revising a draft, reply with the last draft you sent for review, word for word, never a new one no one has reviewed.';
-/** The daemon's run id every welcome of these tests carries (docs/plans/film-crew.md R4a), unless a test says otherwise. */
+/** The daemon's run id every welcome of these tests carries (docs/plans/archive/film-crew.md R4a), unless a test says otherwise. */
 const RUN = '0123abcd';
 /** What every agent posts first, before any delivery: its announcement. */
 const ONLINE = { kind: 'status', text: 'Hi' };
@@ -340,7 +340,7 @@ function requestsOf(f: FakeFetch): { url: string; method: unknown; headers: unkn
   }));
 }
 
-// The module tools these tests grant (docs/plans/extension-modules.md R10).
+// The module tools these tests grant (docs/plans/archive/extension-modules.md R10).
 const LOOKUP: ModuleToolOffer = {
   name: 'fixture_tool__lookup',
   description: 'Look a word up.',
@@ -695,7 +695,7 @@ describe('HarnessClient', () => {
   const welcomeRefused = (problem: string, welcome: unknown) =>
     new HarnessRequestError('/agent/v1/channel', 200, `${problem}: ${JSON.stringify(welcome)}`);
 
-  // docs/plans/film-crew.md R32: the channel space's bounds, in the welcome and in each `bounds` event.
+  // docs/plans/archive/film-crew.md R32: the channel space's bounds, in the welcome and in each `bounds` event.
   const RAISED = { bytes: 3_523_400_000, entries: 3_828, fileBytes: 80_000_000, returnMs: 20_667 };
 
   it("hands the session the welcome's bounds, and each bounds event on the stream replaces them: the latest is what it holds", async () => {
@@ -755,7 +755,7 @@ describe('HarnessClient', () => {
     expect(session.bounds()).toEqual({ bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 });
   });
 
-  // docs/plans/film-crew.md R4a.
+  // docs/plans/archive/film-crew.md R4a.
   it.each([
     ['no run', { type: 'welcome', handle: HANDLE, channel: 'main', tools: [], prompt: 'you test.', guidance: [] }],
     ['a run of seven hex characters', { ...WELCOME, run: '0123abc' }],
@@ -982,7 +982,7 @@ describe('HarnessClient', () => {
     );
   });
 
-  it("hands the welcome's singleConsult to the session only when true (docs/plans/nonneural-3d-modeler.md R15a)", async () => {
+  it("hands the welcome's singleConsult to the session only when true (docs/plans/archive/nonneural-3d-modeler.md R15a)", async () => {
     const single = await client(new FakeFetch(() => ndjson([{ ...WELCOME, singleConsult: true }]))).open('hewo');
     expect(single.singleConsult).toBe(true);
     const plain = await client(new FakeFetch(() => ndjson([WELCOME]))).open('hewo');
@@ -1148,7 +1148,7 @@ describe('HarnessClient: the roster, files, blackboard and launch routes', () =>
     );
   });
 
-  // docs/plans/film-crew.md R32a.
+  // docs/plans/archive/film-crew.md R32a.
   it("a 409 returned_full to an output with files is data, as file_refused is: the channel's allowance keeps no more returned files", async () => {
     const f = new FakeFetch(() => json(409, { error: 'returned_full: x', reason: 'returned_full' }));
     const exporter = new InMemorySpanExporter();
@@ -1165,7 +1165,7 @@ describe('HarnessClient: the roster, files, blackboard and launch routes', () =>
     ]);
   });
 
-  // docs/plans/film-crew.md R29a.
+  // docs/plans/archive/film-crew.md R29a.
   it("posts its resume to the resume route with the conversation and the flag, bounded by the request bound; a refusal throws naming the daemon's rule", async () => {
     const f = new FakeFetch(() => json(200, { ok: true }));
     const bound = bounds();
@@ -1186,7 +1186,7 @@ describe('HarnessClient: the roster, files, blackboard and launch routes', () =>
     );
   });
 
-  // docs/plans/film-crew.md R32.
+  // docs/plans/archive/film-crew.md R32.
   it("sizes the allowance on its route with the conversation and the units, bounded past the daemon's own listing of the space and with no span; a refusal throws naming the daemon's rule, a busy space's 503 among them", async () => {
     const figures = {
       posts: 1_750,
@@ -1645,7 +1645,7 @@ class ScriptedClient implements ModelClient, ChannelClient, BlackboardClient {
   selected: string[] = [];
   /** The welcome's nestedCalls (patterns-phase-3 R33) and launch grant (R29): absent, unless a test gives them. */
   nestedCalls: true | undefined;
-  /** The welcome's singleConsult (docs/plans/nonneural-3d-modeler.md R15a): absent, unless a test gives it. */
+  /** The welcome's singleConsult (docs/plans/archive/nonneural-3d-modeler.md R15a): absent, unless a test gives it. */
   singleConsult: true | undefined;
   /** The welcome's answerSchema (image-generation R34): absent, unless a test gives it. */
   answerSchema: AnswerSchema | undefined;
@@ -2268,7 +2268,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect(c.acks).toEqual(['d1']);
   });
 
-  // docs/plans/film-crew.md R3a. Whether the channel takes it is the daemon's to say, by the recipe's selfDelivery
+  // docs/plans/archive/film-crew.md R3a. Whether the channel takes it is the daemon's to say, by the recipe's selfDelivery
   // (tests/unit/channel.test.ts); a model's send_message to itself never reaches this route (sendProblem, below).
   it("continueWith posts an internal message to the agent's own handle, in the conversation of the delivery in hand", async () => {
     const c = new ScriptedClient(
@@ -2299,7 +2299,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect(c.posts).toHaveLength(3);
   });
 
-  // docs/plans/film-crew.md R32.
+  // docs/plans/archive/film-crew.md R32.
   it('size sends the conversation of the delivery in hand with the units, and answers the figures; space answers the listing; with no delivery in hand size throws and sends nothing', async () => {
     const c = new ScriptedClient(
       [delivery('d1', message()), delivery('d2', message({ id: 'm9', conversation: 'c9' }))],
@@ -2344,7 +2344,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect([seen[0] === own, seen[1] === NO_JOBS]).toEqual([true, true]);
   });
 
-  // docs/plans/film-crew.md R29a.
+  // docs/plans/archive/film-crew.md R29a.
   it('resume sends the conversation of the delivery in hand with true or false; with no delivery in hand it throws and sends nothing', async () => {
     const c = new ScriptedClient(
       [delivery('d1', message()), delivery('d2', message({ id: 'm9', conversation: 'c9' }))],
@@ -2366,7 +2366,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect([c.resumes.length, c.log.entries]).toEqual([2, []]);
   });
 
-  it("hands the handler the daemon's run id as the welcome carried it (docs/plans/film-crew.md R4a)", async () => {
+  it("hands the handler the daemon's run id as the welcome carried it (docs/plans/archive/film-crew.md R4a)", async () => {
     const c = new ScriptedClient([delivery('d1', message())], []);
     c.run = 'fedc9876';
     const seen: string[] = [];
@@ -2377,7 +2377,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect(seen).toStrictEqual(['fedc9876']);
   });
 
-  it("hands the handler the welcome's module offers as they came, a ladder whole, so an image's own handler can read the budget (docs/plans/image-generation.md R4)", async () => {
+  it("hands the handler the welcome's module offers as they came, a ladder whole, so an image's own handler can read the budget (docs/plans/archive/image-generation.md R4)", async () => {
     const DRAW: ModuleToolOffer = {
       ...LOOKUP,
       name: 'pack_test__generate',
@@ -2401,7 +2401,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect(seen).toStrictEqual([[LOOKUP, DRAW]]);
   });
 
-  it('for a welcome whose singleConsult is true, offers consult alone, taking one member, and sends a two-member consult back to the model (docs/plans/nonneural-3d-modeler.md R15a)', async () => {
+  it('for a welcome whose singleConsult is true, offers consult alone, taking one member, and sends a two-member consult back to the model (docs/plans/archive/nonneural-3d-modeler.md R15a)', async () => {
     const HEWO_3 = { handle: 'hewo-3', recipe: 'hello-world', description: 'Says whatever it is asked to say.' };
     const both = {
       id: 'k',
@@ -2661,7 +2661,7 @@ describe("serveAgent's wiring (agent-tools R15, agent-files R10, R12, patterns-p
     expect({ acks: c.acks, rosterCalls: c.rosterCalls }).toEqual({ acks: ['d1'], rosterCalls: 1 });
   });
 
-  // docs/plans/film-crew.md R32a: the channel's allowance keeps no more returned files, and drops none.
+  // docs/plans/archive/film-crew.md R32a: the channel's allowance keeps no more returned files, and drops none.
   it("a script's replyWithFiles refused returned_full is told so, and logged with that reason; a model's is the same correction as any refused file", async () => {
     const reply = { conversation: 'm1', text: 'Here.', files: ['/channel/f1-part1.mp4'] };
     const scripted = new ScriptedClient([delivery('d1', message())], []);
@@ -3377,7 +3377,7 @@ describe('the shared channel layer', () => {
     expect(thrownBy(() => consultTool(['hewo-1']))).toStrictEqual(none);
   });
 
-  // The singleConsult persona (docs/plans/nonneural-3d-modeler.md R15a): the tool schema itself says one member, and a call
+  // The singleConsult persona (docs/plans/archive/nonneural-3d-modeler.md R15a): the tool schema itself says one member, and a call
   // naming more goes back to the model as that call's correction — consult again, one member each.
   it('offers a singleConsult persona a one-member consult and refuses a multi-member call as a correction (R15a)', () => {
     // Word for word, as the model reads it: a change to any of it is a change to what the model is told.
@@ -3877,7 +3877,7 @@ describe('agent spans (A1: R1, R2, R2a, R12)', () => {
       new NoDeliveryContext('post'),
     );
     expect(new NoDeliveryContext('post').message).toBe(
-      'post made outside any delivery: every chat, embed and conversation post belongs to the delivery being handled',
+      'post made outside any delivery: every chat, embed and conversation post belongs to the delivery being handled; a route of an API runs beside the deliveries, in none, so it cannot make one',
     );
     expect(h.f.requests).toHaveLength(before);
     await t.flush();
@@ -5146,7 +5146,7 @@ describe('calls in the SDK (agent-calls A1: R1, R2, R4, R5, R6, R9, R20)', () =>
     );
     expect(sendProblem({ ...long, arguments: { text: 'a'.repeat(1_000) } }, [], true)).toBeNull();
     expect(sendProblem(long, [], false)).toBeNull();
-    // An agent offered write_file is told the route it holds (docs/plans/nonneural-3d-modeler.md R23(a)).
+    // An agent offered write_file is told the route it holds (docs/plans/archive/nonneural-3d-modeler.md R23(a)).
     expect(sendProblem(long, [], true, false, true)).toBe(
       'error: the answer is 1001 characters; it can be at most 1,000. Write it to /channel with write_file and reply with the path.',
     );
@@ -5524,7 +5524,7 @@ describe('the shared prefix: every agent of a recipe sends the same system messa
   });
 });
 
-// docs/plans/film-crew.md R3a leaves this as it was: a model's send_message to itself is refused here, by sendProblem,
+// docs/plans/archive/film-crew.md R3a leaves this as it was: a model's send_message to itself is refused here, by sendProblem,
 // whatever its recipe's selfDelivery says — the SDK's model tools never read that flag, and only a script's
 // continueWith addresses its own handle.
 describe('a send_message or consult to the agent itself (prompt-prefix A3: R4)', () => {
@@ -5692,7 +5692,7 @@ function asked(c: ScriptedClient): ChatRequest[] {
   return c.chats.map((r, i) => ({ ...r, messages: present(c.sent[i], `request ${String(i)} as sent`) }));
 }
 
-// ---- Extension modules (docs/plans/extension-modules.md R8, R10, R12 (d), R34; A8, A10, A12 (d), A32) ----
+// ---- Extension modules (docs/plans/archive/extension-modules.md R8, R10, R12 (d), R34; A8, A10, A12 (d), A32) ----
 
 describe('HarnessClient.moduleCall (R8, A8)', () => {
   const call = async (response: () => Response) => {
@@ -6181,8 +6181,8 @@ describe("a post the channel refuses as the conversation's end (patterns-phase-3
   });
 });
 
-describe("decide's guards for a singleConsult persona, and only for one (docs/plans/nonneural-3d-modeler.md R15a)", () => {
-  // The fixture_run tool a suite modeler holds (docs/plans/nonneural-3d-modeler.md B17), as moduleTools builds it.
+describe("decide's guards for a singleConsult persona, and only for one (docs/plans/archive/nonneural-3d-modeler.md R15a)", () => {
+  // The fixture_run tool a suite modeler holds (docs/plans/archive/nonneural-3d-modeler.md B17), as moduleTools builds it.
   const FIXTURE_RUN: ModuleToolOffer = {
     name: 'suite_modeler_3d__fixture_run',
     description: 'Write a fixture candidate.',

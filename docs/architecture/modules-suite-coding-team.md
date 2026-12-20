@@ -5,7 +5,7 @@ description: The coding team's twin — the pack's seven members, modes, directo
 
 # suite_coding_team
 
-The test-only twin of the [coding team](modules-coding-team.md) (`docs/plans/coding-team.md` R29; built from step 9 by the ctD builder, 2026-11-27, the lead's calls in its Answered 50): the pack's own director image and protocol, with every model member's opencode a script, so the agent suite runs the team on R28's demo repository in asha's own VM.
+The test-only twin of the [coding team](modules-coding-team.md) (`docs/plans/archive/coding-team.md` R29; built from step 9 by the ctD builder, 2026-11-27, the lead's calls in its Answered 50): the pack's own director image and protocol, with every model member's opencode a script, so the agent suite runs the team on R28's demo repository in asha's own VM.
 
 > [!SUMMARY]
 > - Seven members, as the pack's `team.json`: `director` (`read-write`, the folder member) on the scripted `images/coding-team-director`, unchanged; `analyst`, `code-reviewer`, `test-reviewer` and `skeptic` `read-only`; `tester` and `coder` `read-write`. The workspace is `/repo` and the allowance is the pack's, byte for byte.

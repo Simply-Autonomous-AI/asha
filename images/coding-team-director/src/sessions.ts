@@ -1,4 +1,4 @@
-// The check after every model member's session (docs/plans/coding-team.md R14, R16, R4, R36, R8): before anything
+// The check after every model member's session (docs/plans/archive/coding-team.md R14, R16, R4, R36, R8): before anything
 // else, the tree is scanned by lstat, never by git, for an entry named `.git` at any depth and an entry that is no
 // regular file, folder or link; then git's status names every path the session changed, each of which must be one R16
 // allows the member (the tester's under the profile's test folders, the coder's outside them, no other member's at

@@ -7,21 +7,28 @@ import { once } from 'node:events';
 import { type Agent, createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createHarnessFetch, harnessHttpAgent } from '../../src/agent-sdk/http-fetch.js';
+import { boundedSignal, withTimeout } from '../../src/shared/abort.js';
+import { RecordingAgentLog } from '../helpers/fakes.js';
 
 let server: Server | undefined;
 // Each test's own agent, as an image makes one at its composition root, so no pooled socket outlives its test.
 let agent: Agent;
 let harnessFetch: typeof fetch;
+/** The agent log each test's fetch writes to. */
+let log: RecordingAgentLog;
 
 beforeEach(() => {
   agent = harnessHttpAgent();
-  harnessFetch = createHarnessFetch(agent);
+  log = new RecordingAgentLog();
+  harnessFetch = createHarnessFetch(agent, log);
 });
 
 afterEach(async () => {
+  // A spy a failed expectation left in place (the throwing-log case) never outlives its test.
+  vi.restoreAllMocks();
   agent.destroy();
   const s = server;
   server = undefined;
@@ -155,6 +162,112 @@ describe('harnessFetch', () => {
     expect(error).toBe(reason);
     // Closed with nothing written: the agent hung up, not the server (afterEach's closeAllConnections comes later).
     expect(await present(closed)).toBe(false);
+  });
+
+  // fx-i1 at 3d2f15714: the producer's request to the daemon went unanswered for its 10 s bound and the agent exited
+  // with only `failed DOMException [TimeoutError]` on stderr; which route it was is not on record. The timeout is
+  // logged now, once, before the rejection reaches the caller: its method, its path without the query, how long it
+  // waited and its bound — the bound of whichever of the signal's sources ends first.
+  it('a request its bound ends unanswered logs harness.request_timeout once — method, path without query, elapsed, limit — before it rejects', async () => {
+    const url = await serve(() => {
+      // Never answered.
+    });
+    const limitMs = 60;
+    const error = await harnessFetch(new URL('/agent/v1/channel/agents?since=3', url), {
+      signal: withTimeout(limitMs, new AbortController().signal),
+    }).catch((e: unknown) => {
+      expect(log.entries, 'logged before the rejection reached the caller').toHaveLength(1);
+      return e;
+    });
+    expect((error as Error).name).toBe('TimeoutError');
+    const { level, event, fields } = present(log.entries[0]);
+    expect([level, event, { ...fields, elapsedMs: undefined }]).toEqual([
+      'warn',
+      'harness.request_timeout',
+      { method: 'GET', path: '/agent/v1/channel/agents', phase: 'answer', elapsedMs: undefined, limitMs },
+    ]);
+    expect(fields['elapsedMs']).toBeGreaterThanOrEqual(limitMs - 1);
+  });
+
+  it('a body its bound ends logs the timeout as phase body; a bound already spent as phase before', async () => {
+    const url = await serve((_req, res) => {
+      res.writeHead(200);
+      res.write('part');
+    });
+    const response = await harnessFetch(new URL('/agent/v1/models', url), {
+      method: 'POST',
+      body: '{}',
+      signal: boundedSignal(60),
+    });
+    expect(((await response.text().catch((e: unknown) => e)) as Error).name).toBe('TimeoutError');
+    const spent = boundedSignal(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(((await harnessFetch(url, { signal: spent }).catch((e: unknown) => e)) as Error).name).toBe('TimeoutError');
+    expect(
+      log.entries.map(({ level, event, fields: f }) => [
+        level,
+        event,
+        f['method'],
+        f['path'],
+        f['phase'],
+        f['limitMs'],
+      ]),
+    ).toEqual([
+      ['warn', 'harness.request_timeout', 'POST', '/agent/v1/models', 'body', 60],
+      ['warn', 'harness.request_timeout', 'GET', '/', 'before', 1],
+    ]);
+  });
+
+  // The log is a side line: a log that throws must not stop the request being rejected, nor its body ended, nor escape
+  // the abort listener (the review of 2a4d64eac, M2).
+  it('a log that throws changes nothing: the request still rejects with the signal’s reason, the body still ends', async () => {
+    const throwing = {
+      info: () => undefined,
+      warn: () => {
+        throw new Error('the log could not write');
+      },
+      error: () => undefined,
+    };
+    // Said on stderr instead, once a phase, so a guard that swallowed the failure would fail here (the review of
+    // 0ff228124, R1-M1).
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fetchThrough = createHarnessFetch(agent, throwing);
+    const silent = await serve((req, res) => {
+      if (req.url === '/body') {
+        res.writeHead(200);
+        res.write('part');
+      }
+    });
+    const unanswered = await fetchThrough(new URL('/answer', silent), { signal: boundedSignal(40) }).catch(
+      (e: unknown) => e,
+    );
+    expect((unanswered as Error).name).toBe('TimeoutError');
+    const response = await fetchThrough(new URL('/body', silent), { signal: boundedSignal(40) });
+    expect(((await response.text().catch((e: unknown) => e)) as Error).name).toBe('TimeoutError');
+    const spent = boundedSignal(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(((await fetchThrough(silent, { signal: spent }).catch((e: unknown) => e)) as Error).name).toBe(
+      'TimeoutError',
+    );
+    expect(
+      (stderr.mock.calls as [unknown, unknown][]).map(([line, failure]) => [line, (failure as Error).message]),
+    ).toEqual(
+      Array.from({ length: 3 }, () => ['harness.request_timeout could not be logged', 'the log could not write']),
+    );
+  });
+
+  it('logs no timeout for a caller’s own abort, nor for an answer within the bound', async () => {
+    const url = await serve((_req, res) => {
+      res.end('ok');
+    });
+    expect(await (await harnessFetch(url, { signal: boundedSignal(5_000) })).text()).toBe('ok');
+    const controller = new AbortController();
+    const pending = harnessFetch(new URL('/agent/v1/never', url), { signal: controller.signal }).catch(
+      (e: unknown) => e,
+    );
+    controller.abort(new Error('the caller gave up'));
+    expect(((await pending) as Error).message).toBe('the caller gave up');
+    expect(log.entries).toEqual([]);
   });
 
   it('an abort after the headers ends the body with the signal’s reason', async () => {

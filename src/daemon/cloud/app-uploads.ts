@@ -1,22 +1,22 @@
-// What an application's image uploaded from the website shares on the host (docs/plans/applications.md, "Uploads from
+// What an application's image uploaded from the website shares on the host (docs/plans/archive/applications.md, "Uploads from
 // the website", R80, R81; the web repository's plan direct-uploads.md as amended 2026-12-09, `amend-sdk`): the file's
 // description `{app, name, size, sha256}` read with its exact checks, the image signature check, the daemon's
-// loopback calls (the application's ready state, its channel's space and the upload route), the disk's refusal and the
+// loopback calls (the application's ready state and the upload route), the disk's refusal and the
 // session as the relay knows it. The upload itself is app-uploads-s3.ts's: the page sends the whole file to S3 in one
 // presigned PUT and the host fetches it whole. The relay's 80,000-byte `up_part` pieces were retired on 2026-12-09.
 //
 // An image of any size is taken (R81 as amended 2026-12-07, the owner: "it should not have any such limit"). The one
 // refusal a size can meet is the host's own disk: a file that would leave it under the spool's headroom is not begun,
 // and the answer says how much is free and how much the image needs. A checked file is posted through the daemon's own
-// upload route over loopback, as the session's user, streamed from the spool: the space within 30 s and the file within
-// 30 s and a second a megabyte. Nothing of a name or any text of the user's is logged.
+// upload route over loopback, as the session's user, streamed from the spool within 30 s and a second a megabyte, whether or
+// not the application's team runs (R81a). Nothing of a name or any text of the user's is logged.
 
 import type { Logger } from '../log.js';
 import { appChannel, type AppAnswer, type AppsControl } from './app-requests.js';
 import type { Role } from './channel-content.js';
 import type { SpoolRefusal } from './spool.js';
 
-/** How long each of the two daemon calls of the last part may take, the file's post a second more a whole megabyte. */
+/** How long the file's post to the daemon may take, with a second more a whole megabyte. */
 export const UPLOAD_CALL_MS = 30_000;
 /** The slowest the daemon is taken to copy a posted file into the space, over loopback: 1 MB a second. */
 const CALL_BYTES_PER_SECOND = 1_000_000;
@@ -105,14 +105,26 @@ export function isImageStart(bytes: Buffer): boolean {
   );
 }
 
+/** The daemon's refusal of an upload: its reason word, and its own words for it. */
+export interface DaemonRefused {
+  readonly ok: false;
+  readonly reason: string;
+  readonly detail: string;
+}
+
+/** The reasons whose own words already say what to do: room on the server, and asha's own secret in the file. */
+const SAID_BY_DETAIL: readonly string[] = ['space_bytes', 'too_many_uploads', 'holds_asha_secret'];
+
+/** What the person is told when the daemon refused the file: a sentence to act on, its log holding the failure whole. */
+export function uploadRefusedWords({ reason, detail }: DaemonRefused): string {
+  if (SAID_BY_DETAIL.includes(reason)) return detail;
+  if (reason === 'stopping') return 'The server is stopping. Attach the image again once it has started.';
+  return `The server could not take the image (${reason}). Its log says why.`;
+}
+
 /** What the uploads ask of the daemon over loopback (channel-control.ts's LoopbackControl). */
 export interface UploadsControl extends Pick<AppsControl, 'apps'> {
-  /** `POST /v1/channel/space {channel}`, read to its `space_ready`; the daemon's refusal as its reason word. */
-  space(
-    channel: string,
-    boundMs: number,
-  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
-  /** `POST /v1/channel/files?channel=&user=`, its manifest line then the bytes: the upload's id, or the refusal's reason. */
+  /** `POST /v1/channel/files?channel=&user=`, its manifest line then the bytes: the upload's id, or the refusal. */
   upload(
     channel: string,
     user: string,
@@ -124,7 +136,7 @@ export interface UploadsControl extends Pick<AppsControl, 'apps'> {
       readonly bytes: () => AsyncIterable<Uint8Array>;
     },
     boundMs: number,
-  ): Promise<{ readonly ok: true; readonly upload: string } | { readonly ok: false; readonly reason: string }>;
+  ): Promise<{ readonly ok: true; readonly upload: string } | DaemonRefused>;
 }
 
 /** What the shared calls need: the daemon over loopback and the logger. */
@@ -194,9 +206,9 @@ export function refusal(rid: string, reason: Refusal['reason'], detail: string):
 }
 
 /**
- * A checked file posted to the daemon over loopback as the session's `user` (R81): the application's channel's space
- * within 30 s, then the file streamed from its start within 30 s and a second a whole megabyte. The daemon's id for it,
- * or its refusal; a failure of either call is logged and answered `failed`.
+ * A checked file posted to the daemon over loopback as the session's `user` (R81, R81a), streamed from its start within
+ * 30 s and a second a whole megabyte: the daemon keeps it until a message names it, whoever is on the channel. The
+ * daemon's id for it, or its refusal in words to act on; a failure of the call is logged and answered `failed`.
  */
 export async function postUpload(
   deps: UploadsDeps,
@@ -207,18 +219,16 @@ export async function postUpload(
 ): Promise<AppAnswer> {
   const channel = appChannel(head.app);
   try {
-    const space = await deps.control.space(channel, UPLOAD_CALL_MS);
-    if (!space.ok) return refusal(uid, 'failed', cut(space.reason));
     const posted = await deps.control.upload(
       channel,
       user,
       { name: head.name, size: head.size, sha256: head.sha256, bytes },
       uploadCallMs(head.size),
     );
-    if (!posted.ok) return refusal(uid, 'failed', cut(posted.reason));
+    if (!posted.ok) return refusal(uid, 'failed', cut(uploadRefusedWords(posted)));
     return { rid: uid, ok: true, upload: posted.upload, name: head.name };
   } catch (error) {
     deps.logger.error('cloud.app_upload_failed', { step: 'post', app: head.app, error });
-    return refusal(uid, 'failed', 'the server could not take the image');
+    return refusal(uid, 'failed', 'The server could not take the image. Its log says why.');
   }
 }

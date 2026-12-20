@@ -1,0 +1,6 @@
+{
+  "tools": [],
+  "scripted": true,
+  "eraseUser": true,
+  "includes": ["chat"]
+}

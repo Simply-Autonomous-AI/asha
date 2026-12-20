@@ -2,8 +2,9 @@
 // start's check of saved state (agent-persistence R2, R4, R9 (h)), each start failure's record and what it leaves
 // held, the meter's read at start (extension-modules R38), the control API's routes as compose.ts wires them
 // (definitions, demos, telemetry, the portal's stop, a channel's stop, the upload's secrets), the lifetime's stop
-// (idle-shutdown R1, R3), the stop's failure record, the stopping file that cannot be written, the listen, and the
-// production adapters `asha --server` is given.
+// (idle-shutdown R1, R3), the stop's failure record, the stopping file that cannot be written, the listen, the
+// production adapters `asha --server` is given, and the API registry's wiring to the daemon's own channels (a member
+// of an application's channel is a team that runs and a handle that serves; chat steps 7 and 8).
 
 import { Scheduler } from '../../src/daemon/resources/index.js';
 import { createHash } from 'node:crypto';
@@ -45,6 +46,7 @@ import { runCli } from '../../src/cli/commands.js';
 import { cliContext, serverSpawner, type CliAdapters } from '../../src/cli/process-context.js';
 import { VM_SIZE_SETS } from '../../src/daemon/container-runtime/vm.js';
 import { AgentStartFailed, AgentSupervisor } from '../../src/daemon/agents/index.js';
+import type { ApiCalls } from '../../src/daemon/apps/api-calls.js';
 import type { Channels } from '../../src/daemon/channel/index.js';
 import {
   ColimaRuntime,
@@ -131,7 +133,7 @@ const brewKeg = homebrewPythonKeg();
 /**
  * What compose.ts hands the adapters and services it builds, recorded by the mocks below: each is the real class or
  * function, called with the same props, so a daemon runs as ever. These props are the composition root's own decisions
- * (docs/plans/nonneural-3d-modeler.md R3, R7; the adapters' production configuration), compared whole by the tests that read them.
+ * (docs/plans/archive/nonneural-3d-modeler.md R3, R7; the adapters' production configuration), compared whole by the tests that read them.
  */
 const built = vi.hoisted(() => ({
   colima: [] as ConstructorParameters<typeof ColimaRuntime>[0][],
@@ -139,6 +141,8 @@ const built = vi.hoisted(() => ({
   huggingFace: [] as ConstructorParameters<typeof HuggingFaceModelStore>[0][],
   /** The engines each AgentSupervisor compose.ts made was given (model-builds R13). */
   supervisorEngines: [] as unknown[],
+  /** The redaction each AgentSupervisor compose.ts made was given (chat part 2, T7; R192). */
+  supervisorRedacted: [] as ((text: string) => string)[],
   /** The props of each LocalEngineStore compose.ts made (model-builds R11). */
   engineStores: [] as ConstructorParameters<typeof LocalEngineStore>[0][],
   python: [] as PythonServerProps[],
@@ -147,13 +151,31 @@ const built = vi.hoisted(() => ({
   moduleServices: [] as ModuleServicesProps[],
   /** The props of each Channels compose.ts made. */
   channels: [] as ConstructorParameters<typeof Channels>[0][],
+  /** Each Channels compose.ts made, the one its other parts read (chat step 8: the API registry's membership). */
+  channelsMade: [] as Channels[],
+  /** The props of each ApiCalls compose.ts made (chat step 8). */
+  apiCalls: [] as ConstructorParameters<typeof ApiCalls>[0][],
   /** Each renderEntitlements call's paths, and what it rendered. */
   entitlements: [] as { readonly paths: BundlePaths; readonly rendered: Promise<string> }[],
   /** The props of each ChannelFileSpaces compose.ts made (film-crew decision 63: its disk reading). */
   fileSpaces: [] as ConstructorParameters<typeof ChannelFileSpaces>[0][],
   /** The props of each DatasetStager compose.ts made (model-training-team R20: its dataset host). */
   datasetStagers: [] as ConstructorParameters<typeof DatasetStager>[0][],
+  /** Every 32-byte value `randomBytes` gave, as hex, in order: the credentials a daemon makes are among them (chat step 12a). */
+  randomValues: [] as string[],
 }));
+
+// `randomBytes` as ever, each 32-byte value it gives also recorded: a daemon's credentials are unknown to a test but for
+// these, and the one that the relay holds is found as the one the daemon accepts.
+vi.mock('node:crypto', async (original) => {
+  const actual = await original<typeof import('node:crypto')>();
+  const recording = ((size: number) => {
+    const bytes = actual.randomBytes(size);
+    if (size === 32) built.randomValues.push(bytes.toString('hex'));
+    return bytes;
+  }) as typeof actual.randomBytes;
+  return { ...actual, randomBytes: recording, default: { ...actual, randomBytes: recording } };
+});
 
 vi.mock('../../src/daemon/container-runtime/index.js', async (original) => {
   const actual = await original<typeof import('../../src/daemon/container-runtime/index.js')>();
@@ -191,6 +213,7 @@ vi.mock('../../src/daemon/agents/index.js', async (original) => {
     constructor(props: ConstructorParameters<typeof actual.AgentSupervisor>[0]) {
       super(props);
       built.supervisorEngines.push(props.engines);
+      built.supervisorRedacted.push(props.redacted);
     }
   }
   return { ...actual, AgentSupervisor: RecordedAgentSupervisor };
@@ -244,9 +267,21 @@ vi.mock('../../src/daemon/channel/index.js', async (original) => {
     constructor(props: ConstructorParameters<typeof actual.Channels>[0]) {
       super(props);
       built.channels.push(props);
+      built.channelsMade.push(this);
     }
   }
   return { ...actual, Channels: RecordedChannels };
+});
+
+vi.mock('../../src/daemon/apps/api-calls.js', async (original) => {
+  const actual = await original<typeof import('../../src/daemon/apps/api-calls.js')>();
+  class RecordedApiCalls extends actual.ApiCalls {
+    constructor(deps: ConstructorParameters<typeof actual.ApiCalls>[0]) {
+      super(deps);
+      built.apiCalls.push(deps);
+    }
+  }
+  return { ...actual, ApiCalls: RecordedApiCalls };
 });
 
 /**
@@ -425,7 +460,7 @@ async function setUp(options: StartOptions = {}) {
 
 /**
  * A started daemon over the fakes, and a control-API request carrying the credential its daemon.json holds — once
- * the boot's tree-module ensure has settled (docs/plans/boot-module-ensure.md): the start begins it unawaited, and it
+ * the boot's tree-module ensure has settled (docs/plans/archive/boot-module-ensure.md): the start begins it unawaited, and it
  * logs, installs and adopts the home's modules on its own; a test reads the log and the doubles after it, never
  * beside it (boot-module-ensure.test.ts covers the ensure in flight).
  */
@@ -929,6 +964,28 @@ describe("the meter's read at start (extension-modules R38)", () => {
   });
 });
 
+describe("the supervisor's redaction, as the composition root wires it (chat part 2, T7; R192)", () => {
+  it('takes out the credential, and a module secret stored after the start in every form it takes escaped, a number of digits alone too', async () => {
+    const { daemon, credential, paths } = await start();
+    try {
+      const redacted = present(built.supervisorRedacted[0], "the supervisor's redaction");
+      expect(redacted(`x ${credential} y`)).toBe('x [redacted] y');
+      // Stored after the start: read at the next call.
+      const quoted = 'pass"wo\\rd-clé';
+      await mkdir(paths.secretsDir, { recursive: true, mode: 0o700 });
+      await writePrivateFile(
+        join(paths.secretsDir, 'fixture_tool.json'),
+        `${JSON.stringify({ TOOL_KEY: quoted, TOOL_PIN: '73519046' })}\n`,
+      );
+      expect(redacted(`said ${quoted}`)).toBe('said [redacted]');
+      expect(redacted(`json ${JSON.stringify({ k: quoted })}`)).toBe('json {"k":"[redacted]"}');
+      expect(redacted('73519046')).toBe('[redacted]');
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
 describe('the start fails after daemon.lock is taken: logged, then released (AGENTS.md §2, §11)', () => {
   it('a meter file that cannot be read for any reason but its absence fails the start with daemon.meter_failed, daemon.lock released', async () => {
     const s = await setUp();
@@ -1018,6 +1075,45 @@ describe("the control API's routes, as the composition root wires them", () => {
       expect(logger.entries).toEqual([startedRecord(home, daemon.port)]);
       // Every double's record, nothing asked of them beyond what this test names.
       expect(doubles(runtime, modelServer, store)).toEqual(STARTED);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it('gives no cross-origin answer while no website origin is wired (chat part 2, T10, R193): from either stage a preflight, the proof, a trade and a keyed request are origin_forbidden with none of the headers, and the proof is no route', async () => {
+    const { daemon, api } = await start();
+    try {
+      const base = `http://127.0.0.1:${String(daemon.port)}`;
+      const ask = JSON.stringify({ proof: 'ab'.repeat(16), challenge: '5c'.repeat(32) });
+      const corsOf = (answer: Response): (string | number | null)[] => [
+        answer.status,
+        answer.headers.get('access-control-allow-origin'),
+        answer.headers.get('vary'),
+        answer.headers.get('access-control-allow-methods'),
+      ];
+      for (const origin of ['https://simplyautonomous.ai', 'https://test.simplyautonomous.ai']) {
+        const answers = await Promise.all([
+          fetch(`${base}${Routes.health}`, {
+            method: 'OPTIONS',
+            headers: { origin, 'access-control-request-method': 'GET' },
+          }),
+          fetch(`${base}${Routes.appsProof}`, {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: ask,
+          }),
+          fetch(`${base}${Routes.appsKey}`, {
+            method: 'POST',
+            headers: { origin, authorization: `Bearer ${'a'.repeat(64)}` },
+          }),
+          api(Routes.health, { headers: { origin } }),
+        ]);
+        expect(answers.map(corsOf)).toEqual(Array.from({ length: 4 }, () => [403, null, null, null]));
+      }
+      // With no Origin the proof is no route: no key is 401, the main key finds none.
+      const bare = await fetch(`${base}${Routes.appsProof}`, { method: 'POST', body: ask });
+      const keyed = await api(Routes.appsProof, { method: 'POST', body: ask });
+      expect([bare.status, keyed.status]).toEqual([401, 404]);
     } finally {
       await daemon.stop();
     }
@@ -1146,7 +1242,7 @@ describe("the control API's routes, as the composition root wires them", () => {
       // The space route makes the space ready as a launch would (prepareSpace), the memory rule among its checks.
       const space = await api(Routes.channelSpace, posting({ channel: 'main', recipe: 'greeter' }));
       // The fake VM's 64 GiB and tiny-model's 1 GiB, against the injected 8 GiB less the system's 4: the whole refusal.
-      const detail = `${join(root, 'recipes', 'greeter.json')}: the launch would hold 65 GiB resident (tiny-model 1 GiB, colima 64 GiB), over the machine's 8 GiB less the system's 4 GiB (docs/plans/nonneural-3d-modeler.md R11)`;
+      const detail = `${join(root, 'recipes', 'greeter.json')}: the launch would hold 65 GiB resident (tiny-model 1 GiB, colima 64 GiB), over the machine's 8 GiB less the system's 4 GiB (docs/plans/archive/nonneural-3d-modeler.md R11)`;
       expect(await eventsOf(space)).toEqual([{ type: 'error', reason: 'module_refused', detail }]);
       // Nothing started: after the start's sweeps the runtime was asked only to be running, for the VM's memory the rule
       // reads (host-pack-auto-install R15) — no readiness, image, volume or container — no model served or fetched; and
@@ -1182,20 +1278,6 @@ describe("the control API's routes, as the composition root wires them", () => {
       return { status: answer.status, body: (await answer.json()) as Record<string, unknown>, sha256 };
     };
     try {
-      const space = await api(Routes.channelSpace, posting({ channel: 'main', recipe: 'greeter' }));
-      expect(await eventsOf(space)).toEqual([
-        { type: 'phase', phase: 'container_runtime', detail: 'ready' },
-        { type: 'phase', phase: 'image', detail: 'asha-image-greeter-image built' },
-        {
-          type: 'space_ready',
-          channel: 'main',
-          bytes: 0,
-          entries: 0,
-          cloudAgents: [],
-          bounds: { bytes: 256_000_000, entries: 1_000, fileBytes: 25_000_000, returnMs: 20_000 },
-        },
-      ]);
-
       // The credential is refused from the start.
       const refused = await upload(credential);
       expect([refused.status, refused.body]).toEqual([
@@ -1205,14 +1287,11 @@ describe("the control API's routes, as the composition root wires them", () => {
       // The model server has made no key yet: the same 64 hex digits are no secret of asha's, and are taken.
       const taken = await upload(key);
       const id = String(taken.body['upload']);
-      const folder = /^\/channel\/(upload-[0-9a-f]{16})\/notes\.txt$/.exec(
-        String((taken.body['files'] as { path: string }[])[0]?.path),
-      )?.[1];
-      expect([taken.status, id, folder]).toEqual([200, expect.stringMatching(/^[0-9a-f]{32}$/), expect.any(String)]);
-      expect(taken.body).toEqual({
-        upload: id,
-        files: [{ name: 'notes.txt', path: `/channel/${String(folder)}/notes.txt`, size: 72, sha256: taken.sha256 }],
-      });
+      expect([taken.status, taken.body]).toEqual([
+        200,
+        { upload: id, files: [{ name: 'notes.txt', size: 72, sha256: taken.sha256 }] },
+      ]);
+      expect(id).toMatch(/^[0-9a-f]{32}$/);
       // Once it has made one, that key is refused.
       modelServer.key = key;
       const refusedKey = await upload(key);
@@ -1221,40 +1300,12 @@ describe("the control API's routes, as the composition root wires them", () => {
         { error: "notes.txt holds asha's model-server key", reason: 'holds_asha_secret' },
       ]);
 
-      // The space's writes: its empty archive, then one copy-in per upload, each into channel main's holder. Each refused
-      // one was cut before its secret's first byte (portal R8b: no byte of it passed on), never ended, and rolled back;
-      // the accepted one ended whole.
-      const holder = present(runtime.copyIns[0], "the space's archive").name;
-      expect(holder).toMatch(new RegExp(`^asha-${paths.homeId}-[0-9a-f]{8}-main-files$`));
-      expect(runtime.copyIns.map((c) => [c.name, c.endBlocks])).toEqual([
-        [holder, true],
-        [holder, false],
-        [holder, true],
-        [holder, false],
-      ]);
-      const secretIn = (bytes: Buffer) => [bytes.includes(credential), bytes.includes(key)];
-      expect(runtime.copyIns.map((c) => secretIn(c.bytes))).toEqual([
-        [false, false],
-        [false, false],
-        [false, true],
-        [false, false],
-      ]);
-      // What a refused copy-in passed of the file, after its folder's and its file's headers: a prefix of `notes: `.
-      const passed = [runtime.copyIns[1], runtime.copyIns[3]].map((c) =>
-        present(c, 'a refused copy-in').bytes.subarray(1024).toString(),
-      );
-      expect(passed.map((p) => 'notes: '.startsWith(p))).toEqual([true, true]);
-      // Each refused upload's own folder rolled back, in the space's volume, through greeter's image (the folder drawn at
-      // random: 16 hex); the accepted upload's folder kept.
-      const rolledBack = {
-        volume: holder.slice(0, -'-files'.length),
-        image: GREETER_IMAGE,
-        folder: expect.stringMatching(/^upload-[0-9a-f]{16}$/) as unknown,
-      };
-      expect(runtime.rollbacks).toEqual([rolledBack, rolledBack]);
-      expect(runtime.rollbacks.map((r) => r.folder)).not.toContain(folder);
-      // The whole log: the space made, then each refusal at error, naming the file and which secret, and its body's
-      // drain (the small body was read whole before the refusal: nothing left to drain); the accepted upload logs none.
+      // Nothing is left of a refused one; the accepted one waits whole on the host (applications R81a).
+      const kept = join(paths.uploadsDir, 'main');
+      expect(await readdir(kept)).toEqual([id]);
+      expect(await readFile(join(kept, id, '0'), 'utf8')).toBe(`notes: ${key}\n`);
+      // The whole log: each refusal at error, naming the file and which secret, and its body's drain (the small body was
+      // read whole before the refusal: nothing left to drain); the accepted upload's line names no file.
       const refusedRecord = (secret: string) => ({
         level: 'error',
         event: 'files.refused',
@@ -1272,48 +1323,14 @@ describe("the control API's routes, as the composition root wires them", () => {
       };
       expect(logger.entries).toEqual([
         startedRecord(home, daemon.port),
-        { level: 'info', event: 'files.space_created', fields: { channel: 'main', volume: rolledBack.volume } },
         refusedRecord('control credential'),
         drained,
+        { level: 'info', event: 'files.held', fields: { channel: 'main', files: 1, bytes: 72 } },
         refusedRecord('model-server key'),
         drained,
       ]);
-      // Every double's record, nothing asked of them beyond what this test names.
-      // The runtime's calls whole: the space made (its volume, label, holder, empty archive in and read back) and
-      // measured by listing it; then each upload measured under the space's lock, copied in, and a refused one rolled
-      // back.
-      const volume = rolledBack.volume;
-      const [firstRefused, secondRefused] = runtime.rollbacks.map((r) => r.folder);
-      const measure = `listSpace ${volume} "" 10000`;
-      const copy = (ends: boolean) => [
-        `copyIn ${holder}`,
-        `copyIn ${holder} input ended, end blocks ${ends ? 'present' : 'absent'}`,
-        `copyIn ${holder} exit 0`,
-      ];
-      expect(doubles(runtime, modelServer, store)).toEqual({
-        ...STARTED,
-        calls: [
-          'reclaim',
-          'pruneImages',
-          // The memory rule's VM read, colima ensured running first (host-pack-auto-install R15).
-          'ensureRunning',
-          `ensureReady ${String(daemon.port)}`,
-          `createVolume ${volume}`,
-          `volumeLabel ${volume} asha.space`,
-          `createHolder ${holder} ${rolledBack.image} ${volume}`,
-          ...copy(true),
-          `copyOut ${holder} /channel`,
-          measure,
-          measure,
-          ...copy(false),
-          `rollback ${volume} ${String(firstRefused)}`,
-          measure,
-          ...copy(true),
-          measure,
-          ...copy(false),
-          `rollback ${volume} ${String(secondRefused)}`,
-        ],
-      });
+      // Every double's record: nothing is asked of any of them, the runtime and its VM among them, for an upload.
+      expect(doubles(runtime, modelServer, store)).toEqual(STARTED);
     } finally {
       await daemon.stop();
     }
@@ -2151,7 +2168,7 @@ describe("compose's callbacks into the supervisor", () => {
     }
   });
 
-  // docs/plans/coding-team.md R8 (A8): the composition root gives the supervisor the team's workspace volumes, named by
+  // docs/plans/archive/coding-team.md R8 (A8): the composition root gives the supervisor the team's workspace volumes, named by
   // the home and a run of 16 random hex, so a team that declares a workspace launches with its volume at /repo.
   it("gives the supervisor the workspace volumes: a team declaring a workspace launches with its home's volume at /repo (coding-team R8, workspace)", async () => {
     const root = await fixtureRoot();
@@ -2206,6 +2223,130 @@ describe("compose's callbacks into the supervisor", () => {
         if (!(error instanceof DOMException) || error.name !== 'AbortError') throw error;
       });
       await daemon.stop();
+    }
+  });
+});
+
+describe("compose's wiring of the API registry to the daemon's channels (chat steps 7 and 8, R35)", () => {
+  it("tells whether an application's team runs, and which handles of its API member serve, from the channels the daemon made: a member of `app-chat` is both, and none after it left", async () => {
+    const { daemon } = await start();
+    try {
+      expect(built.apiCalls).toHaveLength(1);
+      expect(built.channelsMade).toHaveLength(1);
+      const deps = present(built.apiCalls[0], "the API registry's deps");
+      const channel = present(built.channelsMade[0], 'the channels').get('app-chat');
+      const member = { deliver: () => undefined, deliveryTimeoutMs: 60_000 };
+      expect([deps.teamRuns('chat'), deps.memberHandles('chat', 'chat')]).toEqual([false, []]);
+      const handle = channel.join('chat', member);
+      // Online, and suspended for its restart: a member of the channel in both.
+      expect([deps.teamRuns('chat'), deps.memberHandles('chat', 'chat')]).toEqual([true, [handle]]);
+      channel.suspend(handle);
+      expect([deps.teamRuns('chat'), deps.memberHandles('chat', 'chat')]).toEqual([true, [handle]]);
+      // Another application's channel and another member are not this one's.
+      expect([
+        deps.teamRuns('other'),
+        deps.memberHandles('chat', 'critic'),
+        deps.memberHandles('other', 'chat'),
+      ]).toEqual([false, [], []]);
+      channel.leave(handle, 'the team stopped');
+      expect([deps.teamRuns('chat'), deps.memberHandles('chat', 'chat')]).toEqual([false, []]);
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe("the relay's credential (docs/plans/chat.md, design 5.5, R4; chat step 12a's seam for two people)", () => {
+  // The relay's credential is the one caller that may name a person other than this Mac's login, and the daemon makes it
+  // fresh at every start and writes it nowhere, so a test of the composed daemon that wants a second person (two people
+  // who never see each other's data) has no way to speak as the relay: its dependencies may give one, and production's
+  // give none.
+  const RELAY = 'r'.repeat(64);
+
+  async function statusOf(daemon: { readonly port: number }, credential: string): Promise<number> {
+    const answer = await fetch(`http://127.0.0.1:${String(daemon.port)}${Routes.apps}`, {
+      headers: { authorization: `Bearer ${credential}` },
+    });
+    await answer.arrayBuffer();
+    return answer.status;
+  }
+
+  it("a credential the dependencies give is the relay's: it reaches the control routes, and a start that is given none makes its own, which is not that one", async () => {
+    const given = await setUp();
+    const own = await setUp();
+    try {
+      for (const s of [given, own]) {
+        await mkdir(s.home, { recursive: true, mode: 0o700 });
+        await agreeToLicences(s.home, s.root);
+      }
+      const withOne = await startDaemon({
+        ...given.props,
+        dependencies: { ...given.props.dependencies, relayCredential: RELAY },
+      });
+      const withNone = await startDaemon(own.props);
+      try {
+        await Promise.all([withOne.bootEnsured, withNone.bootEnsured]);
+        expect([await statusOf(withOne, RELAY), await statusOf(withOne, 'x'.repeat(64))]).toEqual([200, 401]);
+        expect(await statusOf(withNone, RELAY)).toBe(401);
+      } finally {
+        await Promise.all([withOne.stop(), withNone.stop()]);
+      }
+    } finally {
+      await Promise.all([
+        rm(given.home, { recursive: true, force: true }),
+        rm(own.home, { recursive: true, force: true }),
+      ]);
+    }
+  });
+
+  it("a start that is given none makes the relay's credential of its own from 32 random bytes, each start's different, and no other start's is taken", async () => {
+    const first = await setUp();
+    const second = await setUp();
+    try {
+      for (const s of [first, second]) {
+        await mkdir(s.home, { recursive: true, mode: 0o700 });
+        await agreeToLicences(s.home, s.root);
+      }
+      const from = built.randomValues.length;
+      const daemons = [await startDaemon(first.props), await startDaemon(second.props)];
+      try {
+        await Promise.all(daemons.map((daemon) => daemon.bootEnsured));
+        const made = built.randomValues.slice(from);
+        // Each daemon takes the credential of its control file and one more of the values made: the relay's.
+        const relays: string[] = [];
+        for (const [daemon, s] of [
+          [daemons[0], first],
+          [daemons[1], second],
+        ] as const) {
+          const control = (JSON.parse(await readFile(s.paths.daemonFile, 'utf8')) as { credential: string }).credential;
+          const accepted: string[] = [];
+          for (const value of made)
+            if ((await statusOf(present(daemon, 'a started daemon'), value)) === 200) accepted.push(value);
+          expect(accepted.filter((value) => value !== control)).toHaveLength(1);
+          relays.push(...accepted.filter((value) => value !== control));
+        }
+        const [one, other] = relays;
+        expect(one).not.toBe(other);
+        // The first one's relay is none of the second's: a credential is of its start alone.
+        expect(await statusOf(present(daemons[1], 'a started daemon'), present(one, 'the first relay'))).toBe(401);
+      } finally {
+        await Promise.all(daemons.map((daemon) => daemon.stop()));
+      }
+    } finally {
+      await Promise.all([
+        rm(first.home, { recursive: true, force: true }),
+        rm(second.home, { recursive: true, force: true }),
+      ]);
+    }
+  });
+
+  it("productionDependencies gives none: the relay's credential is made fresh at each start and written nowhere", async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asha-start-'));
+    try {
+      const deps = productionDependencies(harnessPaths({ ASHA_HOME: home }), new RecordingLogger());
+      expect(['relayCredential' in deps, deps.relayCredential]).toEqual([false, undefined]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
   });
 });
@@ -2513,7 +2654,7 @@ describe("the stop's failure (portal R14)", () => {
   });
 });
 
-describe('the disk reading (docs/plans/film-crew.md decision 63): composed only where a composition root gives one', () => {
+describe('the disk reading (docs/plans/archive/film-crew.md decision 63): composed only where a composition root gives one', () => {
   it('startDaemon hands the channel file spaces the dependencies’ diskReading, and none when they give none', async () => {
     const asked: unknown[] = [];
     const reading: DiskReading = (request) => {
@@ -2552,6 +2693,27 @@ describe('the disk reading (docs/plans/film-crew.md decision 63): composed only 
       expect(['diskReading' in deps, deps.diskReading]).toEqual([false, undefined]);
     } finally {
       await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a daemon launchd started (docs/plans/archive/persistent-macos.md R5, R11)', () => {
+  it('says what started it in daemon.started and in its health', async () => {
+    const s = await setUp();
+    const startedBy = 'launchd:ai.simplyautonomous.asha.0a1b2c3d';
+    const daemon = await startDaemon({ ...s.props, startedBy });
+    try {
+      const { credential } = JSON.parse(await readFile(s.paths.daemonFile, 'utf8')) as { credential: string };
+      const health = await fetch(`http://127.0.0.1:${String(daemon.port)}/v1/health`, {
+        headers: { authorization: `Bearer ${credential}` },
+      });
+      expect(((await health.json()) as { supervisor?: string }).supervisor).toBe(startedBy);
+      const started = startedRecord(s.home, daemon.port);
+      expect(s.logger.entries.filter((entry) => entry.event === 'daemon.started')).toEqual([
+        { ...started, fields: { ...started.fields, supervisor: startedBy } },
+      ]);
+    } finally {
+      await daemon.stop();
     }
   });
 });

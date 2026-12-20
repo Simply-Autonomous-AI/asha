@@ -1,7 +1,7 @@
 {
   "id": "stage",
   "image": "suite-app-stage",
-  "description": "TEST-ONLY. The stage stub's scripted member (the web plan stage-e2e.md, R12): on each message it writes stage.txt and stage.png into the channel, posts five outputs in order, replies with the two files (the harness tool reply_with_files, which the recipe selects), then starts the pack's ok and fail jobs and replies with how each ended, as its image's script does; no model call, and it names no model, so its launch fetches and serves none (the web plan stage-e2e.md, G3). messageTimeoutMs 4,565,000, the jobs suite runner's figure: above its two job waits of 60,000 ms each, which the SDK bounds at 75,000.",
+  "description": "TEST-ONLY. The stage stub's scripted member (the web plan stage-e2e.md, R12): on a message carrying a PNG or JPEG it first starts the pack's edit job on that picture, collects edited.png and replies with it, the reply reading `Read as: an edit of your upload <name>.` (S13); then, on every message, it writes stage.txt and stage.png into the channel, posts five outputs in order, replies with the two files (the harness tool reply_with_files, which the recipe selects), then starts the pack's ok and fail jobs and replies with how each ended, as its image's script does; no model call, and it names no model, so its launch fetches and serves none (the web plan stage-e2e.md, G3). messageTimeoutMs 4,565,000, the jobs suite runner's figure: above its longest turn, an edit's five waits and its collect (the SDK bounds each wait at 75,000 ms and a collect at 615,000) and then its two job waits, about 1,500,000 ms at most.",
   "prompt": "you run the stage stub's turn exactly as your image's script does — no model call.",
   "startupTimeoutMs": 60000,
   "messageTimeoutMs": 4565000,
@@ -13,6 +13,7 @@
   ],
   "modules": [
     "suite_app_stage/ok",
-    "suite_app_stage/fail"
+    "suite_app_stage/fail",
+    "suite_app_stage/edit"
   ]
 }

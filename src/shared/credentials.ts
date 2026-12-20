@@ -1,4 +1,4 @@
-// The credential deny list (docs/plans/extension-modules.md R32): the one exported constant, used by agent-files R2
+// The credential deny list (docs/plans/archive/extension-modules.md R32): the one exported constant, used by agent-files R2
 // for attachments and, once extension-modules is built, by its command plugins' paths. Created by agent-files'
 // build (2026-09-30), since that plan was built first: R32's list as R32 states it, plus the one entry agent-files R2
 // adds, `Library/Application Support/Microsoft Edge` (a cross-plan amendment to R32, made in this change).

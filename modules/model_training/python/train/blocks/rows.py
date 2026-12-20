@@ -1,4 +1,4 @@
-# The training rows `import-rows`, `export-rows` and `review-data` read and write (docs/plans/model-training-team.md R13,
+# The training rows `import-rows`, `export-rows` and `review-data` read and write (docs/plans/archive/model-training-team.md R13,
 # R14, R36; its build notes "The blocks" and "The vocabulary of a change"): one row of the Pico V3 form a line of
 # `rows.jsonl`, `{id, systemPrompt?, messages, tools, target: {content, stopReason}, meta?}`, messages and target in
 # content blocks (`text`, `toolUse`, `toolResult`). A row is named by its position among the file's lines that are not

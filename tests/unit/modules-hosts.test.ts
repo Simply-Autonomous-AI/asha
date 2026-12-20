@@ -1,4 +1,4 @@
-// docs/plans/coding-team.md R35 (A33's manifest half): a TeamPack's manifest may list in `hosts` names from a closed
+// docs/plans/archive/coding-team.md R35 (A33's manifest half): a TeamPack's manifest may list in `hosts` names from a closed
 // set the harness holds, the three package registries, which the module install's summary prints as it prints a
 // module's hosts. Any other name is still refused at load, and a pack that lists none reaches no network.
 import { createHash } from 'node:crypto';
@@ -51,7 +51,7 @@ describe("a TeamPack's registry hosts (coding-team R35, A33)", () => {
       new ManifestInvalid(
         'coding_test',
         'hosts',
-        `${named} is not a package registry a team pack may list: registry.npmjs.org, pypi.org, files.pythonhosted.org (docs/plans/coding-team.md R35)`,
+        `${named} is not a package registry a team pack may list: registry.npmjs.org, pypi.org, files.pythonhosted.org (docs/plans/archive/coding-team.md R35)`,
       ),
     );
   });

@@ -8,11 +8,11 @@
 // the answer for a file it does not know, `unknown`); or announces a file stored `{k, form: 'stored', message, file,
 // id, sha256, thumb}` or not `{k, form: 'refused', message, file, why}`.
 //
-// A picture read to the website (docs/plans/applications.md, Version 1.1, R92) adds a form of each, read and checked in
+// A picture read to the website (docs/plans/archive/applications.md, Version 1.1, R92) adds a form of each, read and checked in
 // app-reads.ts: `file_req` `{k, id, form: 'read', app, sha256}` (or `cancel: true`), and `file_info` `{k, id, form:
 // 'read', size, parts}` and `{k, id, form: 'part', seq, data}`.
 //
-// The owner's Delete and Rename (docs/plans/files-delete-rename.md R9): `file_req` `{k, id, form: 'delete', rid}` and
+// The owner's Delete and Rename (docs/plans/archive/files-delete-rename.md R9): `file_req` `{k, id, form: 'delete', rid}` and
 // `{k, id, form: 'rename', rid, name}`, answered `{k, id, form: 'delete', stored}` and `{k, id, form: 'rename', name}`,
 // or refused, a name the uploader does not accept as `invalid`. Only `name`'s length is checked here: R12's rule is
 // the uploader's, so a bad name is answered, not dropped.

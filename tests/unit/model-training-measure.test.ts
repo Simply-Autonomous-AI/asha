@@ -1,4 +1,4 @@
-// The model training pack's `measure` block's refusals before it loads a model (docs/plans/model-training-team.md R10,
+// The model training pack's `measure` block's refusals before it loads a model (docs/plans/archive/model-training-team.md R10,
 // R16): a profile with no stop string, a set that is not a loop-gate set, a position of no group, with no request or
 // with no answer its group needs, both an adapter and a fused model, an adapter job with no adapter, and a base folder
 // with no chat template — each refused naming the position and never an id, under the host's Python. The readings

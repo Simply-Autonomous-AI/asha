@@ -62,7 +62,7 @@ export interface ImageSpec {
    */
   readonly labels: Readonly<Record<string, string>>;
   /**
-   * Build arguments (`--build-arg NAME=value`, docs/plans/extension-modules.md R28's ASHA_ARCHIVE): each one's name and
+   * Build arguments (`--build-arg NAME=value`, docs/plans/archive/extension-modules.md R28's ASHA_ARCHIVE): each one's name and
    * value are in `sourceDigest` (R28, E3), so a changed argument is a new tag and a build. Absent: none.
    */
   readonly buildArgs?: Readonly<Record<string, string>>;
@@ -180,7 +180,7 @@ export interface ContainerSpec {
    */
   readonly channelVolume: string;
   /**
-   * The team's spaces this member is in (docs/plans/model-training-team.md R29), each `-v <volume>:/spaces/<name>` after
+   * The team's spaces this member is in (docs/plans/archive/model-training-team.md R29), each `-v <volume>:/spaces/<name>` after
    * the channel's: with it and the team's workspace (below), the only mounts a container gets. Absent or [] for a member
    * in none.
    */
@@ -192,13 +192,13 @@ export interface ContainerSpec {
    */
   readonly folder?: { readonly memoryGiB: number; readonly cpus: number };
   /**
-   * The team's workspace (docs/plans/coding-team.md R8, R9): the launch's workspace volume, mounted at `path` after the
+   * The team's workspace (docs/plans/archive/coding-team.md R8, R9): the launch's workspace volume, mounted at `path` after the
    * channel's and the spaces', `:ro` for a read-only member, so that the mount, not the member's prompt, keeps it from
    * changing the tree. Absent for a member of a team with none, and for every agent launched alone.
    */
   readonly workspace?: { readonly volume: string; readonly path: '/repo'; readonly readOnly: boolean };
   /**
-   * A workspace team's director, its one folder member (docs/plans/coding-team.md R4): its container runs as uid 0 with
+   * A workspace team's director, its one folder member (docs/plans/archive/coding-team.md R4): its container runs as uid 0 with
    * SETUID, SETGID, DAC_OVERRIDE and CHOWN alone, no new privileges, an init, at most 1,024 processes, two CPUs and
    * 4 GiB with swap equal to it, and mounts the channel and its team's workspace read-write and nothing else. It needs
    * that workspace, read-write, and takes no `folder` limits. Absent for every other agent.
@@ -262,7 +262,7 @@ export interface EmptySpaceSpec {
 }
 
 /**
- * One page of a space's listing (docs/plans/film-crew.md R32b): the entries after the name `after` ('' for the first
+ * One page of a space's listing (docs/plans/archive/film-crew.md R32b): the entries after the name `after` ('' for the first
  * page), at most `page` of them, listed by a one-shot of the holder's image on the space's volume.
  */
 export interface ListSpaceSpec {
@@ -300,7 +300,7 @@ export interface Reclaimed {
 /** A reclaim that found nothing to remove: colima not installed, or its profile not running. */
 const NOTHING_RECLAIMED: Reclaimed = { rules: 0, containers: 0, network: false, volumes: 0, networks: 0 };
 
-/** A network the module host creates (docs/plans/extension-modules.md R5, R6), carrying the home's label. */
+/** A network the module host creates (docs/plans/archive/extension-modules.md R5, R6), carrying the home's label. */
 export interface NetworkSpec {
   readonly name: string;
   /** `--internal`: no route out of it — a module's network, whose one other member is the egress proxy (R6 (a)). */
@@ -358,7 +358,7 @@ export interface PluginSpec {
   readonly labels: Readonly<Record<string, string>>;
   /**
    * The memory and CPU the container is bounded by, instead of a module plugin's 1 GiB and one CPU
-   * (docs/plans/nonneural-3d-modeler.md R6: the environment's declared `limits`).
+   * (docs/plans/archive/nonneural-3d-modeler.md R6: the environment's declared `limits`).
    */
   readonly limits?: { readonly memoryGiB: number; readonly cpus: number };
   /** The `--user` the container runs as (3d-modeler R5: a pack environment's container runs as 1000:1000). */
@@ -423,7 +423,7 @@ export interface ContainerRuntime {
    */
   ensureImage(spec: ImageSpec): Promise<EnsuredImage>;
   /**
-   * Whether the image `<repository>:<digest hex>` exists (docs/plans/nonneural-3d-modeler.md R2 (c)): an install asks this
+   * Whether the image `<repository>:<digest hex>` exists (docs/plans/archive/nonneural-3d-modeler.md R2 (c)): an install asks this
    * before it downloads an environment's wheels, so the gate's install downloads and builds nothing when colima
    * holds the tag. One bounded `docker image inspect`, never a build.
    */
@@ -477,7 +477,7 @@ export interface ContainerRuntime {
   /** A one-shot container (agent-persistence R16): see OneShotSpec. */
   oneShot(spec: OneShotSpec): OneShot;
   /**
-   * One stage of a coding team's install (docs/plans/coding-team.md R36): its container created from `spec`, `input`'s
+   * One stage of a coding team's install (docs/plans/archive/coding-team.md R36): its container created from `spec`, `input`'s
    * tar copied in (`docker cp -a`) before it starts, run attached within `timeoutMs` with its stdout and stderr kept
    * in one capture of at most `maxOutputBytes`, and removed on every path. A failed create or copy throws.
    */
@@ -542,13 +542,13 @@ export interface ContainerRuntime {
    */
   emptySpace(spec: EmptySpaceSpec, signal?: AbortSignal): Promise<DockerOutcome>;
   /**
-   * Lists one page of a space's entries as root (docs/plans/film-crew.md R32b): a one-shot like the emptying's, running
+   * Lists one page of a space's entries as root (docs/plans/archive/film-crew.md R32b): a one-shot like the emptying's, running
    * the one fixed script LIST_SPACE_SCRIPT as `node -e <script> -- /channel <after> <page>`, its standard output
    * captured up to LIST_CAPTURE_BYTES. It reads metadata only, never a file's content; `signal` aborting kills its client.
    */
   listSpace(spec: ListSpaceSpec, signal?: AbortSignal): Promise<ListSpaceRun>;
 
-  // Extension modules (docs/plans/extension-modules.md R5, R6, R28, R30, R34). Each call is bounded by DOCKER_TIMEOUT_MS
+  // Extension modules (docs/plans/archive/extension-modules.md R5, R6, R28, R30, R34). Each call is bounded by DOCKER_TIMEOUT_MS
   // or SSH_TIMEOUT_MS unless it says otherwise.
   /** Installs and starts the runtime if needed, confining nothing: what an install needs (R28). */
   ensureRunning(): Promise<RuntimeReadiness>;
@@ -614,7 +614,7 @@ export class VmReportUnread extends Error {
 }
 
 /** How to recover when this daemon's network changed or vanished while it ran (completion review F5). */
-const RECREATE_HINT = 'asha --stop, then any command, starts a daemon that recreates it';
+const RECREATE_HINT = 'asha --stop, then asha --start, starts a daemon that recreates it';
 
 /**
  * A docker command passed its bound: names the command (`docker network create`) and, for a call on one container,
@@ -2972,7 +2972,7 @@ export class ColimaRuntime implements ContainerRuntime {
     return {
       create: async (signal) => {
         // The program reaches out only through the egress proxy (R6 (b)), whatever its manifest says — except a
-        // pack environment's container, which is on no network at all (docs/plans/nonneural-3d-modeler.md R5: no module
+        // pack environment's container, which is on no network at all (docs/plans/archive/nonneural-3d-modeler.md R5: no module
         // network, no proxy), so the proxy's variables would name a server it must never reach.
         const envArgs = [
           ...containerEnvArgs(spec.env),
@@ -3231,7 +3231,7 @@ function folderLimits(folder: { readonly memoryGiB: number; readonly cpus: numbe
 }
 
 /**
- * A workspace team's director's container (docs/plans/coding-team.md R4): root, so it can run its git as root and its
+ * A workspace team's director's container (docs/plans/archive/coding-team.md R4): root, so it can run its git as root and its
  * commands of record as uid 1001, with coding-agent R9's three capabilities and CHOWN for `chown -R 1001:1001 /repo`;
  * 1,024 processes, of which its commands of record take at most 512 (R13); two CPUs and 4 GiB, swap equal to it.
  */
@@ -3249,15 +3249,15 @@ const DIRECTOR_LIMITS = [
 function refuseDirectorSpec(spec: ContainerSpec): void {
   if (spec.workspace === undefined || spec.workspace.readOnly)
     throw new Error(
-      `${spec.name}: a director's container needs its team's workspace, read-write (docs/plans/coding-team.md R4)`,
+      `${spec.name}: a director's container needs its team's workspace, read-write (docs/plans/archive/coding-team.md R4)`,
     );
   if (spec.folder !== undefined)
     throw new Error(
-      `${spec.name}: a director's container takes R4's limits, never a task's (docs/plans/coding-team.md R4)`,
+      `${spec.name}: a director's container takes R4's limits, never a task's (docs/plans/archive/coding-team.md R4)`,
     );
   if ((spec.spaces ?? []).length > 0)
     throw new Error(
-      `${spec.name}: a director's container mounts the channel and the workspace and nothing else, never a space (docs/plans/coding-team.md R4)`,
+      `${spec.name}: a director's container mounts the channel and the workspace and nothing else, never a space (docs/plans/archive/coding-team.md R4)`,
     );
 }
 
@@ -3272,12 +3272,12 @@ function refuseStageSpec(spec: InstallContainerSpec): void {
   const exact = isDeepStrictEqual(spec.limits, INSTALL_LIMITS) && spec.user === INSTALL_USER;
   if (!exact)
     throw new ContainerRuntimeError(
-      `${spec.name}: an install stage's container takes R36's limits exactly (docs/plans/coding-team.md R36)`,
+      `${spec.name}: an install stage's container takes R36's limits exactly (docs/plans/archive/coding-team.md R36)`,
     );
   const foreign = Object.keys(spec.env).filter((name) => !STAGE_VARIABLES.has(name));
   if (foreign.length > 0)
     throw new ContainerRuntimeError(
-      `${spec.name}: an install stage's environment holds PATH, HOME and the proxy alone, never ${foreign.join(', ')} (docs/plans/coding-team.md R36)`,
+      `${spec.name}: an install stage's environment holds PATH, HOME and the proxy alone, never ${foreign.join(', ')} (docs/plans/archive/coding-team.md R36)`,
     );
 }
 
@@ -3313,7 +3313,7 @@ function stageCreateArgs(spec: InstallContainerSpec, homeId: string): string[] {
 /** {@link CONTAINER_LIMITS} with a module container's one CPU. */
 const MODULE_LIMITS = [...CONTAINER_LIMITS, '--cpus', '1'] as const;
 
-/** The colima VM's memory and CPU count (docs/plans/nonneural-3d-modeler.md R6: what a pack environment's limits must fit). */
+/** The colima VM's memory and CPU count (docs/plans/archive/nonneural-3d-modeler.md R6: what a pack environment's limits must fit). */
 export interface VmResources {
   readonly memoryGiB: number;
   readonly cpus: number;
@@ -3401,7 +3401,7 @@ export function freshVmAllocations(
 }
 
 /**
- * The VM's resources as the daemon and the CLI's install read them (docs/plans/host-pack-auto-install.md R15): the
+ * The VM's resources as the daemon and the CLI's install read them (docs/plans/archive/host-pack-auto-install.md R15): the
  * runtime ensured running first, through its own `ensureRunning` — the call the adapter serializes a launch's
  * `ensureReady` with, so an install and a launch at the same time start colima once — and only then `read`. The first
  * read that succeeds is kept and shared by every asker, one in flight included; one that fails, its start's failure

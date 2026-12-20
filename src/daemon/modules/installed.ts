@@ -1,4 +1,4 @@
-// Loading the installed modules at the daemon's start (docs/plans/extension-modules.md R2, R3, R18a, R38): only
+// Loading the installed modules at the daemon's start (docs/plans/archive/extension-modules.md R2, R3, R18a, R38): only
 // manifests are read, never a module's code. With no ASHA_HOME/modules/, nothing more is read, refused or created. An
 // entry whose name begins with `.` — an install's `.staging-*`, an upgrade's `.replaced-*` — is never loaded; a
 // `.replaced-<id>-*` with no `<id>/` beside it is logged at error, `module.upgrade_interrupted`, naming the repair. A
@@ -26,7 +26,7 @@ export const APPROVED_CAP_TOTAL_USD = 50;
 export class CapsOverApproval extends Error {
   constructor(readonly total: number) {
     super(
-      `the installed metered modules' approved caps (cost.approved.capUsd) sum to ${String(total)} USD a month, over the ${String(APPROVED_CAP_TOTAL_USD)} the owner approved for them (docs/plans/extension-modules.md R18a)`,
+      `the installed metered modules' approved caps (cost.approved.capUsd) sum to ${String(total)} USD a month, over the ${String(APPROVED_CAP_TOTAL_USD)} the owner approved for them (docs/plans/archive/extension-modules.md R18a)`,
     );
     this.name = 'CapsOverApproval';
   }

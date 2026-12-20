@@ -1,4 +1,4 @@
-// The Image Generation page's board and words, from the reducer's model alone (docs/plans/applications.md,
+// The Image Generation page's board and words, from the reducer's model alone (docs/plans/archive/applications.md,
 // Version 1, "The page", R71 and R72; A50's board half), over the fixture generation of the team since image-generation
 // R37, whose artist draws (tests/fixtures/apps/generation-artist.ts).
 
@@ -267,6 +267,30 @@ describe('boardOf (R71)', () => {
       [['working', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'revise'], '3 of 5 steps done, now Write'],
       [['done', 0, 0, null], ['done', 0, 0, null], ['working', 0, 0, null], '3 of 5 steps done, now Review'],
       [['done', 0, 0, null], ['done', 0, 0, null], ['done', 0, 0, 'accept'], '5 of 5 steps done'],
+    ]);
+  });
+
+  it('a writer asked again is the same step in work again: Write alone, done at its second answer (docs/plans/archive/image-team-decides.md R10)', () => {
+    const answer = UNTIL_MID_GENERATE.findIndex((e) => e.type === 'message' && e.id === 'm-0005');
+    const asked = UNTIL_MID_GENERATE.find((e) => e.type === 'message' && e.id === 'm-0004');
+    const answered = UNTIL_MID_GENERATE[answer];
+    if (asked?.type !== 'message' || answered?.type !== 'message') throw new Error('the fixture has no writer consult');
+    const unusable = { ...answered, text: 'A blue ceramic mug on a table.' };
+    const again = {
+      ...asked,
+      id: 'm-0005a',
+      text: 'caption\nAsked again: it gives no shape line\nThe message: a blue mug',
+    };
+    const upTo = [...UNTIL_MID_GENERATE.slice(0, answer), unusable];
+    const write = (events: readonly RunEvent[]): unknown => {
+      const columns = boardOf(modelOf(events));
+      const own = columns.find((c) => c.stage.id === 'write');
+      return [own?.done, own?.cards.map((k) => [k.state, k.member]), progressLabel(progressOf(columns))];
+    };
+    expect([write(upTo), write([...upTo, again]), write([...upTo, again, { ...answered, id: 'm-0005b' }])]).toEqual([
+      [1, [['done', 'writer']], '2 of 5 steps done, now Draw'],
+      [0, [['working', 'writer']], '1 of 5 steps done, now Write'],
+      [1, [['done', 'writer']], '2 of 5 steps done, now Draw'],
     ]);
   });
 

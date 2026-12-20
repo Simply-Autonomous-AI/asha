@@ -1,4 +1,4 @@
-// The `score` block of the model training pack's `train` environment (docs/plans/model-training-team.md R30, R34, R37;
+// The `score` block of the model training pack's `train` environment (docs/plans/archive/model-training-team.md R30, R34, R37;
 // A37's unit half, the scorer's half; A33's block): the transcripts the director collected tied to the frozen set they
 // answer, each reply read by the base's profile with no model, and the kind's numbers. Run by the host's Python 3.14 as
 // the daemon runs a job (tests/helpers/model-training-block-run.ts). The request digests of a written set are the
@@ -6,7 +6,8 @@
 // Every answer is compared whole; an item is named by its position in a failure and a result, never by its id.
 
 import { createHash } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -97,6 +98,8 @@ interface Given {
   readonly drop?: readonly string[];
   /** More files under the job's in/. */
   readonly files?: Record<string, string | Uint8Array>;
+  /** Files under the job's in/ of this many bytes, none of them written (a sparse file). */
+  readonly sparse?: Record<string, number>;
   readonly links?: Record<string, string>;
 }
 
@@ -123,6 +126,7 @@ async function score(g: Given): Promise<BlockRan> {
   return runBlock('score', {
     files,
     ...(g.links === undefined ? {} : { links: g.links }),
+    ...(g.sparse === undefined ? {} : { sparse: g.sparse }),
     pack: g.pack ?? PACK,
     args: (at) => g.args?.(at) ?? { base: MINISTRAL_ID, set: at('set'), transcripts: at('transcripts.jsonl') },
   });
@@ -486,10 +490,22 @@ describe('score: what ties the transcripts to the set (R34)', () => {
   });
 
   it('takes transcripts of 268,435,456 bytes and refuses one of a byte more', async () => {
-    const pad = (n: number): string => `${lines(ok())}${' '.repeat(n - lines(ok()).length)}`;
-    const at = await score({ kind: 'behaviour', items: ITEMS, lines: pad(BYTES_AT) });
+    // At the bound the block reads, decodes and scores the file, so it is the lines and then blank padding, written in
+    // full, as one buffer and not as the text of it. One byte more is refused from its size alone, before a byte is read
+    // (score.py, _read_transcripts), so that file is a sparse one: its size is the whole of what the block looks at.
+    const head = Buffer.from(lines(ok()));
+    const full = Buffer.alloc(BYTES_AT, ' ');
+    head.copy(full);
+    const at = await score({ kind: 'behaviour', items: ITEMS, lines: full });
+    expect((await stat(join(at.dir, 'in', 'transcripts.jsonl'))).size).toBe(BYTES_AT);
     expect(at.stderr).toEqual([]);
-    const over = await score({ kind: 'behaviour', items: ITEMS, lines: pad(BYTES_AT + 1) });
+    const over = await score({
+      kind: 'behaviour',
+      items: ITEMS,
+      lines: '',
+      drop: ['transcripts.jsonl'],
+      sparse: { 'transcripts.jsonl': BYTES_AT + 1 },
+    });
     expect(failed(over)).toEqual([
       1,
       [`score: the transcripts are ${String(BYTES_AT + 1)} bytes, over the ${String(BYTES_AT)} a measurement's may be`],

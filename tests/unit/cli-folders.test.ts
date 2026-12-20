@@ -30,7 +30,7 @@ const FIXTURE = join(import.meta.dirname, '..', 'fixtures', 'ladders');
 const SET_USAGE = 'usage: asha --set-folder recipe=<id>|team=<id> path=<path>\n';
 const UNSET_USAGE = 'usage: asha --unset-folder recipe=<id>|team=<id>\n';
 /** A pid the test's liveness probe calls live: another writer holding folders.json's lock. */
-const LIVE_WRITER = 424_242;
+const LIVE_WRITER = 99_998;
 /**
  * The lock case's timeout: its clock is fake, but each of its 401 tries at the lock is real file work (a pid file
  * written, linked, read and removed: pid-lock.ts), so its time is the disk's and the CPU's. 575 ms alone; under load

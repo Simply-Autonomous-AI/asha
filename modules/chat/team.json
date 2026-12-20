@@ -1,0 +1,11 @@
+{
+  "id": "chat",
+  "description": "The Chat team: one member, Chat, which answers a person's messages in their own chats, searching the web and reading pages with the tavily module's search and extract, and serves the Chat application's API.",
+  "entry": "chat",
+  "members": [
+    {
+      "name": "chat",
+      "recipe": "chat.json"
+    }
+  ]
+}

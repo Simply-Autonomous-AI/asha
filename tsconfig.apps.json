@@ -1,5 +1,5 @@
 {
-  // The applications' pages (docs/plans/applications.md, Version 1, "The module and the build"): their own project, for
+  // The applications' pages (docs/plans/archive/applications.md, Version 1, "The module and the build"): their own project, for
   // the browser, as tsconfig.portal.json is for the portal's — ES2024 and the DOM, and no Node types, so a Node global
   // in the kit (src/app-kit/), the daemon's shell (src/app-shell/) or a page (modules/app_*/src/) fails the type-check.
   // tools/apps/bundle.mts assembles dist/apps/ from this project's output.

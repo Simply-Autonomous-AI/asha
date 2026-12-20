@@ -1,4 +1,4 @@
-"""The fixture writer (docs/plans/nonneural-3d-modeler.md A13, B17).
+"""The fixture writer (docs/plans/archive/nonneural-3d-modeler.md A13, B17).
 
 ``python -I fixtures.py [out_dir]`` writes the A13 fixture set: one folder per
 defect code of R17 under ``<out_dir>``, each a candidate folder with its own

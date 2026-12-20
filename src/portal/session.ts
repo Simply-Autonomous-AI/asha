@@ -37,3 +37,12 @@ export function takeSession(win: Window): Session | undefined {
   const user = win.sessionStorage.getItem(KEY_USER);
   return { credential, user: user ?? undefined };
 }
+
+/**
+ * Takes the portal's credential and user out of this tab's storage: an application's page, which holds a key of its
+ * own, is not given the portal's (docs/plans/chat.md R3, step 4), so a tab that held it does not keep it.
+ */
+export function forgetSession(win: Window): void {
+  win.sessionStorage.removeItem(KEY_CREDENTIAL);
+  win.sessionStorage.removeItem(KEY_USER);
+}

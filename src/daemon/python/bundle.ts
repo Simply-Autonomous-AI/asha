@@ -1,5 +1,5 @@
-// A `host` environment's App-Sandbox bundle (docs/plans/nonneural-3d-modeler.md R7, B7): the Homebrew interpreter copied into a
-// shallow bundle inside the venv, one per home and environment (docs/plans/host-pack-auto-install.md R10), signed ad hoc with entitlements rendered from the environment's lock and paths —
+// A `host` environment's App-Sandbox bundle (docs/plans/archive/nonneural-3d-modeler.md R7, B7): the Homebrew interpreter copied into a
+// shallow bundle inside the venv, one per home and environment (docs/plans/archive/host-pack-auto-install.md R10), signed ad hoc with entitlements rendered from the environment's lock and paths —
 // `com.apple.security.app-sandbox`, read-only exceptions for what the server reads, a read-write exception for its
 // work folder, no network entitlement and no other key — so the kernel refuses every read, write and connection
 // outside them, and the restriction is inherited by every child. Built and signed at install, in the CLI's process
@@ -21,7 +21,7 @@ export const SIGN_TIMEOUT_MS = 30_000;
 export const VERIFY_TIMEOUT_MS = 10_000;
 
 /**
- * The home's key for one environment's bundle (docs/plans/host-pack-auto-install.md R10, paying D121): 12 hex of the
+ * The home's key for one environment's bundle (docs/plans/archive/host-pack-auto-install.md R10, paying D121): 12 hex of the
  * sha256 of the real `ASHA_HOME`, the pack id and the environment id, each NUL-terminated — so each home, pack and
  * environment signs a bundle of its own, never one another home's install re-signs.
  */

@@ -1,4 +1,4 @@
-// The kit's reducer (docs/plans/applications.md, Version 1, R65, A47), over the recorded fixture stream of one
+// The kit's reducer (docs/plans/archive/applications.md, Version 1, R65, A47), over the recorded fixture stream of one
 // generation (tests/fixtures/apps/generation.ts): the exact model it folds to, the call in flight between a model
 // call's first delta and its end, the model a pack command runs on (the rung its summary names, else one named for the
 // command), the same stream twice equal, the stream as history equal in links and artifacts with no activity, a repeated
@@ -239,6 +239,7 @@ describe('reduce over one generation (A47)', () => {
       summary: '',
       step: 0,
       total: 0,
+      at: '',
       start: mid.seq + 1,
       end: mid.seq + 1,
       outcome: 'ok',
@@ -358,9 +359,9 @@ describe('the reducer’s other events', () => {
     expect([model.error, model.seq]).toEqual([{ reason: 'failed', detail: 'the stream ended' }, 1]);
   });
 
-  it('folds a gap as an event and changes nothing else', () => {
+  it('folds a gap as an event, keeps its place and changes nothing else', () => {
     const model = reduce(start(), { type: 'gap' });
-    expect(model).toEqual({ ...start(), seq: 1 });
+    expect(model).toEqual({ ...start(), seq: 1, gapAt: 1 });
   });
 
   it('marks an agent asking the person, and a message to everyone', () => {

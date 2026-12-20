@@ -34,6 +34,7 @@ import {
 import { agreeToLicences } from './licences.js';
 import { testModules } from './modules.js';
 import type { RealScheduler } from './scheduler.js';
+import { redact } from '../../src/daemon/modules/redact.js';
 
 const G = 2 ** 30;
 const CLOCK = (): Date => new Date('2026-09-26T00:00:00Z');
@@ -172,6 +173,8 @@ export async function admittedSupervisor(real: RealScheduler) {
     resources: real.scheduler,
     jobs: NO_JOBS_TO_RESET,
     runModels: new RecordingRunModels(),
+    // No secret is stored in this test's home: the daemon's redaction with none (R192).
+    redacted: (text) => redact(text, []),
   });
   // Each "container" connects and announces itself as soon as it starts, as the SDK does.
   runtime.onStart = (spec) => {

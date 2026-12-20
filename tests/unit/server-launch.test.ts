@@ -346,6 +346,7 @@ describe('the guard: Host, then Origin, then the credential or a token (docs/arc
         ...rawJson(),
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
         'content-security-policy':
           "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       },
@@ -361,6 +362,7 @@ describe('route(): where a request that passed the guard goes', () => {
   const PORTAL = {
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
     'content-security-policy':
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   };
@@ -680,6 +682,8 @@ const ONLINE_SINK = {
 const TEAM_SINK = {
   ...ONLINE_SINK,
   member: expect.any(Function) as unknown,
+  // An application's API member is waited for before it is announced (docs/plans/chat.md, step 7).
+  joined: expect.any(Function) as unknown,
   launched: expect.any(Function) as unknown,
   teamLaunched: expect.any(Function) as unknown,
 };
@@ -700,7 +704,7 @@ describe('POST /v1/agents: a body other than {channel, recipe or team, followRes
     ],
     ['an empty recipe', { channel: 'lab', recipe: '' }, 'recipe must be a non-empty string'],
     ['another key', { channel: 'lab', recipe: 'hello-world', to: 'hewo-1' }, 'unknown field(s): to'],
-    // docs/plans/model-ladder.md R9: rungs, when given, a non-empty object of ladder ids to catalogue ids.
+    // docs/plans/archive/model-ladder.md R9: rungs, when given, a non-empty object of ladder ids to catalogue ids.
     [
       'rungs empty',
       { channel: 'lab', recipe: 'hello-world', rungs: {} },
@@ -1327,7 +1331,7 @@ describe("a control stream's unwritten bound (model-streaming R6)", () => {
   });
 });
 
-describe('POST /v1/agents with rungs (docs/plans/model-ladder.md R9, A9)', () => {
+describe('POST /v1/agents with rungs (docs/plans/archive/model-ladder.md R9, A9)', () => {
   it.each([
     ['recipe', 'launchNew'],
     ['team', 'launchTeam'],

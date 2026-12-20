@@ -1,4 +1,4 @@
-// A base's profile (docs/plans/model-training-team.md R9; A12's parser half): the eight fields, each refusal naming its
+// A base's profile (docs/plans/archive/model-training-team.md R9; A12's parser half): the eight fields, each refusal naming its
 // field, the catalogue check of `id` and `servedAs`, and a base with no profile refused naming the profiles there are.
 // The half that parses each file of `bases/` waits for step 6, which sets each profile's template sha256 and its
 // `servedAs` entry.

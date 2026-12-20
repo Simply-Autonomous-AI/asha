@@ -135,14 +135,14 @@ export function installedTeamMembers(props: InstalledTeamProps): (team: string) 
     if (failure === undefined && props.installed(pack.id)) return props.teamMembers(team);
     const command = `asha --install-module path=${relative(props.root, pack.dir)} --yes`;
     if (failure !== undefined)
-      return `its pack ${pack.id} could not be installed: ${failure.message}: ${command} installs it (docs/plans/host-pack-auto-install.md R5)`;
+      return `its pack ${pack.id} could not be installed: ${failure.message}: ${command} installs it (docs/plans/archive/host-pack-auto-install.md R5)`;
     if (!props.installing()) return `its pack ${pack.id} is not installed: ${command} installs it`;
     const members = await props.teamMembers(team);
     // A definition refused is the team's problem, installing or not: no launch of it would start.
     if (typeof members === 'string') return members;
     return {
       members,
-      installing: `its pack ${pack.id} is being installed: the daemon's start is building its venv and downloading its models (docs/plans/host-pack-auto-install.md R6)`,
+      installing: `its pack ${pack.id} is being installed: the daemon's start is building its venv and downloading its models (docs/plans/archive/host-pack-auto-install.md R6)`,
     };
   };
 }

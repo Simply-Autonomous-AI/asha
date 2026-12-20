@@ -1,4 +1,4 @@
-// The `switches` frame's sender (docs/plans/cloud-connect-all.md R12 to R14): what `asha --cloud` stored for this
+// The `switches` frame's sender (docs/plans/archive/cloud-connect-all.md R12 to R14): what `asha --cloud` stored for this
 // binding, told to each console session of the server's owner once after its `caps` and again when a reading differs
 // from what that session was last sent, so the website can say which feature is off and the command that turns it on
 // without first asking for the thing the switch guards. An operator's session is told nothing: an invited person
@@ -110,6 +110,7 @@ export function switchesReader(sources: SwitchSources, logger: Logger): () => Pr
       thumbs: on('thumbs'),
       manage: on('manage'),
       s3put: on('s3put'),
+      reuse: true,
       channels: 'value' in mode ? mode.value : 'off',
     };
   };
@@ -147,8 +148,8 @@ export class SwitchesHook implements ChannelHook {
     this.deps.inner.heard(sid);
   }
 
-  frame(sid: string, frame: Parameters<ChannelHook['frame']>[1]): void {
-    this.deps.inner.frame(sid, frame);
+  frame(sid: string, frame: Parameters<ChannelHook['frame']>[1], n: number): void {
+    this.deps.inner.frame(sid, frame, n);
   }
 
   closed(sid: string): void {

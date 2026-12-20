@@ -1,4 +1,4 @@
-// The director's turns (docs/plans/model-training-team.md R2, R3, R4, R10, R13, R25, R27, R28; its build notes "The
+// The director's turns (docs/plans/archive/model-training-team.md R2, R3, R4, R10, R13, R25, R27, R28; its build notes "The
 // director"): each delivery does one step and hands the director its next with `continueWith`, having appended the
 // step's event to the ledger — one job from its start to its terminal state, or one consult, whose answer comes back as
 // a later delivery, a gather. Resuming is reading the ledger: the step is the first with no event. The turns' state

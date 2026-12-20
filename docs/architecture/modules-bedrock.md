@@ -48,7 +48,7 @@ The estimate the owner approved (record `live-vendor-cost-estimate`): 2,000 call
 
 ## Lifecycle risks {#risks}
 
-Read 2026-09-27 from the model's card and Bedrock's lifecycle pages (`docs/plans/extension-modules.md` question 7): the model is `Active`, with an end-of-life date no sooner than 2026-12-02 — about 9 weeks from then; once Legacy, "existing customers may lose access to Legacy models after 15 days of inactivity"; and for models with end-of-life dates after February 1, 2026, after at least 3 months in Legacy the model enters public extended access, where "you should expect higher pricing, which will be set by the model provider". The live check's lifecycle read refuses a model that is not `ACTIVE`.
+Read 2026-09-27 from the model's card and Bedrock's lifecycle pages (`docs/plans/archive/extension-modules.md` question 7): the model is `Active`, with an end-of-life date no sooner than 2026-12-02 — about 9 weeks from then; once Legacy, "existing customers may lose access to Legacy models after 15 days of inactivity"; and for models with end-of-life dates after February 1, 2026, after at least 3 months in Legacy the model enters public extended access, where "you should expect higher pricing, which will be set by the model provider". The live check's lifecycle read refuses a model that is not `ACTIVE`.
 
 ## Threat model {#threats}
 

@@ -1,4 +1,4 @@
-// R14 of docs/plans/model-ladder.md: the record an eval that qualifies a rung writes, through one shared writer — its
+// R14 of docs/plans/archive/model-ladder.md: the record an eval that qualifies a rung writes, through one shared writer — its
 // fields, its three listings, and its refusals (A14).
 
 import { cp, link, mkdir, mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises';

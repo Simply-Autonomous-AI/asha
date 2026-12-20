@@ -1,4 +1,4 @@
-// The coding team's run record and reply (docs/plans/coding-team.md R21, R5; the lead's call, Answered 37): where the
+// The coding team's run record and reply (docs/plans/archive/coding-team.md R21, R5; the lead's call, Answered 37): where the
 // director packs its record, the names every entry of it must have, the files in it the daemon reads, and the reply's
 // form. The director packs /director/record/ as one uncompressed tar at src/shared/repo.ts's RECORD_ARCHIVE, which its copy-out request
 // names and the daemon takes through copyOut (src/daemon/repo/record.ts). Shared, because the director's image may

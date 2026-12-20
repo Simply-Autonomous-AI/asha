@@ -1,0 +1,21 @@
+{
+  "id": "suite_app_chat",
+  "kind": "TeamPack",
+  "version": "0.1.0",
+  "files": {
+    "chat.json": "fc304ad275d951e6d4d9c8c5fb8f56012a21dd6bbd109c17fbf18e081e66e9d4",
+    "team.json": "12ab6e9af2d42ce5bf019eb9fb9ec4de64044243407baad789b92b6d57e48f64"
+  },
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-12-16"
+  },
+  "hosts": [],
+  "secrets": [],
+  "cost": {
+    "model": "local"
+  },
+  "python": [],
+  "commands": []
+}

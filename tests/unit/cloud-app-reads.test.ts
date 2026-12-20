@@ -1,4 +1,4 @@
-// A picture read to the website over the encrypted session (docs/plans/applications.md, Version 1.1, R92 to R97): no
+// A picture read to the website over the encrypted session (docs/plans/archive/applications.md, Version 1.1, R92 to R97): no
 // kind added to the registry, whose figures stand; the request and its answers read and checked from the vectors the
 // website's tests hold byte for byte; the host's reads against an injected control client and a test clock — one file
 // answered with its head and then its pieces in order, each refusal holding nothing after it, the file freed by the last
@@ -7,7 +7,10 @@
 // the website's plan files-tab-redesign R29, A23), a thumbnail read of a host record: made by an injected maker from
 // the file the daemon gives, kept by sha256, and answered as a read. Since 2026-12-07 (R94 as amended: no size is
 // refused), a file of any size is read through the spool, its file there removed when the read ends, and the host's
-// disk too full to hold it is the one refusal a size meets.
+// disk too full to hold it is the one refusal a size meets. Since the stage run stg-mxsvwh00-9e5d7d (2026-12-18), each
+// read is logged as it is asked, the view switches it waits on are read within VIEW_SWITCHES_MS or answered `failed`,
+// and a session that closes while one waits there logs it; and a read's head and pieces never wait behind a stored
+// file's notice that waits for a subscribe's history replay.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -35,8 +38,16 @@ import {
 import { FILE_INFO_BYTES, fileInfoOk } from '../../src/daemon/cloud/artifacts-frames.js';
 import { LoopbackControl } from '../../src/daemon/cloud/channel-control.js';
 import { hostBodyOk } from '../../src/daemon/cloud/channel-frames.js';
+import { VIEW_SWITCHES_MS } from '../../src/daemon/cloud/channel-relay.js';
 import { paddedSize } from '../../src/daemon/cloud/relay-crypto.js';
-import { FRAME_KINDS, readTabFrame, registryProblems, writeHostFrame } from '../../src/daemon/cloud/relay-frames.js';
+import { sessionTag } from '../../src/daemon/cloud/relay-sessions.js';
+import {
+  FRAME_KINDS,
+  bucketOf,
+  readTabFrame,
+  registryProblems,
+  writeHostFrame,
+} from '../../src/daemon/cloud/relay-frames.js';
 import type { ThumbnailInput, ThumbnailResult } from '../../src/daemon/cloud/thumbnail.js';
 import type { AppsResponse } from '../../src/shared/protocol.js';
 import { RecordingLogger } from '../helpers/fakes.js';
@@ -102,6 +113,8 @@ const BIG_MESSAGES = 12;
 const BIG_TEXT = 90_000;
 /** The history's one message and the eleven big ones that fit the minute's 1 MB; the twelfth waits. */
 const SENT_IN_THE_MINUTE = 12;
+/** A subscribe's history as the stage's: the most a replay sends (R10). */
+const REPLAYED = 50;
 
 function sha256(bytes: Buffer | string): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -123,11 +136,11 @@ function read(value: Record<string, unknown>): { readonly kind: 'file_req' } & F
   return frame.frame;
 }
 
+/** A direction's frames a second: the kinds of a group are one bucket and add their rate once (the Part 2 list S1). */
 function rate(direction: string): number {
-  return FRAME_KINDS.filter((each) => each.direction === direction).reduce(
-    (sum, each) => sum + 1 / each.everySeconds,
-    0,
-  );
+  return FRAME_KINDS.filter((each, at) => FRAME_KINDS.findIndex((other) => bucketOf(other) === bucketOf(each)) === at)
+    .filter((each) => each.direction === direction)
+    .reduce((sum, each) => sum + 1 / each.everySeconds, 0);
 }
 
 /** The daemon's file route over loopback: each file by its id, and every call it was asked. */
@@ -254,11 +267,13 @@ function outcomes(logger: RecordingLogger): unknown[] {
 }
 
 describe('the registry with a picture read to the website (R92)', () => {
-  it('adds no kind: the tab sends at most 4.43 frames a second with up_s3 (direct-uploads R3), reads (cloud-relay.md, Telemetry) and trace (upload-10mb-failure) added since and up_part retired (amend-sdk), and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
-    expect(FRAME_KINDS).toHaveLength(23);
-    expect(FRAME_KINDS.slice(-4).map((each) => each.kind)).toEqual(['up_s3', 'switches', 'reads', 'trace']);
+  it('adds no kind: the tab sends at most 4.63 frames a second with up_s3 (direct-uploads R3), reads (cloud-relay.md, Telemetry) trace (upload-10mb-failure) and again (live-resilience R18) added since and up_part retired (amend-sdk), and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
+    // 24 kinds, and the four of an application's own API after the channel kinds (the Part 2 list S1): grouped with
+    // ch_action and ch_event, they add nothing to the rates below.
+    expect(FRAME_KINDS).toHaveLength(28);
+    expect(FRAME_KINDS.slice(-5).map((each) => each.kind)).toEqual(['up_s3', 'switches', 'reads', 'trace', 'again']);
     expect(rate('host>tab')).toBeCloseTo(11.9916666667, 9);
-    expect(rate('tab>host')).toBeCloseTo(4.4333333333, 9);
+    expect(rate('tab>host')).toBeCloseTo(4.6333333333, 9);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 
@@ -724,7 +739,9 @@ describe('a read through the relay (R93, R94, R96)', () => {
     readonly control: FakeControl;
     filesOn: boolean;
     appsOn: boolean;
-    send: (sid: string, value: Record<string, unknown>) => Promise<void>;
+    /** A read of the file-storage switch that never settles, as the stage run stg-mxsvwh00-9e5d7d's two silent reads. */
+    filesHang: boolean;
+    send: (sid: string, value: Record<string, unknown>, n?: number) => Promise<void>;
     infos: (sid: string) => Record<string, unknown>[];
   }
 
@@ -738,9 +755,10 @@ describe('a read through the relay (R93, R94, R96)', () => {
       control,
       filesOn: true,
       appsOn: true,
-      send: async (sid, value) => {
+      filesHang: false,
+      send: async (sid, value, n = 0) => {
         w.relay.heard(sid);
-        w.relay.frame(sid, read(value));
+        w.relay.frame(sid, read(value), n);
         await w.clock.advance(0);
       },
       infos: (sid) => w.frames(sid, 'file_info'),
@@ -752,12 +770,11 @@ describe('a read through the relay (R93, R94, R96)', () => {
         launchApp: () => {
           throw new Error('no launch in these tests');
         },
-        space: () => Promise.reject(new Error('no space in these tests')),
         upload: () => Promise.reject(new Error('no upload in these tests')),
         file: (id, maxBytes, boundMs) => control.file(id, maxBytes, boundMs),
       },
       launchOn: () => Promise.resolve(t.appsOn),
-      filesOn: () => Promise.resolve(t.filesOn),
+      filesOn: () => (t.filesHang ? new Promise<boolean>(() => undefined) : Promise.resolve(t.filesOn)),
     };
     w.history.set(CHANNEL, [
       {
@@ -800,6 +817,17 @@ describe('a read through the relay (R93, R94, R96)', () => {
     expect(t.infos('s1')).toHaveLength(4);
   });
 
+  it("sends no piece while three wait for AppSync's answer, and goes on from the next one after: a slow AppSync fills no queue", async () => {
+    const t = await relayed();
+    await t.send('s1', VECTORS.request);
+    t.w.waiting = 3;
+    await t.w.clock.advance(5_000);
+    expect(t.infos('s1')).toEqual([VECTORS.head]);
+    t.w.waiting = 2;
+    await t.w.clock.advance(3_000);
+    expect(t.infos('s1').map((each) => each['seq'])).toEqual([undefined, 0, 1, 2]);
+  });
+
   it('reads a file a live message returned', async () => {
     const t = await relayed();
     const live = filled(10);
@@ -821,6 +849,41 @@ describe('a read through the relay (R93, R94, R96)', () => {
       { k: 'file_info', id: ID, form: 'read', size: 10, parts: 1 },
       { k: 'file_info', id: ID, form: 'part', seq: 0, data: live.toString('base64') },
     ]);
+  });
+
+  it("sends a stored file's notice and a picture read at once while an application's answer waits for its 30 s (the stage run of 2026-12-11, S14)", async () => {
+    const t = await relayed();
+    // A visit's answers: a state, a launch, and two uploads' check and ready are six; the burst is 5, so the sixth waits 30 s.
+    for (let rid = 0; rid < 6; rid += 1) {
+      const frame = readTabFrame(
+        Buffer.from(JSON.stringify({ k: 'app_req', rid: `r${String(rid)}`, op: 'state', app: APP })),
+      );
+      if (!frame.ok || frame.frame.kind !== 'app_req') throw new Error('the request did not read');
+      t.w.relay.heard('s1');
+      t.w.relay.frame('s1', frame.frame, rid + 1);
+    }
+    await t.w.clock.advance(1_000);
+    expect(t.w.frames('s1', 'app_res')).toHaveLength(5);
+    t.w.relay.announce('local-user', {
+      k: 'file_info',
+      form: 'stored',
+      message: 'm-9',
+      file: 'f',
+      id: '1'.repeat(32),
+      sha256: 's',
+      thumb: false,
+    });
+    await t.send('s1', VECTORS.request);
+    // One file_info a second: the notice, the head, then the file's three pieces.
+    await t.w.clock.advance(5_000);
+    expect(t.infos('s1').map((each) => [each['form'], each['seq']])).toEqual([
+      ['stored', undefined],
+      ['read', undefined],
+      ['part', 0],
+      ['part', 1],
+      ['part', 2],
+    ]);
+    expect(t.w.frames('s1', 'app_res')).toHaveLength(5);
   });
 
   it('sends a file\'s pieces outside the minute\'s 1 MB: the head, then 20 pieces one a second after it (the owner, 2026-12-05: "That limit should not apply to files.")', async () => {
@@ -876,6 +939,57 @@ describe('a read through the relay (R93, R94, R96)', () => {
     expect(t.infos('s1').map((each) => each['form'])).toEqual(['read', 'part', 'part', 'part']);
     expect(t.infos('s1').at(-1)).toEqual(VECTORS.lastPart);
     expect(t.control.calls).toEqual([`file ${FILE_ID} 90007 30000`]);
+  });
+
+  // The stage run stg-mxsvwh00-9e5d7d (2026-12-18): a picture read the daemon received and acted on was never answered
+  // or logged, and the session that held it closed saying nothing of it; 20 s of silence made the page take every later
+  // picture as unreadable. The read waited on the view switches, read with no bound.
+  it('logs each read as it is asked: its session, counter and form, never the file it names', async () => {
+    const t = await relayed();
+    await t.send('s1', VECTORS.request, 12);
+    await t.send('s1', { k: 'file_req', id: 9, form: 'read', cancel: true }, 14);
+    expect(
+      t.w.logger.entries.filter((each) => each.event === 'cloud.file_read_asked').map((each) => ({ ...each.fields })),
+    ).toEqual([
+      { cal: 'cal-s1', session: sessionTag('s1'), n: 12, form: 'app' },
+      { cal: 'cal-s1', session: sessionTag('s1'), n: 14, form: 'cancel' },
+    ]);
+    expect(JSON.stringify(t.w.logger.entries)).not.toContain(VECTORS.file.sha256);
+  });
+
+  it(`answers failed, and logs it, when the view switches are not read in ${String(VIEW_SWITCHES_MS)} ms`, async () => {
+    const t = await relayed();
+    t.filesHang = true;
+    await t.send('s1', VECTORS.request, 12);
+    await t.w.clock.advance(VIEW_SWITCHES_MS - 1);
+    expect(t.infos('s1')).toEqual([]);
+    await t.w.clock.advance(1);
+    expect(t.infos('s1')).toEqual([{ k: 'file_info', id: ID, why: 'failed' }]);
+    expect(
+      t.w.logger.entries.filter((each) => each.event === 'cloud.file_read_late').map((each) => ({ ...each.fields })),
+    ).toEqual([{ cal: 'cal-s1', session: sessionTag('s1'), n: 12, waiting: ['filesOn'], boundMs: VIEW_SWITCHES_MS }]);
+    // The session is free for the next read once the switches answer again.
+    t.filesHang = false;
+    await t.send('s1', { ...VECTORS.request, id: 5 }, 16);
+    // file_info leaves one a second: the head follows the refusal a second later.
+    await t.w.clock.advance(1_000);
+    expect(t.infos('s1')[1]).toEqual({ ...VECTORS.head, id: 5 });
+  });
+
+  it('logs a read the session held unhanded when it closes, with how long it waited', async () => {
+    const t = await relayed();
+    t.filesHang = true;
+    await t.send('s1', VECTORS.request, 12);
+    await t.w.clock.advance(1_500);
+    t.w.relay.closed('s1');
+    expect(
+      t.w.logger.entries
+        .filter((each) => each.event === 'cloud.file_read_unanswered')
+        .map((each) => ({ ...each.fields })),
+    ).toEqual([{ cal: 'cal-s1', session: sessionTag('s1'), n: 12, form: 'app', waitedMs: 1_500 }]);
+    // Its bound passing after the close adds nothing more for it.
+    await t.w.clock.advance(VIEW_SWITCHES_MS);
+    expect(t.w.logger.entries.filter((each) => each.event === 'cloud.file_read_late')).toEqual([]);
   });
 
   it('answers off with file storage and the apps switch both off, and while the channels mode is off', async () => {
@@ -968,7 +1082,7 @@ describe('a read through the relay (R93, R94, R96)', () => {
     t.w.history.set('chat', [{ type: 'message' }, { type: 'message' }]);
     const list = async (id: number, page: number): Promise<void> => {
       t.w.relay.heard('s1');
-      t.w.relay.frame('s1', { kind: 'file_req', id, form: 'list', page });
+      t.w.relay.frame('s1', { kind: 'file_req', id, form: 'list', page }, id);
       await t.w.clock.advance(0);
     };
     await list(1, 0);
@@ -1006,6 +1120,42 @@ describe('a read through the relay (R93, R94, R96)', () => {
     expect(
       t.w.logger.entries.filter((each) => each.event === 'cloud.app_read').map((each) => each.fields['outcome']),
     ).toEqual(['cancelled', 'session-ended']);
+  });
+
+  // A subscribe's history replay (50 messages at ch_event's 4 a second, about 12 s) with a stored file's notice waiting:
+  // the notice, counted in the minute's 1 MB, waits for every chat frame, and before 2026-12-18 the read's head waited
+  // behind it in the same line until the replay ended, near the page's 20 s for an answer.
+  it("sends a picture read's head at once while a history replay runs and a stored file's notice waits for it", async () => {
+    const t = await relayed();
+    const texts = Array.from({ length: REPLAYED - 1 }, (_, at) => ({
+      type: 'message',
+      ...message({ id: `h-${String(at)}`, channel: CHANNEL, from: 'artist-1', kind: 'output', text: `t${String(at)}` }),
+    }));
+    t.w.history.set(CHANNEL, [...(t.w.history.get(CHANNEL) ?? []), ...texts]);
+    t.w.open('s2');
+    await t.w.act('s2', 2, { a: 'subscribe', channel: CHANNEL, details: true }, 8);
+    await t.w.clock.advance(2_000);
+    expect(t.w.events('s2').length).toBeLessThan(REPLAYED);
+    t.w.relay.announce('local-user', {
+      k: 'file_info',
+      form: 'stored',
+      message: 'm-9',
+      file: 'f',
+      id: '1'.repeat(32),
+      sha256: 's',
+      thumb: false,
+    });
+    await t.send('s2', VECTORS.request, 12);
+    // At the pump's next tick, a quarter second.
+    await t.w.clock.advance(250);
+    expect(t.infos('s2')).toEqual([VECTORS.head]);
+    await t.w.clock.advance(3_000);
+    // The pieces follow one a second, the replay still running; the notice leaves once it has ended.
+    expect(t.infos('s2').map((each) => each['form'])).toEqual(['read', 'part', 'part', 'part']);
+    expect(t.w.events('s2').length).toBeLessThan(REPLAYED);
+    await t.w.clock.advance(10_000);
+    expect(t.w.events('s2')).toHaveLength(REPLAYED);
+    expect(t.infos('s2').map((each) => each['form'])).toEqual(['read', 'part', 'part', 'part', 'stored']);
   });
 });
 

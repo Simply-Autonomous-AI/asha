@@ -1,4 +1,4 @@
-# A tool-gate set scored with no model (docs/plans/model-training-team.md R34, R37; the measures' table: `tool-gate`
+# A tool-gate set scored with no model (docs/plans/archive/model-training-team.md R34, R37; the measures' table: `tool-gate`
 # makes `score`, `looped-pct` and `text-with-call-pct`). Made from the Pico V3 pipeline's bench/evals2_score.py
 # (`reference_text`, `reference_tools`, `score_item`'s first-tool match and `validFirstToolMatch`, its `rates`' tool-turn
 # percentages) and bench/argcheck.py (`validate_call`, `_type_ok`) at its snapshot commit 41155a00, as the Pico V3 tools

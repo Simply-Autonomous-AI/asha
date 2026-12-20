@@ -1,5 +1,5 @@
 // Every colour the kit and an application's stylesheet use, and every pair of text and ground among them, listed once
-// (docs/plans/applications.md, Version 1, R69). tests/unit/app-kit-colours.test.ts computes each pair's WCAG contrast
+// (docs/plans/archive/applications.md, Version 1, R69). tests/unit/app-kit-colours.test.ts computes each pair's WCAG contrast
 // and fails one under its least ratio, and fails a colour in a stylesheet that this file does not name.
 //
 // The stage's colours are the front page's (the plan's "The stage"): the black ground, the ink, a colour a member, the

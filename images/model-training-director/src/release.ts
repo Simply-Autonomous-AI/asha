@@ -1,4 +1,4 @@
-// The release (docs/plans/model-training-team.md R16, R18, R19; its build notes "The director", unit 6): an iteration
+// The release (docs/plans/archive/model-training-team.md R16, R18, R19; its build notes "The director", unit 6): an iteration
 // that meets every objective in force goes to the release check at once. Where the release stands is read from the
 // ledger alone, as every other unit's is (R4): the specification's `inspect` again and the chat templates of the two
 // files shipped (R2, R16); one reading of each reported set on the candidate, and every `mlx` measure in force taken

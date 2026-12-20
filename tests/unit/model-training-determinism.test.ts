@@ -1,4 +1,4 @@
-// The pure parts of A40's studio half (docs/plans/model-training-team.md R37, probe P7): tests/helpers/
+// The pure parts of A40's studio half (docs/plans/archive/model-training-team.md R37, probe P7): tests/helpers/
 // model-training-determinism.ts, which tests/studio/model-training-determinism.test.ts runs on the studio; and that
 // test's fixture set, read as the director reads a frozen tool-gate set.
 

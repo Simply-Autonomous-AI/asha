@@ -37,6 +37,9 @@ npm install && npm run build
 ./asha recipe=hello-world message="Please say: Hello World."
 ```
 
+After every `git pull`, run `npm install && npm run build` again: `./asha` says so, and exits, when its build is older than
+the source beside it. It also says so when the Node on your PATH is not `^24.0.0`, with the way to get it (below).
+
 The last command prints `Hello World.` The first time, it installs colima, the Docker CLI and llama.cpp with Homebrew,
 starts the daemon, and downloads the hello-world agent's model, `pico-v2-q8_0`: 9,028,871,552 bytes. Every model is
 pinned by revision and checked by sha256 before it is used.
@@ -44,7 +47,9 @@ pinned by revision and checked by sha256 before it is used.
 **Prerequisites, with their numbers:**
 
 - macOS on Apple silicon, and Homebrew, which asha never installs itself.
-- Node.js `^24.0.0` (`engines` in [package.json](./package.json)); Homebrew's formula depends on `node@24`.
+- Node.js `^24.0.0` (`engines` in [package.json](./package.json)); Homebrew's formula depends on `node@24`. From source:
+  `brew install node@24 && export PATH="$(brew --prefix node@24)/bin:$PATH"` (`node@24` is keg-only, so the second command
+  puts it first on your PATH; add it to your shell's startup file), or with nvm `nvm install 24 && nvm use 24`.
 - The models the agents name, downloaded the first time one is needed: `pico-v2-q8_0` (9,028,871,552 bytes; the
   quickstart, and the sub-agents of 18 demo teams) and `qwen3-8b-q4_k_m` (5,027,783,488 bytes; the demos' routers and
   the rest); the memory agents' embedding model, `qwen3-embedding-0.6b-q8_0`, is 639,150,592 bytes more.
@@ -334,7 +339,8 @@ film crew are not published yet.
 **Licences and the image team's notice.** The first launch in a home that uses a model or a pack asks you, where you
 launched — the portal's dialog, or a question at the terminal — to agree to each model licence and pack notice it
 needs; your yes is saved in `ASHA_HOME/licence-agreement.json` and never asked again, and a licence or notice added or
-changed later is asked once, alone, at the first launch that uses it. `--accept-all-licenses` agrees without asking.
+changed later is asked once, alone, at the first launch that uses it. `--accept-all-licenses` agrees without asking; by
+itself, `asha --accept-all-licenses` agrees to every outstanding licence and notice without launching anything.
 A launch from a Cloud Connect browser is refused until you have agreed on the server itself (`asha --app
 image-generation`, or a launch from the portal or the terminal). The Image Generation pack's notice, shown in full
 there:

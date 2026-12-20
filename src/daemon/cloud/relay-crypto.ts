@@ -335,7 +335,7 @@ export function openEnvelope(key: Buffer, channel: string, envelope: Envelope): 
  * The replay window's width (R12): a counter this many or more behind the highest accepted is refused, so a receiver
  * still takes one up to 63 behind (the website's crypto.ts the same).
  */
-const REPLAY_WINDOW = 64;
+export const REPLAY_WINDOW = 64;
 
 /**
  * The receiver's window (R12): a counter already accepted, or 64 or more behind the highest accepted, is refused;
@@ -356,5 +356,16 @@ export class ReplayWindow {
     if (counter <= this.highest) return;
     this.highest = counter;
     [...this.seen].filter((each) => each <= this.highest - REPLAY_WINDOW).forEach((each) => this.seen.delete(each));
+  }
+
+  /**
+   * The counters below `counter` not yet accepted that could still be (inside the window), in order: what a `bye` sealed
+   * under `counter` may still have on its way (the stage run stg-mxstckac-a6c4c4, S21).
+   */
+  missingBelow(counter: number): number[] {
+    const from = Math.max(0, this.highest - REPLAY_WINDOW + 1);
+    const missing: number[] = [];
+    for (let each = from; each < counter; each += 1) if (!this.seen.has(each)) missing.push(each);
+    return missing;
   }
 }

@@ -1,4 +1,4 @@
-// The coding team director's git (docs/plans/coding-team.md R4 and its build notes' "director's git list"). One
+// The coding team director's git (docs/plans/archive/coding-team.md R4 and its build notes' "director's git list"). One
 // function builds every git call the director makes: coding-agent's host list with three submodule overrides added and
 // --git-dir/--work-tree in place of -C, --no-ext-diff --no-textconv on every diff and --ignore-submodules=all on every
 // status and diff. --work-tree is left out of exactly two calls, `init --bare` and `config core.bare false`;

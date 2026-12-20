@@ -10,7 +10,7 @@ Each stage does its part and hands the result to the next; the last stage replie
 <div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/pipeline/team.json"><code>teams/pipeline/</code></a></span><span>test: <a href="../../tests/agents/p03-pipeline.test.ts"><code>tests/agents/p03-pipeline.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-1.md</code>, its runs</span></div>
 
 > [!SUMMARY]
-> - Scenarios: `p03-a`, as `docs/plans/orchestration-patterns.md` specifies them.
+> - Scenarios: `p03-a`, as `docs/plans/archive/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed, then one under the bound they set (runs (`docs/plans/archive/patterns-phase-1.md`)); moved 2026-10-10 by `docs/plans/archive/demo-model-pico.md` R3, with every member on `pico-v2-q8_0` (it has no router): three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); its checker's every claim is also unit-tested on fixtures.
 > - Models: `stage-a`, `stage-b`, `stage-c` on `pico-v2-q8_0`.
 
@@ -32,7 +32,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `pico-v2-q8_0` ([sidecar](video
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 24,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p03-a's 15,769 ms in run 3 at `6eed097` with the move, times 1.5 (23,653.5), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 24,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-1.md` R4) — the largest request, p03-a's 15,643 ms at `fb55f7e`, times 1.5, rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/archive/orchestration-patterns.md` R8): 24,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p03-a's 15,769 ms in run 3 at `6eed097` with the move, times 1.5 (23,653.5), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 24,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-1.md` R4) — the largest request, p03-a's 15,643 ms at `fb55f7e`, times 1.5, rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=pipeline

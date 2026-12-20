@@ -41,7 +41,7 @@ export interface InteractiveSession {
   readonly channel: string;
   readonly recipe?: string;
   readonly to?: string;
-  /** The rungs its recipe's launch takes (docs/plans/model-ladder.md R9), sent with each line; absent for none. */
+  /** The rungs its recipe's launch takes (docs/plans/archive/model-ladder.md R9), sent with each line; absent for none. */
   readonly rungs?: LaunchRungs;
 }
 

@@ -1,6 +1,6 @@
 {
   "id": "suite_model_training",
-  "description": "The model training team's twin (docs/plans/model-training-team.md, Tests and the twin; Answered 32, 33, 53, 61 and 62): the director's image and team as model_training has them, its blocks a standard-library script answering from a fixture table and its eleven model members one scripted image answering from answers.md, so the suite runs every turn without training, converting or measuring and with no model call.",
+  "description": "The model training team's twin (docs/plans/archive/model-training-team.md, Tests and the twin; Answered 32, 33, 53, 61 and 62): the director's image and team as model_training has them, its blocks a standard-library script answering from a fixture table and its eleven model members one scripted image answering from answers.md, so the suite runs every turn without training, converting or measuring and with no model call.",
   "entry": "director",
   "persist": [
     "files"

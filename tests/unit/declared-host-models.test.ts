@@ -1,4 +1,4 @@
-// A host job environment's declared catalogue models (docs/plans/model-training-team.md Answered 93): each resolved from
+// A host job environment's declared catalogue models (docs/plans/archive/model-training-team.md Answered 93): each resolved from
 // the pack's catalogue/ when its files list the entry, else the tree's; given to the environment's jobs after its own
 // entries, each once; an id of no catalogue, and an entry not pinned, refused naming the file.
 

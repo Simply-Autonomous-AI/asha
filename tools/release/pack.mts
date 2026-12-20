@@ -15,7 +15,7 @@
 // lockfile (dist/agent-packages/, tools/agent-packages/build.mts); the formula (from asha.rb.in beside this script) points
 // at it with a file:// url — the local tap installs from disk (R7). The public tap's formula, tap/Formula/asha.rb, is
 // the same template pointing at the GitHub Release asset (formula.mts; the owner's answer console-public-tap-release
-// (a), 2026-11-27, docs/plans/oss-release.md R31 as amended).
+// (a), 2026-11-27, docs/plans/archive/oss-release.md R31 as amended).
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -32,15 +32,17 @@ import { registerTsHooks } from '../demos/ts-hooks-register.mjs';
 // imported dynamically, below, and preconditions.mts, which imports it.
 await registerTsHooks('../demos/ts-hooks.mjs', import.meta.url);
 
-const { CHILD_BOUND_MS, ENTRIES, ReleaseRefused, run, runGroupBounded, tarballProblem } = await import('./checks.mjs');
-const { NOT_SHIPPED, checkPreconditions } = await import('./preconditions.mjs');
+const { CHILD_BOUND_MS, ReleaseRefused, run, runGroupBounded, tarballProblem, testApplicationPaths } =
+  await import('./checks.mjs');
+const { fixtureApps } = await import('../apps/bundle.mjs');
+const { HELD_BACK, heldBackPaths } = await import('./held-back.mjs');
+const { checkPreconditions, releaseArchiveArgs } = await import('./preconditions.mjs');
 const { PUBLIC_FORMULA, publicTarballUrl, renderFormula } = await import('./formula.mjs');
+
+type HeldBackPaths = import('./held-back.mjs').HeldBackPaths;
 
 /** The build compiles every image's source: a test-only image's compiled code under dist/images/ is left out too. */
 const TEST_ONLY_IMAGE = /^suite-/;
-
-/** Entries not tracked in git: dist/ from the build, node_modules/ from copyAgentPackages over the build's dist/agent-packages/. */
-const UNTRACKED: readonly string[] = ['dist', 'node_modules'];
 
 /**
  * The agent packages come from the same function that stages an agent image, so a release holds exactly what its
@@ -59,7 +61,7 @@ const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), 'asha.rb.in');
  * build's clean offline `npm ci` of the committed lockfile, never the checkout's node_modules (adversarial review,
  * 2026-09-27). Returns the staged directory.
  */
-async function stageRelease(root: string, runDir: string, name: string): Promise<string> {
+async function stageRelease(root: string, runDir: string, name: string, held: HeldBackPaths): Promise<string> {
   const stage = join(runDir, name);
   mkdirSync(stage, { recursive: true });
   // The tracked entries come from the commit itself, so an ignored file in the
@@ -68,15 +70,7 @@ async function stageRelease(root: string, runDir: string, name: string): Promise
   const archive = join(runDir, 'source.tar');
   run(
     'git',
-    [
-      'archive',
-      '--format=tar',
-      `--output=${archive}`,
-      'HEAD',
-      '--',
-      ...ENTRIES.filter((entry) => !UNTRACKED.includes(entry)),
-      ...NOT_SHIPPED,
-    ],
+    releaseArchiveArgs(archive, held.held, (...args) => run('git', args, root)),
     root,
   );
   run('tar', ['-xf', archive, '-C', stage], root);
@@ -86,6 +80,8 @@ async function stageRelease(root: string, runDir: string, name: string): Promise
   if (existsSync(builtImages))
     for (const entry of readdirSync(builtImages))
       if (TEST_ONLY_IMAGE.test(entry)) rmSync(join(builtImages, entry), { recursive: true });
+  // What is held back (tools/release/held-back.mts) was built too: its compiled code and its bundle are left out.
+  for (const path of held.dist) rmSync(join(stage, path), { recursive: true, force: true });
 
   const images = (await import(IMAGES_MODULE)) as Images;
   try {
@@ -99,9 +95,25 @@ async function stageRelease(root: string, runDir: string, name: string): Promise
 }
 
 /** The finished tarball itself, not only the steps that built it, as tarballProblem (checks.mts) decides. */
-function verifyTarball(runDir: string, tarballName: string, name: string): void {
-  const problem = tarballProblem(run('tar', ['-tzf', tarballName], runDir).trim().split('\n'), name);
+function verifyTarball(
+  runDir: string,
+  tarballName: string,
+  name: string,
+  held: HeldBackPaths,
+  testApps: readonly string[],
+): void {
+  const problem = tarballProblem(run('tar', ['-tzf', tarballName], runDir).trim().split('\n'), name, held, testApps);
   if (problem !== undefined) throw new Error(`the tarball in ${runDir} ${problem}`);
+}
+
+/** A file of the tree under `root`, or undefined when it is not there: what heldBackPaths reads a held module's slug from. */
+function readIfThere(root: string, path: string): string | undefined {
+  try {
+    return readFileSync(join(root, path), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
 async function release(root: string): Promise<string> {
@@ -112,6 +124,12 @@ async function release(root: string): Promise<string> {
     readFile: (path) => readFileSync(path, 'utf8'),
     exists: existsSync,
   });
+  // What the build makes for what is held back, named before the build so that a held module's manifest that cannot be
+  // read stops the release before it spends the build.
+  const held = heldBackPaths(HELD_BACK, (path) => readIfThere(root, path));
+  // And what the test applications of tests/fixtures/apps/ would own in a tree (R69, R99, R180), read from their manifests
+  // before the build too: the finished tarball is refused if it holds any of it.
+  const testApps = testApplicationPaths(fixtureApps(root));
 
   // Build output goes to stderr: stdout carries only the four values. Bounded as a whole: at the bound npm and every
   // process its script started are killed, never npm alone (R3-RELIABILITY-001).
@@ -124,14 +142,14 @@ async function release(root: string): Promise<string> {
 
   const runDir = join(releases, `.run-${new Date().toISOString().replace(/[-:.]/g, '')}-${String(process.pid)}`);
   const name = `asha-${version}`;
-  const stage = await stageRelease(root, runDir, name);
+  const stage = await stageRelease(root, runDir, name, held);
 
   const tarballName = `${name}.tar.gz`;
   // COPYFILE_DISABLE: macOS tar would otherwise add ._* files for extended attributes.
   run('tar', ['-czf', tarballName, name], runDir, { ...process.env, COPYFILE_DISABLE: '1' });
   rmSync(stage, { recursive: true });
 
-  verifyTarball(runDir, tarballName, name);
+  verifyTarball(runDir, tarballName, name, held, testApps);
 
   const sha256 = createHash('sha256')
     .update(readFileSync(join(runDir, tarballName)))

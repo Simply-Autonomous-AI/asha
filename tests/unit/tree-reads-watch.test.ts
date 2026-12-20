@@ -12,6 +12,8 @@ import { promisify } from 'node:util';
 
 import { describe, expect, it } from 'vitest';
 
+import { makeRepo } from '../helpers/git-repos.js';
+
 import { byCodeUnit } from '../../src/shared/order.js';
 import { CHILD_STARTS, FS_READS, PROMISE_READS, childStart, wrap, type Noting } from '../helpers/tree-reads-watch.js';
 
@@ -249,7 +251,7 @@ describe("the setup file's install (tree reads)", () => {
   });
 });
 
-// The whole check, on a real vitest run of two fixture files that have no line in the record: each fails, naming what
+// The whole check, on a real vitest run of the fixture files, which have no line in the record: each fails, naming what
 // it read and the command that records it.
 describe('a test file that read what its line does not hold (tree reads)', () => {
   it(
@@ -282,10 +284,47 @@ describe('a test file that read what its line does not hold (tree reads)', () =>
         1,
         [
           failure('tests/fixtures/tree-reads/named-import.fixture.ts', 'README.md'),
+          failure('tests/fixtures/tree-reads/new-files.fixture.ts', '.'),
           failure('tests/fixtures/tree-reads/promisified.fixture.ts', '.'),
         ],
       ]);
     },
     FIXTURE_CASE_BOUND_MS,
+  );
+});
+
+// The setup file's other work, in a real run of a fixture that lists the tree as a guard does: with the variable
+// `npm run test:affected` sets, `git ls-files` in the checkout reads the index it names; without it, the checkout's own.
+// Before this run nothing failed when the setup file stopped giving it (the short review of 2026-12-11, R1-TEST-001).
+describe('the files not yet added, given to a test that lists the tree (tools/affected/new-files.mts)', () => {
+  it(
+    'only under test:affected',
+    () => {
+      const repo = makeRepo({ 'new.only-in-the-copy': '' });
+      const listed = (env: Readonly<Record<string, string>>): readonly string[] =>
+        spawnSync(
+          process.execPath,
+          [
+            join(ROOT, 'node_modules', 'vitest', 'vitest.mjs'),
+            'run',
+            '--config',
+            'tests/fixtures/tree-reads/vitest.config.ts',
+            'new-files.fixture.ts',
+          ],
+          {
+            cwd: ROOT,
+            encoding: 'utf8',
+            timeout: FIXTURE_BOUND_MS,
+            env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', NO_COLOR: '1', ...env },
+          },
+        )
+          .stdout.split('\n')
+          .filter((line) => line.startsWith('listed: '));
+      expect(listed({ ASHA_NEW_FILES_INDEX: join(repo, '.git', 'index') })).toEqual([
+        String.raw`listed: "new.only-in-the-copy\n"`,
+      ]);
+      expect(listed({})).toEqual(['listed: ""']);
+    },
+    2 * FIXTURE_CASE_BOUND_MS,
   );
 });

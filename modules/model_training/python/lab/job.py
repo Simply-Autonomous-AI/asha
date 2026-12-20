@@ -1,4 +1,4 @@
-# The model training pack's `lab` environment's one job entry (docs/plans/model-training-team.md R7; Answered 74, the
+# The model training pack's `lab` environment's one job entry (docs/plans/archive/model-training-team.md R7; Answered 74, the
 # lead's call): it runs one script the defect-hunter wrote, on one job's output, and nothing else. The standard library
 # alone; the environment's lock pins nothing until step 6 pins it with the `train` environment's packages, at the
 # interpreter probe P2 settles. The daemon runs it as resource-scheduler R17 says:

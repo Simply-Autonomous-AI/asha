@@ -22,28 +22,47 @@
 // registry: `apps` `{k, apps: [{id, name, page}]}` and `app_job` `{k, app, job, step, total, end}`, checked in
 // app-frames.ts, each held to project 2's 3 KB once padded.
 //
-// The applications' version 1 (docs/plans/applications.md R62) adds two more, last: `app_req` `{k, rid, op, app}` from
+// The applications' version 1 (docs/plans/archive/applications.md R62) adds two more, last: `app_req` `{k, rid, op, app}` from
 // an owner's tab and `app_res` from the host, read and checked in app-requests.ts, each held to project 2's 3 KB.
 //
-// Uploads from the website (docs/plans/applications.md R80; the web repository's plan direct-uploads.md R3, as amended
+// Uploads from the website (docs/plans/archive/applications.md R80; the web repository's plan direct-uploads.md R3, as amended
 // 2026-12-09, `amend-sdk`) add one from the tab: `up_s3`, the owner's alone, at most 2,048 bytes, a burst of 2 then one a
 // second, in exactly three forms (`check`, `ready`, `cancel`), read and checked in app-uploads-s3.ts; its answers are
 // `app_res`, whose burst rises from 3 to 5 for them. The image itself goes to S3 in one presigned PUT and the host fetches
 // it whole. `up_part`, the image in 80,000-byte pieces over the session, is retired: a frame of that kind is unknown.
 //
-// A picture read to the website (docs/plans/applications.md, Version 1.1, R92) adds no kind: the host's kinds add up to
+// A picture read to the website (docs/plans/archive/applications.md, Version 1.1, R92) adds no kind: the host's kinds add up to
 // 11.98 of R41's 12 frames a second, so its request is a form of `file_req` and its answers forms of `file_info`, read
 // and checked in app-reads.ts.
 //
-// The switches (docs/plans/cloud-connect-all.md R12, R13) add one from the host, last: `switches` `{k, live, telemetry,
+// The switches (docs/plans/archive/cloud-connect-all.md R12, R13) add one from the host, last: `switches` `{k, live, telemetry,
 // sharing, files, apps, inference, thumbs, channels}`, a burst of 4 then one every 120 s, which brings the host's kinds to
 // 11.99. It is a kind of its own because the website reads `caps` as exactly its four fields: a released website drops
 // a kind it does not know and goes on.
+//
+// An application's own API (docs/plans/chat.md, design 5.9, 5.11; the Part 2 list S1) adds four kinds after the channel
+// kinds: `api_req` and `api_cancel` from the tab, either role, and `api_res` and `api_end` from the host, read and
+// checked in api-frames.ts; who answers them is a later task's. They share rates with the channel kinds, in groups (below):
+// the kinds of a group are one bucket, one count of frames held and one line in the order they came, so the host's
+// 11.99 and the tab's 4.63 frames a second stay as they were. `app_req` is now open to the operator too; what an
+// operator's `app_req` may ask is channel-relay.ts's to say.
 
 import { byCodeUnit } from '../../shared/order.js';
 import { APP_JOB_BYTES, APPS_BYTES } from './app-frames.js';
 import { readFileRead, type FileRead } from './app-reads.js';
 import { APP_REQ_BYTES, APP_RES_BYTES, readAppRequest, type AppRequest } from './app-requests.js';
+import {
+  API_CANCEL_BYTES,
+  API_END_BYTES,
+  API_HOST_QUEUE,
+  API_REQ_BYTES,
+  API_RES_BYTES,
+  apiEndOk,
+  apiResOk,
+  readApiCancel,
+  readApiRequest,
+  type ApiRequest,
+} from './api-frames.js';
 import { readUpS3, UP_S3_BYTES, type UpS3 } from './app-uploads-s3.js';
 import { hostBodyOk, readChannelFrame, type ActionFrame, type HostChannelKind } from './channel-frames.js';
 import { loadedListOk, type LoadedModel } from './loaded-models.js';
@@ -73,6 +92,14 @@ export interface FrameKind {
   readonly maxBytes: number;
   /** What a sender does when its queue for the kind is full: drop the oldest frame, or close the session. */
   readonly whenFull: 'drop-oldest' | 'close';
+  /** The most frames of it a session may have waiting to be published, where it is not every kind's QUEUE_PER_KIND. */
+  readonly queue?: number;
+  /**
+   * The kinds of one group share a rate: one bucket, one count of frames held and one line in the order they came
+   * (relay-hold.ts), so the group is as many frames a second as one of them. Each kind of a group has the same direction,
+   * burst and rate (`registryProblems`); a kind of no group has a bucket of its own.
+   */
+  readonly group?: string;
   /** The roles that may send it, for a kind the tab sends; null for a kind the host sends. */
   readonly roles: readonly SessionRole[] | null;
 }
@@ -80,11 +107,17 @@ export interface FrameKind {
 /** The roles a session can have (Cloud Connect 5's R11): every kind a tab sends is open to both. */
 const ALL_ROLES: readonly SessionRole[] = ['owner', 'operator'];
 
+/** The group of the tab's `ch_action` with `api_req` and `api_cancel`: a burst of 2, then one every 0.5 s, for all three. */
+const ACT_GROUP = 'act';
+/** The group of the host's `ch_event` with `api_res` and `api_end`: a burst of 4, then one every 0.25 s, for all three. */
+const EVENT_GROUP = 'ev';
+
 /** Cloud Connect 3's kinds (its Frames table): the sizes are its, and none is held to project 2's 3 KB. */
 const CHANNEL_KINDS: readonly FrameKind[] = [
   {
     kind: 'ch_action',
     direction: 'tab>host',
+    group: ACT_GROUP,
     burst: 2,
     everySeconds: 0.5,
     maxBytes: 69_632,
@@ -121,6 +154,7 @@ const CHANNEL_KINDS: readonly FrameKind[] = [
   {
     kind: 'ch_event',
     direction: 'host>tab',
+    group: EVENT_GROUP,
     burst: 4,
     everySeconds: 0.25,
     maxBytes: 122_880,
@@ -163,9 +197,61 @@ const FILE_KINDS: readonly FrameKind[] = [
     roles: null,
   },
 ];
-/** The kinds that state their own size, past project 2's 3 KB: Cloud Connect 3's, 4's and 6's. */
+
+/**
+ * An application's own API (the Part 2 list S1): `api_req` and `api_cancel` from the tab, either role, at 40,960 and 128
+ * bytes, in the `act` group, so they take the rate of `ch_action`; `api_res` and `api_end` from the host, at 122,880 and
+ * 1,536 bytes, in the `ev` group, with `ch_event`'s rate, at most 8 of each waiting to be published and the oldest dropped
+ * past it. A group is one rate: the kinds of it do not add to the host's 11.99 frames a second nor the tab's 4.63.
+ */
+const API_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'api_req',
+    direction: 'tab>host',
+    group: ACT_GROUP,
+    burst: 2,
+    everySeconds: 0.5,
+    maxBytes: API_REQ_BYTES,
+    whenFull: 'drop-oldest',
+    roles: ALL_ROLES,
+  },
+  {
+    kind: 'api_cancel',
+    direction: 'tab>host',
+    group: ACT_GROUP,
+    burst: 2,
+    everySeconds: 0.5,
+    maxBytes: API_CANCEL_BYTES,
+    whenFull: 'drop-oldest',
+    roles: ALL_ROLES,
+  },
+  {
+    kind: 'api_res',
+    direction: 'host>tab',
+    group: EVENT_GROUP,
+    burst: 4,
+    everySeconds: 0.25,
+    maxBytes: API_RES_BYTES,
+    whenFull: 'drop-oldest',
+    queue: API_HOST_QUEUE,
+    roles: null,
+  },
+  {
+    kind: 'api_end',
+    direction: 'host>tab',
+    group: EVENT_GROUP,
+    burst: 4,
+    everySeconds: 0.25,
+    maxBytes: API_END_BYTES,
+    whenFull: 'drop-oldest',
+    queue: API_HOST_QUEUE,
+    roles: null,
+  },
+];
+
+/** The kinds that state their own size, past project 2's 3 KB: Cloud Connect 3's, 4's and 6's, and the API's. */
 const SIZED_KIND_NAMES: ReadonlySet<string> = new Set(
-  [...CHANNEL_KINDS, ...FILE_KINDS, ...INFERENCE_KINDS].map((each) => each.kind),
+  [...CHANNEL_KINDS, ...API_KINDS, ...FILE_KINDS, ...INFERENCE_KINDS].map((each) => each.kind),
 );
 
 const ONCE_A_SESSION_SECONDS = 60;
@@ -182,10 +268,11 @@ const APP_JOB_EVERY_SECONDS = 4;
 
 /**
  * Why a host closed a session, as its `host_bye` says it (Cloud Connect 5's R54): an `end` notice or a grant a renewal
- * no longer lists, sharing turned off at the machine, or a session the same caller opened in its place. A closed set:
- * a frame is never written with another, and the website refuses one.
+ * no longer lists, sharing turned off at the machine, a session the same caller opened in its place, or the daemon
+ * stopping, to start again or not (the web plan live-resilience R25, 2026-12-11). A closed set: a frame is never written
+ * with another. A website that does not know one drops it, counted, as a frame not of its form, and its session goes on.
  */
-export const HOST_BYE_REASONS = ['end', 'sharing-off', 'replaced'] as const;
+export const HOST_BYE_REASONS = ['end', 'sharing-off', 'replaced', 'stopping'] as const;
 export type HostByeReason = (typeof HOST_BYE_REASONS)[number];
 
 /**
@@ -240,9 +327,10 @@ const APP_REQUEST_EVERY_SECONDS = 30;
 const APP_RES_BURST = 5;
 
 /**
- * The applications' kinds (docs/plans/applications.md R62): `app_req` from the tab, the owner's alone, at most 512
- * bytes; and `app_res` from the host, at most 3,000, a burst of 5 (direct-uploads R3; 3 until 2026-12-07) then one every
- * 30 s. The host then sends at most 11.98 frames a second and the tab 4.32 with `up_s3`'s one a second (7.32 and 8.32
+ * The applications' kinds (docs/plans/archive/applications.md R62): `app_req` from the tab, at most 512 bytes, the owner's
+ * alone until an application's own API (the Part 2 list S1) opened it to the operator too, which the registry names and
+ * channel-relay.ts's `appRequest` answers with a refusal until a later task says what an operator may ask; and `app_res`
+ * from the host, at most 3,000, a burst of 5 (direct-uploads R3; 3 until 2026-12-07) then one every 30 s. The host then sends at most 11.98 frames a second and the tab 4.32 with `up_s3`'s one a second (7.32 and 8.32
  * until `up_part`'s four a second were retired, 2026-12-09), inside R41's 12.
  */
 const APP_REQUEST_KINDS: readonly FrameKind[] = [
@@ -253,7 +341,7 @@ const APP_REQUEST_KINDS: readonly FrameKind[] = [
     everySeconds: APP_REQUEST_EVERY_SECONDS,
     maxBytes: APP_REQ_BYTES,
     whenFull: 'drop-oldest',
-    roles: ['owner'],
+    roles: ALL_ROLES,
   },
   {
     kind: 'app_res',
@@ -287,7 +375,7 @@ const SWITCHES_BURST = 4;
 const SWITCHES_EVERY_SECONDS = 120;
 
 /**
- * The switches' kind (docs/plans/cloud-connect-all.md R12): `switches` from the host, at most 256 bytes, a burst of 4
+ * The switches' kind (docs/plans/archive/cloud-connect-all.md R12): `switches` from the host, at most 256 bytes, a burst of 4
  * (a session's first, and the changes `asha --cloud all on` makes seconds apart) then one every 120 s, the newest
  * kept. The host then sends at most 11.99 frames a second, inside R41's 12.
  */
@@ -355,10 +443,37 @@ const TRACE_KINDS: readonly FrameKind[] = [
   },
 ];
 
+/** The most counters an `again` names, and the most frames one asking is given: one publish request's. */
+export const AGAIN_MOST = 5;
+const AGAIN_BYTES = 512;
+export const AGAIN_BURST = 3;
+const AGAIN_EVERY_SECONDS = 5;
+
+/**
+ * The page's asking for a frame that never came (the web plan live-resilience R18, 2026-12-11): `again` from the tab,
+ * `{k, missing, after}`, either role, a burst of 3 then one every 5 s, at most 512 bytes. `missing` is 0 to 5 of this
+ * host's frame counters, rising, that the page saw passed over; `after` is the last counter that came, -1 for none, to
+ * ask for what may have followed it, or null. One of the two says something. The host publishes those it still keeps
+ * again, the same bytes, and refuses and logs the rest; a host before it drops it as an unknown kind, counted, and the
+ * session goes on.
+ */
+const AGAIN_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'again',
+    direction: 'tab>host',
+    burst: AGAIN_BURST,
+    everySeconds: AGAIN_EVERY_SECONDS,
+    maxBytes: AGAIN_BYTES,
+    whenFull: 'drop-oldest',
+    roles: ALL_ROLES,
+  },
+];
+
 /**
  * Every kind a session carries, as the website registers them: this project's six (R20: the three a tab sends and the
- * three a host sends), then Cloud Connect 3's, Cloud Connect 4's, Cloud Connect 5's, the console's two, the
- * applications' two and the upload's two.
+ * three a host sends), then Cloud Connect 3's, an application's own API's four, Cloud Connect 4's, Cloud Connect 5's, the
+ * console's two, the applications' two and the upload's two. The API's four come after the channel kinds so that every
+ * kind counted from the end stays where it was.
  */
 export const FRAME_KINDS: readonly FrameKind[] = [
   {
@@ -416,6 +531,7 @@ export const FRAME_KINDS: readonly FrameKind[] = [
     roles: null,
   },
   ...CHANNEL_KINDS,
+  ...API_KINDS,
   ...FILE_KINDS,
   ...CLOSE_KINDS,
   ...APP_KINDS,
@@ -424,6 +540,7 @@ export const FRAME_KINDS: readonly FrameKind[] = [
   ...SWITCHES_KINDS,
   ...READS_KINDS,
   ...TRACE_KINDS,
+  ...AGAIN_KINDS,
 ];
 
 /** The most frames a second a session's kinds may add up to in one direction (R41). */
@@ -444,12 +561,34 @@ function sealedSize(maxBytes: number): number {
   return Math.ceil(((paddedSize(maxBytes) + GCM_TAG_BYTES) * BASE64_OUT) / BASE64_IN) + ENVELOPE_OVERHEAD;
 }
 
+/** A kind's bucket: its group, or the kind itself where it has none. */
+export function bucketOf(kind: FrameKind): string {
+  return kind.group ?? kind.kind;
+}
+
+/** The fields every kind of a group shares, and what a problem calls each. */
+const GROUP_FIELDS = [
+  ['direction', 'direction'],
+  ['burst', 'burst'],
+  ['everySeconds', 'rate'],
+] as const;
+
 /** What is wrong with a registry, as sentences; empty when it holds (R20, R41). */
 export function registryProblems(kinds: readonly FrameKind[]): string[] {
   const names = kinds.map((each) => each.kind);
   const twice = new Set(names).size === names.length ? [] : ['a kind is registered twice'];
+  // A group is one bucket, so it adds its rate once: the first of its kinds stands for it.
+  const alone = kinds.filter((each, at) => kinds.findIndex((other) => bucketOf(other) === bucketOf(each)) === at);
+  const groups = [...new Set(kinds.flatMap((each) => (each.group === undefined ? [] : [each.group])))].flatMap(
+    (group) => {
+      const members = kinds.filter((each) => each.group === group);
+      return GROUP_FIELDS.filter(([field]) => members.some((each) => each[field] !== members[0]?.[field])).map(
+        ([, name]) => `the group ${group} has kinds of different ${name}`,
+      );
+    },
+  );
   const rates = DIRECTIONS.flatMap((direction) => {
-    const rate = kinds
+    const rate = alone
       .filter((each) => each.direction === direction)
       .reduce((sum, each) => sum + 1 / each.everySeconds, 0);
     return rate > DIRECTION_FRAMES_PER_SECOND
@@ -467,7 +606,7 @@ export function registryProblems(kinds: readonly FrameKind[]): string[] {
       ? []
       : [`${kind.kind} names roles for the wrong direction`]),
   ]);
-  return [...twice, ...rates, ...each];
+  return [...twice, ...rates, ...groups, ...each];
 }
 
 export function kindOf(name: string): FrameKind | undefined {
@@ -505,7 +644,7 @@ interface Caps {
 }
 
 /**
- * What `asha --cloud` stored for this binding, as the relay acts on it (docs/plans/cloud-connect-all.md R12): for the
+ * What `asha --cloud` stored for this binding, as the relay acts on it (docs/plans/archive/cloud-connect-all.md R12): for the
  * website to say which feature is off and the command that turns it on.
  */
 export interface Switches {
@@ -524,7 +663,7 @@ export interface Switches {
   readonly thumbs: boolean;
   /**
    * Whether the host answers the owner's `delete` and `rename` file requests: the relay runs the uploader
-   * (docs/plans/files-delete-rename.md R8). A website that does not know the field ignores it.
+   * (docs/plans/archive/files-delete-rename.md R8). A website that does not know the field ignores it.
    */
   readonly manage: boolean;
   /**
@@ -534,6 +673,12 @@ export interface Switches {
    * does not know the field ignores it.
    */
   readonly s3put: boolean;
+  /**
+   * The host takes one upload with any number of an application's messages while the server keeps it, and refuses one it
+   * keeps no more `upload_gone` (applications R82): always true. An older host has no such field, and a website that does
+   * not know it ignores it.
+   */
+  readonly reuse: true;
   /** The channels' mode in force. */
   readonly channels: 'off' | 'watch' | 'on';
 }
@@ -548,11 +693,12 @@ const SWITCH_FLAGS = [
   'thumbs',
   'manage',
   's3put',
+  'reuse',
 ] as const;
 const SWITCHES_KEYS = [...SWITCH_FLAGS, 'channels', 'k'].sort(byCodeUnit).join(',');
 const CHANNEL_MODES: ReadonlySet<unknown> = new Set(['off', 'watch', 'on']);
 
-/** Whether a `switches` frame's body is of its form: `k`, the nine flags and `channels`, and nothing else. */
+/** Whether a `switches` frame's body is of its form: `k`, the ten flags and `channels`, and nothing else. */
 export function switchesBodyOk(body: Readonly<Record<string, unknown>>): boolean {
   return (
     body['k'] === 'switches' &&
@@ -618,7 +764,7 @@ export function sampleFits(sample: Sample): boolean {
 
 /** R28's six, always present. */
 const SAMPLE_KEYS = ['cpuLoad', 'memUsed', 'memTotal', 'diskFree', 'agents', 'models'] as const;
-/** host-facts R13: each present only when read, and only to a binding that agreed to text 3. */
+/** host-facts R13: each present only when read, and only to a binding that agreed to text 3 or a later one that names them. */
 const USAGE_BOUNDS: Readonly<Record<keyof UsageFigures, readonly [number, number]>> = {
   cpuCores: [1, 1_024],
   cpuPercent: [0, 100],
@@ -668,6 +814,7 @@ export type HostFrame =
   | { readonly kind: 'switches'; readonly switches: Switches }
   | { readonly kind: 'host_bye'; readonly why: HostByeReason }
   | { readonly kind: HostChannelKind; readonly body: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'api_res' | 'api_end'; readonly body: Readonly<Record<string, unknown>> }
   | InferenceHostFrame;
 
 /** A frame from the tab, read and checked. */
@@ -679,9 +826,12 @@ export type TabFrame =
   | ({ readonly kind: 'ch_action' } & ActionFrame)
   | ({ readonly kind: 'file_req' } & (FileRequest | FileRead))
   | ({ readonly kind: 'app_req' } & AppRequest)
+  | { readonly kind: 'api_req'; readonly request: ApiRequest }
+  | { readonly kind: 'api_cancel'; readonly id: string }
   | { readonly kind: 'up_s3'; readonly up: UpS3 }
   | { readonly kind: 'reads'; readonly sample: readonly string[] }
   | { readonly kind: 'trace'; readonly about: TraceAbout; readonly lines: readonly string[] }
+  | { readonly kind: 'again'; readonly missing: readonly number[]; readonly after: number | null }
   | InferenceTabFrame;
 
 /** Why a frame from the tab was dropped and counted (R20). */
@@ -740,11 +890,35 @@ function traceLinesOk(value: unknown): value is readonly string[] {
   );
 }
 
+/** A frame counter: a whole number from 0, below 2^48 (relay-crypto.ts). */
+const COUNTER_BOUND = 2 ** 48;
+const isCounter = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) < COUNTER_BOUND;
+
+/** An `again` of its exact form: at most five counters, rising, and the last that came, one of the two saying something. */
+function readAgain(value: Readonly<Record<string, unknown>>): TabFrame | undefined {
+  const { missing, after } = value;
+  if (!hasExactly(value, ['k', 'missing', 'after']) || !Array.isArray(missing) || missing.length > AGAIN_MOST)
+    return undefined;
+  const rising = missing.every((each, at) => isCounter(each) && (at === 0 || each > (missing[at - 1] as number)));
+  const last = after === null || after === -1 || isCounter(after);
+  if (!rising || !last || (missing.length === 0 && after === null)) return undefined;
+  return { kind: 'again', missing: missing as number[], after: after };
+}
+
 /** The readers of the kinds a later project added, each of its own module (applications R62, R80; CC4). */
 const LATER_READERS: Readonly<Record<string, (value: Readonly<Record<string, unknown>>) => TabFrame | undefined>> = {
   app_req: (value) => {
     const request = readAppRequest(value);
     return request === undefined ? undefined : { kind: 'app_req', ...request };
+  },
+  api_req: (value) => {
+    const request = readApiRequest(value);
+    return request === undefined ? undefined : { kind: 'api_req', request };
+  },
+  api_cancel: (value) => {
+    const cancel = readApiCancel(value);
+    return cancel === undefined ? undefined : { kind: 'api_cancel', id: cancel.id };
   },
   up_s3: (value) => {
     const up = readUpS3(value);
@@ -763,6 +937,7 @@ const LATER_READERS: Readonly<Record<string, (value: Readonly<Record<string, unk
       ? { kind: 'trace', about: about as TraceAbout, lines }
       : undefined;
   },
+  again: readAgain,
   file_req: (value) => {
     const request = value['form'] === 'read' ? readFileRead(value) : readFileRequest(value);
     return request === undefined ? undefined : { kind: 'file_req', ...request };
@@ -828,6 +1003,12 @@ function hostByeBody(why: string): Readonly<Record<string, unknown>> {
   return { k: 'host_bye', why };
 }
 
+/** Whether a body-carrying host frame's body, `k` included, is of its kind's form: a channel kind's, or an API kind's. */
+function bodyOk(kind: HostChannelKind | 'api_res' | 'api_end', body: Readonly<Record<string, unknown>>): boolean {
+  if (kind === 'api_res') return apiResOk(body);
+  return kind === 'api_end' ? apiEndOk(body) : hostBodyOk(kind, body);
+}
+
 /** A host frame's plaintext, held to its kind's size: a frame over it is a defect and throws. */
 export function writeHostFrame(frame: HostFrame): Buffer {
   let body: Readonly<Record<string, unknown>> = { k: 'heartbeat_ack' };
@@ -844,7 +1025,7 @@ export function writeHostFrame(frame: HostFrame): Buffer {
   if (isInferenceHostFrame(frame)) body = writeInferenceFrame(frame);
   if ('body' in frame) {
     body = { k: frame.kind, ...frame.body };
-    if (!hostBodyOk(frame.kind, body)) throw new Error(`a ${frame.kind} frame is not of its form`);
+    if (!bodyOk(frame.kind, body)) throw new Error(`a ${frame.kind} frame is not of its form`);
   }
   const plain = Buffer.from(JSON.stringify(body), 'utf8');
   const kind = kindOf(frame.kind);
@@ -914,7 +1095,8 @@ export const RECEIVE_TOLERANCE = 1;
 const WHOLE_TOKEN = 1 - 1e-9;
 
 /**
- * A count of one session's frames of each kind (R20): a token bucket per kind. A sender waits for a token before a
+ * A count of one session's frames of each kind (R20): a token bucket per kind, or per group where kinds share one (the
+ * Part 2 list S1: the kinds of a group are one rate). A sender waits for a token before a
  * frame goes, and its bucket is its rate exactly (no `tolerance`); a receiver's holds `RECEIVE_TOLERANCE` frames more,
  * and an authentic frame over it waits in the receiver's `RateHold` until `waitMs` says its turn has come, never
  * dropped (the web plan cloud-connect-wake-telemetry.md R20 as amended 2026-12-06).
@@ -927,7 +1109,7 @@ export class KindRates {
   admit(kind: FrameKind, nowMs: number): boolean {
     const refilled = this.refilled(kind, nowMs) ?? kind.burst + this.tolerance;
     const admitted = refilled >= WHOLE_TOKEN;
-    this.buckets.set(kind.kind, { tokens: admitted ? refilled - 1 : refilled, at: nowMs });
+    this.buckets.set(bucketOf(kind), { tokens: admitted ? refilled - 1 : refilled, at: nowMs });
     return admitted;
   }
 
@@ -940,7 +1122,7 @@ export class KindRates {
 
   /** The tokens in `kind`'s bucket at `nowMs`, or undefined before its first frame (a full bucket). */
   private refilled(kind: FrameKind, nowMs: number): number | undefined {
-    const bucket = this.buckets.get(kind.kind);
+    const bucket = this.buckets.get(bucketOf(kind));
     if (bucket === undefined) return undefined;
     const capacity = kind.burst + this.tolerance;
     return Math.min(capacity, bucket.tokens + (nowMs - bucket.at) / (kind.everySeconds * MS_PER_SECOND));

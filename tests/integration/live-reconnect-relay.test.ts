@@ -8,9 +8,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { AGREEMENT_NUMBER, storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
 import { LoopbackControl, type ControlApi } from '../../src/daemon/cloud/channel-control.js';
 import { ChannelRelay } from '../../src/daemon/cloud/channel-relay.js';
-import { AGREEMENT_NUMBER, type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
+import { type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
 import type { ChannelAction } from '../../src/daemon/cloud/channel-frames.js';
 import type { HostFrame } from '../../src/daemon/cloud/relay-frames.js';
 import type { Channel } from '../../src/daemon/channel/index.js';
@@ -23,7 +24,7 @@ const AGENT = 'artist-1';
 const SETTINGS: ChannelSettings = {
   hostId: 'h',
   mode: 'on',
-  agreement: { number: AGREEMENT_NUMBER, at: '2026-12-07T10:00:00.000Z', how: 'terminal' },
+  agreement: { number: storedAgreement(AGREEMENT_NUMBER), at: '2026-12-07T10:00:00.000Z', how: 'terminal' },
   user: 'alice',
 };
 /** How long the test waits for a frame to cross the real route: far over a loopback stream's milliseconds. */
@@ -68,6 +69,7 @@ function open(sid: string): void {
     sid,
     cal: `cal-${sid}`,
     role: 'owner',
+    waiting: () => 0,
     send: (frame: HostFrame) => {
       if (!('body' in frame)) throw new Error('not a channel frame');
       sent.get(sid)?.push({ k: frame.kind, ...frame.body });
@@ -78,7 +80,7 @@ function open(sid: string): void {
 
 function act(sid: string, id: number, action: ChannelAction): void {
   relay.heard(sid);
-  relay.frame(sid, { kind: 'ch_action', id, action });
+  relay.frame(sid, { kind: 'ch_action', id, action }, id);
 }
 
 const kinds = (sid: string): unknown[][] =>
@@ -121,6 +123,15 @@ beforeEach(async () => {
     readSettings: () => Promise.resolve(SETTINGS),
     stageAllows: () => true,
     grants: () => [],
+    access: {
+      loginUser: 'local-user',
+      hasApi: () => false,
+      minted: () => [],
+      changed: () => undefined,
+      left: () => undefined,
+      sharing: () => true,
+      writes: () => undefined,
+    },
     history: () =>
       Promise.resolve([
         {

@@ -4,13 +4,21 @@
 // through an in-memory PidLockFs (the injected fs is the documented seam, debt-paydown R19); the happy paths and
 // the sentinel's release-and-return run against the real filesystem.
 
-import { mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import type { ExecFileException } from 'node:child_process';
+import { mkdtemp, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { LockHeld, acquirePidLock, type PidLockFs, isAlive, liveOf } from '../../src/daemon/process/pid-lock.js';
+import {
+  LockHeld,
+  acquirePidLock,
+  type PidLockFs,
+  isAlive,
+  liveOf,
+  startedAfterWritten,
+} from '../../src/daemon/process/pid-lock.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 
@@ -94,6 +102,8 @@ function inMemoryPidLockFs(initial: Readonly<Record<string, string>>, faults: Fa
       slept.push(ms);
     },
     now: () => 0,
+    // No process here started after its lock was written, unless a test says so (persistent-macos R14).
+    startedAfter: () => Promise.resolve(false),
   };
   if (faults.sentinelHolderReadFails !== undefined || faults.vanishOnce !== undefined) {
     const plainRead = fs.read.bind(fs); // bound before the wrapping, which reassigns fs.read
@@ -212,6 +222,134 @@ describe('acquirePidLock', () => {
     expect(logger.entries).toEqual([
       { level: 'warn', event: 'lock.stale_cleared', fields: { file, holder: Number.NaN } },
     ]);
+  });
+});
+
+// After a power cut or a SIGKILL the lock file stays, and at the next boot its holder's number may be another program's
+// (docs/plans/archive/persistent-macos.md R14, A14): a process that started after the lock was written never held it.
+describe('a lock whose holder’s process id was used again', () => {
+  it('is cleared, the reason logged, and taken', async () => {
+    const asks: [number, string][] = [];
+    const fs = inMemoryPidLockFs({ [file]: '777' });
+    await acquirePidLock({
+      file,
+      pid: PID,
+      isAlive: alive(true),
+      logger,
+      fs: {
+        ...fs,
+        startedAfter: (pid, path) => {
+          asks.push([pid, path]);
+          return Promise.resolve(true);
+        },
+      },
+    });
+
+    expect(fs.files.get(file)).toBe(String(PID));
+    expect(asks).toEqual([[777, file]]);
+    expect(logger.entries).toEqual([
+      { level: 'warn', event: 'lock.stale_cleared', fields: { file, holder: 777, reason: 'pid_reused' } },
+    ]);
+  });
+
+  it('is cleared past a clear-sentinel whose holder’s id was used again too, with no wait', async () => {
+    const sentinel = `${file}.clear`;
+    const fs = inMemoryPidLockFs({ [file]: '777', [sentinel]: '5151' });
+    const asks: [number, string][] = [];
+    await acquirePidLock({
+      file,
+      pid: PID,
+      isAlive: alive(true),
+      logger,
+      fs: {
+        ...fs,
+        startedAfter: (pid, path) => {
+          asks.push([pid, path]);
+          return Promise.resolve(true);
+        },
+      },
+    });
+
+    expect(fs.files).toEqual(new Map([[file, String(PID)]]));
+    expect(fs.slept).toEqual([]);
+    expect(asks).toEqual([
+      [777, file],
+      [5151, sentinel],
+    ]);
+  });
+
+  it('fails the take, and leaves the lock, when the process’s start cannot be read', async () => {
+    const fs = inMemoryPidLockFs({ [file]: '777' });
+    await expect(
+      acquirePidLock({
+        file,
+        pid: PID,
+        isAlive: alive(true),
+        logger,
+        fs: { ...fs, startedAfter: () => Promise.reject(new Error('ps failed')) },
+      }),
+    ).rejects.toThrow('ps failed');
+    expect(fs.files).toEqual(new Map([[file, '777']]));
+  });
+
+  it('on the real filesystem and process table: this process holds a lock written now, and never one from 2020', async () => {
+    await writeFile(file, String(process.pid));
+    await expect(acquirePidLock({ file, pid: PID, isAlive, logger })).rejects.toBeInstanceOf(LockHeld);
+
+    await utimes(file, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+    await acquirePidLock({ file, pid: PID, isAlive, logger });
+    expect(await readFile(file, 'utf8')).toBe(String(PID));
+    expect(logger.entries).toEqual([
+      { level: 'warn', event: 'lock.stale_cleared', fields: { file, holder: process.pid, reason: 'pid_reused' } },
+    ]);
+  });
+});
+
+describe('startedAfterWritten (ps against the file’s write time)', () => {
+  /** ps answering `error`, `stdout` and `stderr`, each call recorded. */
+  function ps(error: Partial<ExecFileException> | null, stdout: string, stderr = '') {
+    const calls: unknown[] = [];
+    const run: Parameters<typeof startedAfterWritten>[0] = (command, args, options, callback) => {
+      calls.push([command, args, options]);
+      callback(error as ExecFileException | null, stdout, stderr);
+    };
+    return { calls, run };
+  }
+  const WRITTEN = new Date('2026-12-11T03:05:12Z');
+  beforeEach(async () => {
+    await writeFile(file, '777');
+    await utimes(file, WRITTEN, WRITTEN);
+  });
+
+  it.each([
+    ['Fri Dec 11 03:05:18 2026\n', true, 'six seconds after'],
+    ['Fri Dec 11 03:05:17 2026\n', false, 'five: a clock set back since its start'],
+    ['Fri Dec 11 03:05:12 2026\n', false, 'the same second'],
+    ['Wed Dec  2 23:59:59 2026    \n', false, 'days before, its day padded'],
+  ])('%j: %s (%s)', async (stdout, expected) => {
+    const { calls, run } = ps(null, stdout);
+    expect(await startedAfterWritten(run)(777, file)).toBe(expected);
+    expect(calls).toEqual([
+      [
+        '/bin/ps',
+        ['-o', 'lstart=', '-p', '777'],
+        { timeout: 2_000, killSignal: 'SIGKILL', env: { LC_ALL: 'C', TZ: 'UTC' } },
+      ],
+    ]);
+  });
+
+  it('a process gone by then did not start after it', async () => {
+    expect(await startedAfterWritten(ps({ code: 1 }, '').run)(777, file)).toBe(false);
+  });
+
+  it.each([
+    ['a timeout', { killed: true, code: undefined }, '', '', 'timed out after 2000 ms'],
+    ['another exit', { code: 2 }, '', 'ps: bad\n', 'exit 2 ps: bad'],
+    ['an exit 1 that printed', { code: 1 }, '', 'ps: no\n', 'exit 1 ps: no'],
+    ['a text that is no time', null, 'soon\n', '', 'answered "soon"'],
+  ])('%s rejects, naming ps and the process', async (_, error, stdout, stderr, reason) => {
+    const { run } = ps(error, stdout, stderr);
+    await expect(startedAfterWritten(run)(777, file)).rejects.toThrow(`ps -o lstart= -p 777 failed: ${reason}`);
   });
 });
 

@@ -749,7 +749,7 @@ describe("the demo commands' resolve hook (tools/demos/ts-hooks.mjs)", () => {
   });
 });
 
-describe("the recorder's models of a demo (docs/plans/model-ladder.md R12; A12)", () => {
+describe("the recorder's models of a demo (docs/plans/archive/model-ladder.md R12; A12)", () => {
   it("lists every rung of a member's model ladder, and whether the cache holds each", async () => {
     const root = await mkdtemp(join(tmpdir(), 'asha-record-ladder-'));
     const demo = await writeLadderedDemoTree(root);

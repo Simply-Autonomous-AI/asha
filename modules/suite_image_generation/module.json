@@ -3,8 +3,8 @@
   "kind": "TeamPack",
   "version": "0.1.0",
   "files": {
-    "analyst.json": "b4a6f96bf3eb53cbbb4a451d977c2e07f577acc2f58fc0326083402932ff17c2",
-    "artist.json": "08dbf7581d45112eb0a5d336f47fe9cea11d5f7cf31da5f1e0e98b7153547161",
+    "analyst.json": "7ecb5cd3332f40bd15cbcdf6d26ce6c65ffb11b2663d63bd2abc5e9913f4b9d9",
+    "artist.json": "fe8b45e9d3c30e3c0f9bee7af370b0f7410799f133f1dcca229c97f7e755f461",
     "checks/fixture-crop.jpg": "30f9cb43d383dea6a6ac799920c59e9d1610d1ac75566ad19669c741144be41b",
     "checks/fixture-landscape-preview.png": "ed30c5f3d848b0e04314f88dd5d6a7ddbb28b7d2278f47444ec18ba4bca46429",
     "checks/fixture-landscape.png": "89ca4b0da4050eb56d3f9385cbae8a6c3a8e84fd9899fb9664163fcd4a908059",
@@ -13,13 +13,13 @@
     "checks/fixture-preview.png": "80d2a3f2619ea78e23d0639dd57aaaf4b3410071f855d3d1a4df1843106ec817",
     "checks/fixture.jpg": "13552bd85710a23841defe737dbc528689d9951e1965610e087988e997ae7b55",
     "checks/fixture.png": "9027abf8b6c5c16a89b00236db7eda157b1ec60a7bfa102990ec16602cf39ff3",
-    "checks/fixture.py": "4801ace130d7f1e997756e429e9d7b6943c73d8df884f57c7b0fbcc70ff61e50",
+    "checks/fixture.py": "52e4277624e3e29e5ef3eec2fa7b65d444e0eae4531f06dc27151348f32d907c",
     "critic.json": "df99399b42b742bace24db2a165203e91a5a6a43ddeddb6ee114980c9146539b",
-    "director.json": "4b491b6d914e94d97736758d2fb3ea7e403d9a1cd54da650438576185d4b4f99",
+    "director.json": "b734130539e7c6aedec9147c836ee40c6d5c9e8276468fb2297efd45f9856125",
     "python/imagesfx/licences.json": "e995be5663407117cd0f2a1ecd4360dac6a8a5839e08b54891e2bac2f50e2940",
     "python/imagesfx/requirements.lock": "e9a62adcdbdab86c6d0531f510aa476c55d9ab8814a169888395104b2c607458",
-    "team.json": "a65c3460eaec1d13b6ebee7a03b27a8a5033f3e827b508f466637161fc3c1d29",
-    "writer.json": "44fec1c7ff45ef13d0d7250e6803089fb3beb8ce4a661bc1d8a59b663fbd6374"
+    "team.json": "2105c2de566f3dad2c69dcfdb271b00d46f1c3f20968deda129350279b808267",
+    "writer.json": "8e4f6bb9277927a69ba730e3dce928d8a0c38f7f1a4e75953e07d2572c013f39"
   },
   "licence": {
     "id": "Apache-2.0",
@@ -48,7 +48,7 @@
     {
       "name": "generate",
       "env": "imagesfx",
-      "description": "The suite's stand-in for image_generation's generate, on the rung the `pipeline` argument names (docs/plans/image-generation.md R16): copies the committed fixture image and preview to <name>.png and <name>-preview.png in out and writes <name>.json (docs/plans/archive/text-to-image.md R9).",
+      "description": "The suite's stand-in for image_generation's generate, on the rung the `pipeline` argument names (docs/plans/archive/image-generation.md R16): copies the committed fixture image and preview to <name>.png and <name>-preview.png in out and writes <name>.json (docs/plans/archive/text-to-image.md R9).",
       "classes": [],
       "timeoutMs": 60000,
       "prefix": [
@@ -182,7 +182,7 @@
     {
       "name": "edit",
       "env": "imagesfx",
-      "description": "The suite's stand-in for image_generation's edit of a PNG or JPEG, on the rung the `pipeline` argument names (docs/plans/image-generation.md R16): copies the committed fixture image and preview to <name>.png and <name>-preview.png in out and writes <name>.json (docs/plans/archive/text-to-image.md R9).",
+      "description": "The suite's stand-in for image_generation's edit of a PNG or JPEG, on the rung the `pipeline` argument names (docs/plans/archive/image-generation.md R16): copies the committed fixture image and preview to <name>.png and <name>-preview.png in out and writes <name>.json (docs/plans/archive/text-to-image.md R9).",
       "classes": [],
       "timeoutMs": 60000,
       "prefix": [
@@ -323,7 +323,7 @@
     {
       "name": "crops",
       "env": "imagesfx",
-      "description": "The suite's stand-in for image_generation's crops (docs/plans/film-crew.md R17a, R52): checks the figures as the real command does, copies the committed fixture-crop.jpg as <name>f<i>.jpg for each and writes <name>-crops.json with the manifest the real command computes for the image's size.",
+      "description": "The suite's stand-in for image_generation's crops (docs/plans/archive/film-crew.md R17a, R52): checks the figures as the real command does, copies the committed fixture-crop.jpg as <name>f<i>.jpg for each and writes <name>-crops.json with the manifest the real command computes for the image's size.",
       "classes": [],
       "timeoutMs": 60000,
       "prefix": [

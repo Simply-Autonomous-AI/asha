@@ -36,6 +36,7 @@ if (process.argv[2] === 'erase-user') {
   };
   const environment = readAgentEnvironment(process.env);
   const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
+  const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
   const client = new HarnessClient({
     environment,
     chatTimeoutMs: AGENT_CHAT_TIMEOUT_MS,
@@ -44,7 +45,7 @@ if (process.argv[2] === 'erase-user') {
     filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
     streamIdleTimeoutMs: 45_000,
     // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
-    fetch: createHarnessFetch(harnessHttpAgent()),
+    fetch: createHarnessFetch(harnessHttpAgent(), log),
     telemetry,
   });
   await exitOnFailure(
@@ -59,7 +60,7 @@ if (process.argv[2] === 'erase-user') {
         workspace: '/workspace',
         // The channel's file space, mounted by the harness in every agent container (docs/plans/archive/agent-files.md R4, R10).
         channelSpace: '/channel',
-        log: new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() }),
+        log,
         drainMs: AGENT_DRAIN_MS,
       });
     },

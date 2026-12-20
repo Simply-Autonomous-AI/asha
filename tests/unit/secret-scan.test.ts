@@ -1,4 +1,4 @@
-// The secret scans fail on a planted secret (docs/plans/oss-release.md R5, R7, R8; A6), with the real gitleaks: a fake
+// The secret scans fail on a planted secret (docs/plans/archive/oss-release.md R5, R7, R8; A6), with the real gitleaks: a fake
 // AWS access key id and a fake PEM private-key block, each built here from parts at run time so no source file holds a
 // match, planted in a temporary folder (R5's scan) and in a commit that a later commit deletes (R8's); each scan names
 // the rule and the file (and the commit), and no output carries the value. GITLEAKS_CONFIG naming an empty rule set

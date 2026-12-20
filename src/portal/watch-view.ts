@@ -3,7 +3,7 @@
 // prints it, and in the details area as `--watch --verbose` prints it); the channel drawn as a scene of robots beside
 // it, one height with it; the teams and recipes on the channel above both; each online agent's telemetry, asked for
 // every 1,000 ms while the watch is open; a message box under the thread, its files picked or dropped on it uploaded
-// as the Send view uploads them (docs/plans/image-generation.md R20); Run demo, which runs a pattern demo's
+// as the Send view uploads them (docs/plans/archive/image-generation.md R20); Run demo, which runs a pattern demo's
 // page on a fresh channel while it is watched; and Stop demo, which stops that demo's agents once it has run, then
 // the model servers no agent still needs (docs/plans/archive/portal-demo-stop.md R5, R6).
 
@@ -120,7 +120,7 @@ export class WatchView {
   private channel = '';
   private telemetryAnswer: TelemetryResponse | undefined;
   /**
-   * The user picked a To this watch (docs/plans/team-default-recipient.md R7): from then on the box keeps their choice,
+   * The user picked a To this watch (docs/plans/archive/team-default-recipient.md R7): from then on the box keeps their choice,
    * and the team's entry is no longer filled in.
    */
   private toChosen = false;
@@ -675,8 +675,8 @@ export class WatchView {
     this.growCompose();
     this.composeFiles.value = '';
     this.showPicked([]);
-    const sent = (file: File, path: string): void => {
-      this.thread.sent(path, file);
+    const sent = (file: File, sha256: string): void => {
+      this.thread.sent(sha256, file);
     };
     const conversed = await converse({
       client: this.client,

@@ -1,4 +1,4 @@
-"""Certification is structural (docs/plans/nonneural-3d-modeler.md R16, B14).
+"""Certification is structural (docs/plans/archive/nonneural-3d-modeler.md R16, B14).
 
 ``python -I -B publish.py <spec_path> <candidate_dir> <previews_dir> <dest>``
 refuses a ``spec_path`` that is not the candidate's own build's

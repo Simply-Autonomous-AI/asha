@@ -1,4 +1,4 @@
-// R22 and R23 of docs/plans/model-training-team.md: the eval that earns a rung of the pack's ladder
+// R22 and R23 of docs/plans/archive/model-training-team.md: the eval that earns a rung of the pack's ladder
 // training-reasoning — its eval.json, its scorers (a script and no model) against the fixtures of the three kinds the
 // repository holds and a strategy case of the fourth, the runner's check of the granted strategy cases' folder against
 // strategy-cases.sha256, its runs, the record each rung's run writes through model-ladder's shared writer, and the

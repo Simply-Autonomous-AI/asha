@@ -1,4 +1,4 @@
-// The coding team's run record (docs/plans/coding-team.md R21). The record leaves the director's container only with
+// The coding team's run record (docs/plans/archive/coding-team.md R21). The record leaves the director's container only with
 // the copy-out, through the runtime's copyOut, as one regular-file entry holding one uncompressed tar of at most 64 MiB.
 // That tar is read as a stream and refused whole, logged repo.copy_out_refused, unless every entry is a regular file
 // or a folder whose name matches RECORD_NAME (no leading /, no .., no component beginning with .), there are at most 10,000

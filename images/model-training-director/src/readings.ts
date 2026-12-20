@@ -1,4 +1,4 @@
-// One reading of one frozen set, as the ledger says where it stands (docs/plans/model-training-team.md R10, R15, R16,
+// One reading of one frozen set, as the ledger says where it stands (docs/plans/archive/model-training-team.md R10, R15, R16,
 // R25, R33, R34): an `mlx` kind is one `measure` job; a `served` kind is a serve of the quantised file, its collection
 // in chunks, a `score` job, the run model's removal, and `defects` when the set is in force and of a kind it covers —
 // R25's posts of one reading of one set. Pure: `readingStep` names the next step, the turns do it, one a delivery.

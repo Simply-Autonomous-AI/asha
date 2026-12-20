@@ -262,7 +262,7 @@ describe('a message send names its user (cli-interactive R16, A15)', () => {
       const known = await knownItems(REPO, new Map());
       const lists = everyKnownItem(known);
       // What the shipped tree makes known today: its catalogue's and the Image Generation pack's apache-2.0 and MIT
-      // models, Llama 3.1's own licence (the HiDream rungs' text encoder, docs/plans/image-generation.md R7), the image
+      // models, Llama 3.1's own licence (the HiDream rungs' text encoder, docs/plans/archive/image-generation.md R7), the image
       // pack's notice (shipped from 0.2.11) and the harness's own, the thumbnail container's (R11). The items of the
       // pack the public export leaves out are asserted by the internal agent-transcript-tree.test.ts.
       const shipped = knownListsWhere(REPO, known, false);

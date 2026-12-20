@@ -1,4 +1,4 @@
-// A command plugin's paths (docs/plans/extension-modules.md R30, R32): what a `roots` entry may name, checked at the
+// A command plugin's paths (docs/plans/archive/extension-modules.md R30, R32): what a `roots` entry may name, checked at the
 // launch; and where each path argument of a call lies — inside the channel file space or a named root, in a mode that
 // root permits, never on the credential deny list, never (to write) a git directory, a shell start-up file or a
 // launch agent. Every comparison is after Unicode NFC normalisation and case folding (APFS is case-insensitive).

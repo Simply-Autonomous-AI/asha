@@ -10,7 +10,7 @@ Several voters with different guidance answer the same question on their own; an
 <div class="facts"><span>written 2026-09-29</span><span>status: <span class="badge built">built</span> 2026-09-29, three recorded runs and one under its bound, all green</span><span>team: <a href="../../teams/vote/team.json"><code>teams/vote/</code></a></span><span>test: <a href="../../tests/agents/p10-voting.test.ts"><code>tests/agents/p10-voting.test.ts</code></a></span><span>plan: <code>docs/plans/archive/patterns-phase-2.md</code></span></div>
 
 > [!SUMMARY]
-> - Scenarios: `p10-a`, as `docs/plans/orchestration-patterns.md` specifies them.
+> - Scenarios: `p10-a`, as `docs/plans/archive/orchestration-patterns.md` specifies them.
 > - Built: its three recorded runs with every member on `qwen3-8b-q4_k_m` passed, then one under the bound they set, at `0f047be` (runs (`docs/plans/archive/patterns-phase-2.md`)); moved 2026-10-10 by `docs/plans/archive/demo-model-pico.md` R3, with its routers on `qwen3-8b-q4_k_m` and its sub-agents on `pico-v2-q8_0`: three recorded runs passed at `6eed097` with the move, then one under the bound they set at `8dd3a26` (runs (`evals/probes/demo-model-pico-runs-2026-10-09/README.md`)); its checker's every claim is also unit-tested on fixtures.
 > - Models: `aggregator` on `qwen3-8b-q4_k_m`; `voter-cautious`, `voter-bold`, `voter-thrifty` on `pico-v2-q8_0`.
 > - The voters run the same model at temperature 0 and differ only in their guidance (orchestration-patterns R2); no voter sees another's answer.
@@ -33,7 +33,7 @@ Recorded at `fb3d995` on 2026-10-16, its team on `pico-v2-q8_0` and `qwen3-8b-q4
 
 ## Run it {#run}
 
-Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/orchestration-patterns.md` R8): 30,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p10-a's 19,893 ms in run 3 at `6eed097` with the move, times 1.5 (29,839.5), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 29,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p10-a's 18,777 ms at `0896f67`, times 1.5 (28,166), rounded up to a whole second; the cap is 45,000 ms.
+Launch the team, then send a scenario's message: exactly the commands below, which the demo's agent-suite file reads from this page and runs. The `# bound` line is the most a request may take (`docs/plans/archive/orchestration-patterns.md` R8): 30,000 ms since 2026-10-10, set from its three recorded runs with its sub-agents on `pico-v2-q8_0` (`docs/plans/archive/demo-model-pico.md` R3) — the largest request, p10-a's 19,893 ms in run 3 at `6eed097` with the move, times 1.5 (29,839.5), rounded up to a whole second; the cap is 45,000 ms. *Before, with every member on `qwen3-8b-q4_k_m`:* 29,000 ms, set from its first three recorded runs (`docs/plans/archive/patterns-phase-2.md` R4) — the largest request, p10-a's 18,777 ms at `0896f67`, times 1.5 (28,166), rounded up to a whole second; the cap is 45,000 ms.
 
 ```asha-run
 ./asha --launch team=vote

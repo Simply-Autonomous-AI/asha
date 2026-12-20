@@ -1,4 +1,4 @@
-"""Where a pack command may write (docs/plans/nonneural-3d-modeler.md R16, corrected 2026-10-26).
+"""Where a pack command may write (docs/plans/archive/nonneural-3d-modeler.md R16, corrected 2026-10-26).
 
 Every command but ``publish`` writes inside one build's folder only — ``spec_write`` the build folder
 ``/channel/build-<n>/``, a modeler's command its candidate folder ``build-<n>/candidates/<member>/``,

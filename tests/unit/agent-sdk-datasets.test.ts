@@ -1,4 +1,4 @@
-// The agent SDK's dataset client (docs/plans/model-training-team.md R20, R28 (4); A18's member half): the search and
+// The agent SDK's dataset client (docs/plans/archive/model-training-team.md R20, R28 (4); A18's member half): the search and
 // the stage each posted to its route with the run's token and only its own fields, the search bounded at 45,000 ms
 // and the stage at 3,615,000 ms (the daemon's 30,000 and 3,600,000 and a margin of 15,000), a 200 answered as the
 // route gives it, refusals and failures among them, a 400 as `bad_request`, and any other status, or a body that is

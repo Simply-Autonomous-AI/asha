@@ -1,4 +1,4 @@
-// A scripted member's client of the daemon's dataset routes (docs/plans/model-training-team.md R20, R28 (4); A18): a
+// A scripted member's client of the daemon's dataset routes (docs/plans/archive/model-training-team.md R20, R28 (4); A18): a
 // search of the dataset host and the stage of one repository's current revision into the team's data folder, each
 // sent with the run's token and bounded by the route's own bound and a margin, as `context.jobs` bounds its calls
 // (src/agent-sdk/jobs.ts). A 200 is the route's answer, a refusal or failure among them (`invalid_arguments`,

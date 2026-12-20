@@ -1,4 +1,4 @@
-// The job specification (docs/plans/model-training-team.md R1, R8; its build notes "The job folder and the
+// The job specification (docs/plans/archive/model-training-team.md R1, R8; its build notes "The job folder and the
 // specification" and "The measures"): `spec.json` at the top of the granted job folder, parsed into one closed, typed
 // value or refused naming the field. Every key is closed; a refusal is data, `{ok: false, field, message}`, and the
 // director's launch says it.

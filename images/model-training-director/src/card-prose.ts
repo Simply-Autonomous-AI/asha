@@ -1,4 +1,4 @@
-// The card's prose, checked and filled by the director before `card` starts (docs/plans/model-training-team.md R18;
+// The card's prose, checked and filled by the director before `card` starts (docs/plans/archive/model-training-team.md R18;
 // A5; the owner's Answered 25). The release-engineer writes figures only as `{{<number key>}}` placeholders; this
 // fills each with the release candidate's number on that key as the ledger holds it, refuses a figure of the prose's
 // own, checks every licence involved against the release's in licences/compatible.json and makes the NOTICE lines.

@@ -24,7 +24,7 @@ export type ChannelAction =
   | { readonly a: 'list' }
   | { readonly a: 'subscribe'; readonly channel: string; readonly details: boolean }
   | { readonly a: 'unsubscribe'; readonly channel: string }
-  /** `upload` (docs/plans/applications.md R82): the id of an image this session uploaded and has not yet sent. */
+  /** `upload` (docs/plans/archive/applications.md R82): the id of an image this session uploaded and has not yet sent. */
   | {
       readonly a: 'say';
       readonly channel: string;
@@ -275,7 +275,7 @@ function deltaOk(body: Fields): boolean {
 
 /**
  * The host's kinds of this project, Cloud Connect 4's `file_info`, the console's `apps` and `app_job`
- * (console-live-fields R1, R4) and an application's `app_res` (docs/plans/applications.md R62), which share its queue
+ * (console-live-fields R1, R4) and an application's `app_res` (docs/plans/archive/applications.md R62), which share its queue
  * and budget.
  */
 export type HostChannelKind =

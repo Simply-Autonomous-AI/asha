@@ -1,6 +1,7 @@
 // The release's preconditions (tools/release/preconditions.mts, which `npm run release`, tools/release/pack.mts, runs
 // first), in-process over a scripted spawnSync and filesystem, each refusal with its exact call list; the formula; and
 // the guard that src/ has no install-mode branch. Plan: docs/plans/archive/brew-install.md, R2–R4, R6, R8–R12, R14; A9, A11.
+// An image with an API is released only with its document recorded (docs/plans/chat.md R27).
 // The release and its build run for real, against a temporary git repository, in
 // tests/integration/release.test.ts (the unit-test review's R1-LAT-004: they need the real npm, git and tar); the
 // check of the local tap's trust run for real is in tests/integration/release-tap.test.ts.
@@ -20,9 +21,13 @@ import { ENTRIES as PACKED, ReleaseRefused, tarballProblem } from '../../tools/r
 import type { SpawnText } from '../../tools/release/checks.mjs';
 import { unappliedDecisionsRefusal } from '../../tools/release/decisions.mjs';
 import { PUBLIC_FORMULA, PUBLIC_REPOSITORY, publicTarballUrl, renderFormula } from '../../tools/release/formula.mjs';
-import { checkPreconditions } from '../../tools/release/preconditions.mjs';
+import type { HeldBackPaths } from '../../tools/release/held-back.mjs';
+import { NOT_SHIPPED, checkPreconditions } from '../../tools/release/preconditions.mjs';
 import { shipsPublicly } from '../helpers/oss-tree.js';
 import { ENTRIES, REPO_ROOT } from '../helpers/release-fixture.js';
+
+/** What a release holds back, for the tests of the rules that are no held list's: none. */
+const NOTHING_HELD: HeldBackPaths = { held: [], dist: [] };
 
 const ROOT = '/repo';
 const HEAD = 'c0ffee0000000000000000000000000000000001';
@@ -45,19 +50,40 @@ const TAG_CALL = ['git', ['rev-parse', '--verify', '--quiet', 'refs/tags/v1.2.3^
 const HEAD_CALL = ['git', ['rev-parse', 'HEAD'], GIT];
 const LS_FILES_CALL = [
   'git',
-  [
-    'ls-files',
-    '--',
-    'modules/*/module.json',
-    'src/daemon/licences/index.ts',
-    ':(exclude)teams/suite-*',
-    ':(exclude)images/suite-*',
-    ':(exclude)recipes/suite-*',
-    ':(exclude)modules/suite_*',
-  ],
+  ['ls-files', '--', 'modules/*/module.json', 'src/daemon/licences/index.ts', ...NOT_SHIPPED],
   GIT,
 ];
 const showCall = (path: string): unknown[] => ['git', ['show', `HEAD:${path}`], GIT];
+/** The images with an API and the documents recorded for them (docs/plans/chat.md R27), after the notices and before the engines. */
+// The test-only images are left out as every release path leaves them out (R28): the same exclusions as the notices'.
+/**
+ * What every release path leaves out of the tree it reads (R28; tools/release/held-back.mts): the suite's fixtures, and
+ * what is held back. The tests build the call from the list the release builds and check the list's own content
+ * (held-back.test.ts), so that a task that adds to the list does not break each call here.
+ */
+const LICENCE_FILES_KEY = `git ls-files -- modules/*/module.json src/daemon/licences/index.ts ${NOT_SHIPPED.join(' ')}`;
+const API_FILES_KEY = `git ls-files -- :(glob)images/*/src/api.ts :(glob)images/*/openapi.json :(glob)images/*/openapi.released.json ${NOT_SHIPPED.join(' ')}`;
+const API_FILES_CALL = [
+  'git',
+  [
+    'ls-files',
+    '--',
+    ':(glob)images/*/src/api.ts',
+    ':(glob)images/*/openapi.json',
+    ':(glob)images/*/openapi.released.json',
+    ...NOT_SHIPPED,
+  ],
+  GIT,
+];
+/** The manifest of every image the release ships, the tree's and its packs', listed with the same exclusions: the includes check's one listing. */
+const IMAGE_FILES_KEY = `git ls-files -- :(glob)images/*/image.json :(glob)modules/*/images/*/image.json ${NOT_SHIPPED.join(' ')}`;
+const IMAGE_FILES_CALL = [
+  'git',
+  ['ls-files', '--', ':(glob)images/*/image.json', ':(glob)modules/*/images/*/image.json', ...NOT_SHIPPED],
+  GIT,
+];
+/** The refusal's first line: the image's API document is not as a release needs it. */
+const API_HEADER = "an image's API document is not as a release needs it (docs/plans/chat.md R27):";
 /** The engines the harness ships, each verified against upstream by verify.mts (model-builds R5). */
 const ENGINES_CALL = ['git', ['ls-files', '--', ':(glob)engines/*.json'], GIT];
 const VERIFY_ARGS = [
@@ -82,9 +108,10 @@ const PASSING: Readonly<Record<string, SpawnSyncReturns<string>>> = {
   'git status --porcelain': exited(0, ''),
   'git rev-parse --verify --quiet refs/tags/v1.2.3^{commit}': exited(0, `${HEAD}\n`),
   'git rev-parse HEAD': exited(0, `${HEAD}\n`),
-  'git ls-files -- modules/*/module.json src/daemon/licences/index.ts :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*':
-    exited(0, 'modules/tavily/module.json\n'),
+  [LICENCE_FILES_KEY]: exited(0, 'modules/tavily/module.json\n'),
   'git show HEAD:modules/tavily/module.json': exited(0, '{ "id": "tavily" }\n'),
+  [API_FILES_KEY]: exited(0, ''),
+  [IMAGE_FILES_KEY]: exited(0, ''),
   'git ls-files -- :(glob)engines/*.json': exited(0, 'engines/llama-cpp-1.0.0.json\n'),
   [VERIFY_LINE]: exited(0, 'llama-cpp-1.0.0 b1b770d9 verified 2026-11-26\n'),
 };
@@ -143,6 +170,8 @@ const ALL_CALLS = [
   HEAD_CALL,
   LS_FILES_CALL,
   showCall('modules/tavily/module.json'),
+  API_FILES_CALL,
+  IMAGE_FILES_CALL,
   ENGINES_CALL,
   VERIFY_CALL,
 ];
@@ -339,8 +368,7 @@ describe('npm run release (tools/release/pack.mts)', () => {
     commands: [],
     notice: 'unscreened',
   })}\n`;
-  const LS_KEY =
-    'git ls-files -- modules/*/module.json src/daemon/licences/index.ts :(exclude)teams/suite-* :(exclude)images/suite-* :(exclude)recipes/suite-* :(exclude)modules/suite_*';
+  const LS_KEY = LICENCE_FILES_KEY;
 
   it('releases a shipped pack with a notice when the tree ships the licence agreement that shows it', () => {
     const result = preconditions({
@@ -367,6 +395,8 @@ describe('npm run release (tools/release/pack.mts)', () => {
         LS_FILES_CALL,
         showCall('modules/pack_x/module.json'),
         showCall('modules/tavily/module.json'),
+        API_FILES_CALL,
+        IMAGE_FILES_CALL,
         ENGINES_CALL,
         VERIFY_CALL,
       ],
@@ -385,7 +415,7 @@ describe('npm run release (tools/release/pack.mts)', () => {
     ).toEqual({
       outcome: {
         refused:
-          'the pack(s) pack_x carry a notice the licence agreement must show at the first launch that uses them (docs/plans/licence-agreement.md R2), and the tree shipped leaves out src/daemon/licences/index.ts: ship it, or leave each pack out',
+          'the pack(s) pack_x carry a notice the licence agreement must show at the first launch that uses them (docs/plans/archive/licence-agreement.md R2), and the tree shipped leaves out src/daemon/licences/index.ts: ship it, or leave each pack out',
       },
       calls: [
         BREW_CALL,
@@ -415,6 +445,311 @@ describe('npm run release (tools/release/pack.mts)', () => {
       },
       calls: [BREW_CALL, STATUS_CALL, TAG_CALL, HEAD_CALL, LS_FILES_CALL, showCall('modules/pack_x/module.json')],
       reads: [PACKAGE_READ, QUEUE_READ],
+    });
+  });
+
+  // docs/plans/chat.md R27: an image with an API is released only with its document recorded (npm run api:check --
+  // --record), so that a later release can hold the image to it. Read from HEAD, after the local checks and before the
+  // engines' network step, and before anything is built.
+  describe('an image with an API (R27)', () => {
+    const DOCUMENT = '{"openapi":"3.2.0","info":{"title":"Counters","version":"1.0.0"},"paths":{}}\n';
+    const COMMAND = 'npm run api:check -- --record';
+    const listing = (...paths: string[]): Record<string, SpawnSyncReturns<string>> => ({
+      [API_FILES_KEY]: exited(0, `${paths.join('\n')}\n`),
+    });
+    const counter = (extra: readonly string[] = ['openapi.released.json']): string[] => [
+      'images/counter/openapi.json',
+      ...extra.map((file) => `images/counter/${file}`),
+      'images/counter/src/api.ts',
+    ];
+    const RETURNED = {
+      returned: { version: '1.2.3', commit: HEAD, releases: '/repo/build/release', out: '/repo/build/release/v1.2.3' },
+    };
+
+    it('is released when its record is its openapi.json, read from HEAD, its key order and white space aside', () => {
+      const reordered = '{ "paths": {}, "info": { "version": "1.0.0", "title": "Counters" }, "openapi": "3.2.0" }';
+      expect(
+        preconditions({
+          answers: {
+            ...listing(...counter()),
+            'git show HEAD:images/counter/openapi.json': exited(0, DOCUMENT),
+            'git show HEAD:images/counter/openapi.released.json': exited(0, reordered),
+          },
+        }),
+      ).toEqual({
+        outcome: RETURNED,
+        calls: [
+          ...ALL_CALLS.slice(0, 6),
+          API_FILES_CALL,
+          showCall('images/counter/openapi.json'),
+          showCall('images/counter/openapi.released.json'),
+          IMAGE_FILES_CALL,
+          ENGINES_CALL,
+          VERIFY_CALL,
+        ],
+        reads: ALL_READS,
+      });
+    });
+
+    it('is released when no image has an API or a document: the one listing is all that is run', () => {
+      expect(preconditions({ answers: listing('images/agent/Dockerfile', 'images/agent/src/main.ts') })).toEqual({
+        outcome: RETURNED,
+        calls: ALL_CALLS,
+        reads: ALL_READS,
+      });
+    });
+
+    it('lists with the exclusions every release path has for the test-only images, so that `images/suite-*` need no record (R28)', () => {
+      const [, args] = API_FILES_CALL as [string, string[]];
+      expect(args.filter((arg) => arg.startsWith(':(exclude'))).toEqual(NOT_SHIPPED);
+      expect(NOT_SHIPPED).toContain(':(exclude)images/suite-*');
+      expect(preconditions().calls).toContainEqual(API_FILES_CALL);
+    });
+
+    it.each([
+      {
+        what: 'its document and its record',
+        files: ['openapi.json', 'openapi.released.json'],
+        named: 'images/counter/openapi.json and images/counter/openapi.released.json',
+        verb: 'are',
+        them: 'them',
+      },
+      {
+        what: 'its document alone',
+        files: ['openapi.json'],
+        named: 'images/counter/openapi.json',
+        verb: 'is',
+        them: 'it',
+      },
+      {
+        what: 'its record alone',
+        files: ['openapi.released.json'],
+        named: 'images/counter/openapi.released.json',
+        verb: 'is',
+        them: 'it',
+      },
+    ])(
+      'refuses an image whose src/api.ts is gone while $what stay committed, naming what to do, before the engines',
+      ({ files, named, verb, them }) => {
+        const result = preconditions({ answers: listing(...files.map((file) => `images/counter/${file}`)) });
+        expect(result.outcome).toEqual({
+          refused: [
+            API_HEADER,
+            `  images/counter: images/counter/src/api.ts is not committed, though ${named} ${verb}: restore src/api.ts, or, to remove the API on purpose, delete ${them} and commit the deletion`,
+          ].join('\n'),
+        });
+        expect(result.calls).toEqual([...ALL_CALLS.slice(0, 6), API_FILES_CALL]);
+      },
+    );
+
+    it('gives the record command only for an image the command can help, when another is missing its source', () => {
+      const result = preconditions({
+        answers: listing('images/alpha/openapi.json', 'images/zed/src/api.ts', 'images/zed/openapi.json'),
+      });
+      expect(result.outcome).toEqual({
+        refused: [
+          API_HEADER,
+          '  images/alpha: images/alpha/src/api.ts is not committed, though images/alpha/openapi.json is: restore src/api.ts, or, to remove the API on purpose, delete it and commit the deletion',
+          '  images/zed: images/zed/openapi.released.json is not committed',
+          'run `npm run api:check -- --record`, commit what it writes, then tag that commit (docs/deployments/index.md#release)',
+        ].join('\n'),
+      });
+    });
+
+    it('refuses an image with no recorded document, naming the image and the command, before the engines, writing nothing', () => {
+      expect(preconditions({ answers: listing(...counter([])) })).toEqual({
+        outcome: {
+          refused: [
+            API_HEADER,
+            '  images/counter: images/counter/openapi.released.json is not committed',
+            `run \`${COMMAND}\`, commit what it writes, then tag that commit (docs/deployments/index.md#release)`,
+          ].join('\n'),
+        },
+        calls: [...ALL_CALLS.slice(0, 6), API_FILES_CALL],
+        reads: [PACKAGE_READ, QUEUE_READ],
+      });
+    });
+
+    it('refuses a record that is not the image`s openapi.json at HEAD', () => {
+      const result = preconditions({
+        answers: {
+          ...listing(...counter()),
+          'git show HEAD:images/counter/openapi.json': exited(0, DOCUMENT),
+          'git show HEAD:images/counter/openapi.released.json': exited(
+            0,
+            DOCUMENT.replace('"version":"1.0.0"', '"version":"1.1.0"'),
+          ),
+        },
+      });
+      expect(result.outcome).toEqual({
+        refused: [
+          API_HEADER,
+          '  images/counter: images/counter/openapi.released.json is not images/counter/openapi.json',
+          `run \`${COMMAND}\`, commit what it writes, then tag that commit (docs/deployments/index.md#release)`,
+        ].join('\n'),
+      });
+      expect(result.calls).not.toContainEqual(ENGINES_CALL);
+    });
+
+    it('refuses an image with no openapi.json, or a document that is no JSON, naming each file', () => {
+      const result = preconditions({
+        answers: {
+          ...listing(...counter(), 'images/alpha/openapi.released.json', 'images/alpha/src/api.ts'),
+          'git show HEAD:images/alpha/openapi.released.json': exited(0, DOCUMENT),
+          'git show HEAD:images/counter/openapi.json': exited(0, '{ not json'),
+          'git show HEAD:images/counter/openapi.released.json': exited(0, DOCUMENT),
+        },
+      });
+      expect(result.outcome).toEqual({
+        refused: [
+          API_HEADER,
+          '  images/alpha: images/alpha/openapi.json is not committed',
+          '  images/counter: images/counter/openapi.json is not JSON',
+          `run \`${COMMAND}\`, commit what it writes, then tag that commit (docs/deployments/index.md#release)`,
+        ].join('\n'),
+      });
+    });
+
+    it('names only the image that fails when another is recorded, and every one that fails, in name order', () => {
+      const both = preconditions({
+        answers: {
+          ...listing(
+            'images/zed/src/api.ts',
+            'images/zed/openapi.json',
+            ...counter(),
+            'images/alpha/src/api.ts',
+            'images/alpha/openapi.json',
+            'images/alpha/openapi.released.json',
+          ),
+          'git show HEAD:images/alpha/openapi.json': exited(0, DOCUMENT),
+          'git show HEAD:images/alpha/openapi.released.json': exited(0, DOCUMENT),
+          'git show HEAD:images/counter/openapi.json': exited(0, DOCUMENT),
+          'git show HEAD:images/counter/openapi.released.json': exited(0, DOCUMENT),
+          'git show HEAD:images/zed/openapi.json': exited(0, DOCUMENT),
+        },
+      });
+      expect(both.outcome).toEqual({
+        refused: [
+          API_HEADER,
+          '  images/zed: images/zed/openapi.released.json is not committed',
+          `run \`${COMMAND}\`, commit what it writes, then tag that commit (docs/deployments/index.md#release)`,
+        ].join('\n'),
+      });
+    });
+
+    it('takes no other file of the same name for a document or an API: a nested one, or a backup, makes none', () => {
+      expect(
+        preconditions({
+          answers: listing(
+            'images/agent/src/main.ts',
+            'images/agent/src/openapi.json',
+            'images/agent/src/api.ts.bak',
+            'images/agent/docs/openapi.released.json',
+          ),
+        }).outcome,
+      ).toEqual(RETURNED);
+    });
+  });
+
+  // image.json `includes` (tools/release/image-includes.mts): an image that ships includes only images that ship. Read
+  // from HEAD after the API documents and before the engines' network step, and before anything is built.
+  describe('an image that includes other images', () => {
+    const listing = (...paths: string[]): Record<string, SpawnSyncReturns<string>> => ({
+      [IMAGE_FILES_KEY]: exited(0, `${paths.join('\n')}\n`),
+    });
+    const manifest = (...includes: string[]): SpawnSyncReturns<string> =>
+      exited(0, JSON.stringify(includes.length === 0 ? { tools: [] } : { tools: [], includes }));
+    const REASON =
+      'a release leaves out the test-only images (images/suite-*) and what is held back (tools/release/held-back.mts): an image that ships includes only images that ship (docs/architecture/recipes.md#image)';
+
+    it('lists with the exclusions every release path has, and reads each listed manifest from HEAD, in name order', () => {
+      const [, args] = IMAGE_FILES_CALL as [string, string[]];
+      expect(args.filter((arg) => arg.startsWith(':(exclude'))).toEqual(NOT_SHIPPED);
+      expect(
+        preconditions({
+          answers: {
+            ...listing('images/bravo/image.json', 'images/alpha/image.json'),
+            'git show HEAD:images/alpha/image.json': manifest('bravo'),
+            'git show HEAD:images/bravo/image.json': manifest(),
+          },
+        }),
+      ).toEqual({
+        outcome: {
+          returned: {
+            version: '1.2.3',
+            commit: HEAD,
+            releases: '/repo/build/release',
+            out: '/repo/build/release/v1.2.3',
+          },
+        },
+        calls: [
+          ...ALL_CALLS.slice(0, 7),
+          IMAGE_FILES_CALL,
+          showCall('images/alpha/image.json'),
+          showCall('images/bravo/image.json'),
+          ENGINES_CALL,
+          VERIFY_CALL,
+        ],
+        reads: ALL_READS,
+      });
+    });
+
+    it('refuses a shipped image that includes one the listing leaves out, naming both, before the engines, writing nothing', () => {
+      const result = preconditions({
+        answers: {
+          ...listing('images/alpha/image.json'),
+          'git show HEAD:images/alpha/image.json': manifest('suite-bravo'),
+        },
+      });
+      expect(result).toEqual({
+        outcome: {
+          refused: [
+            'a shipped image includes an image its release does not ship:',
+            '  images/alpha: includes[0] "suite-bravo", which is not among the images this release ships',
+            REASON,
+          ].join('\n'),
+        },
+        calls: [...ALL_CALLS.slice(0, 7), IMAGE_FILES_CALL, showCall('images/alpha/image.json')],
+        reads: [PACKAGE_READ, QUEUE_READ],
+      });
+    });
+
+    it('reads the images of a shipped pack too, and refuses one that includes an image the listing leaves out', () => {
+      const result = preconditions({
+        answers: {
+          ...listing('images/alpha/image.json', 'modules/pack_x/images/inpack/image.json'),
+          'git show HEAD:images/alpha/image.json': manifest(),
+          'git show HEAD:modules/pack_x/images/inpack/image.json': manifest('alpha', 'suite-bravo'),
+        },
+      });
+      expect(result).toEqual({
+        outcome: {
+          refused: [
+            'a shipped image includes an image its release does not ship:',
+            '  modules/pack_x/images/inpack: includes[1] "suite-bravo", which is not among the images this release ships',
+            REASON,
+          ].join('\n'),
+        },
+        calls: [
+          ...ALL_CALLS.slice(0, 7),
+          IMAGE_FILES_CALL,
+          showCall('images/alpha/image.json'),
+          showCall('modules/pack_x/images/inpack/image.json'),
+        ],
+        reads: [PACKAGE_READ, QUEUE_READ],
+      });
+    });
+
+    it('is checked after the API documents: an image with a missing record is refused for that first', () => {
+      const result = preconditions({
+        answers: {
+          [API_FILES_KEY]: exited(0, 'images/counter/openapi.json\nimages/counter/src/api.ts\n'),
+          ...listing('images/alpha/image.json'),
+          'git show HEAD:images/alpha/image.json': manifest('suite-bravo'),
+        },
+      });
+      expect((result.outcome as { refused: string }).refused.split('\n')[0]).toBe(API_HEADER);
+      expect(result.calls).not.toContainEqual(IMAGE_FILES_CALL);
     });
   });
 
@@ -591,6 +926,32 @@ describe('the formula template (tools/release/asha.rb.in)', () => {
     expect(templates).toEqual(['asha.rb.in']);
   });
 
+  // The job launchd loads at boot names this path (docs/plans/archive/persistent-macos.md R9): one under the keg would be gone
+  // after the next upgrade.
+  it("its wrapper gives asha the link an upgrade keeps, and node@24 and Homebrew's bin first on PATH", () => {
+    expect(readFileSync(TEMPLATE, 'utf8')).toContain(
+      [
+        '    (bin/"asha").write_env_script libexec/"asha",',
+        '                                  ASHA_PROGRAM: "#{HOMEBREW_PREFIX}/bin/asha",',
+        '                                  PATH:         "#{formula_opt_bin("node@24")}:#{HOMEBREW_PREFIX}/bin:$PATH"',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  // An upgrade replaces the files of a server launchd started, and an uninstall leaves its job behind
+  // (docs/plans/archive/persistent-macos.md R15, A15): each names the command that applies.
+  it('its caveats name asha --restart after an upgrade and --uninstall-service before an uninstall', () => {
+    expect(readFileSync(TEMPLATE, 'utf8')).toContain(
+      [
+        '      If asha starts with your Mac (`asha --install-service`), run',
+        '      `asha --restart` after `brew upgrade asha` instead, and',
+        '      `asha --uninstall-service` before `brew uninstall asha`.',
+        '',
+      ].join('\n'),
+    );
+  });
+
   // brew audit --strict rejects a line over 118 characters. A 119-character comment passed every test here and
   // failed the audit of the v0.1.0 release (2026-09-27), so the limit is checked where it is cheapest.
   it('has no line longer than brew audit --strict allows (118 characters)', () => {
@@ -720,6 +1081,8 @@ describe('the release tarball and the demo suite pack (3d-modeler R19, A17; imag
         `${NAME}/modules/suite_image_generation/checks/fixture.py`,
       ],
       NAME,
+      NOTHING_HELD,
+      [],
     );
     expect(problem).toBe(
       `holds the agent suite's test-only files: ${NAME}/modules/suite_image_generation/module.json, ${NAME}/modules/suite_image_generation/checks/fixture.py`,
@@ -736,6 +1099,8 @@ describe('the release tarball and the demo suite pack (3d-modeler R19, A17; imag
         `${NAME}/dist/images/suite-app-stage/src/stage.js`,
       ],
       NAME,
+      NOTHING_HELD,
+      [],
     );
     expect(problem).toBe(
       `holds the agent suite's test-only files: ${NAME}/modules/suite_app_stage/module.json, ${NAME}/modules/suite_app_stage/python/jobs/job.py, ${NAME}/images/suite-app-stage/Dockerfile, ${NAME}/dist/images/suite-app-stage/src/stage.js`,
@@ -752,6 +1117,8 @@ describe('the release tarball and the demo suite pack (3d-modeler R19, A17; imag
           `${NAME}/dist/portal-build/src/portal/app.js`,
         ],
         NAME,
+        NOTHING_HELD,
+        [],
       ),
     ).toBeUndefined();
   });

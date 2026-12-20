@@ -1,4 +1,4 @@
-// The coding team's eval (docs/plans/coding-team.md R30; A30's unit half; evals/coding-team/): its eval.json read by
+// The coding team's eval (docs/plans/archive/coding-team.md R30; A30's unit half; evals/coding-team/): its eval.json read by
 // model-ladder R14's own parser and listings, its five tasks R30's words, its three hidden tests red on the demo
 // repository and green on a correct implementation written here alone (each also red on a near miss), the coverage
 // reading on Node's real table, and score.ts's every rule — each case's pass, each failure named — with the scoring
@@ -136,6 +136,9 @@ export function max(list) {
 }
 `;
 
+/** A plan path as the eval's runner says it (evals/coding-team is pinned by its results' evalSha256): quoted, not cited. */
+const quotedPlan = (name: string): string => ['docs', 'plans', `${name}.md`].join('/');
+
 describe('eval.json (R30; model-ladder R14)', () => {
   it("reads as R14's description: the pack's seven recipes, 5 cases, 3 repeats and the three inputs folders", () => {
     const file = join(EVAL, 'eval.json');
@@ -162,7 +165,7 @@ describe('eval.json (R30; model-ladder R14)', () => {
   });
 
   it("holds the five cases in R30's order with its tasks word for word, and exactly their three hidden tests", () => {
-    // R30's five tasks as docs/plans/coding-team.md gives them (the plans are not in the public export, so not read).
+    // R30's five tasks as docs/plans/archive/coding-team.md gives them (the plans are not in the public export, so not read).
     expect(CODING_TEAM_CASES.map((c) => [c.id, c.task])).toEqual([
       [
         'clamp',
@@ -515,10 +518,8 @@ describe('what the runner reads around a run', () => {
 });
 
 describe('the runners refuse to start before the ladder (R22; Answered 45)', () => {
-  const LADDER_MISSING =
-    'ladders/coding.json is not in the tree: model-ladder writes it (docs/plans/model-ladder.md, its Status of 2026-11-27), and no launch of the pack can name its ladder until it does';
-  const MANIFEST_MISSING =
-    'modules/coding_team/module.json is not in the tree: the daemon installs the pack, and a launch finds it, only from that manifest (docs/plans/coding-team.md step 10, Answered 45)';
+  const LADDER_MISSING = `ladders/coding.json is not in the tree: model-ladder writes it (${quotedPlan('model-ladder')}, its Status of 2026-11-27), and no launch of the pack can name its ladder until it does`;
+  const MANIFEST_MISSING = `modules/coding_team/module.json is not in the tree: the daemon installs the pack, and a launch finds it, only from that manifest (${quotedPlan('coding-team')} step 10, Answered 45)`;
   const NO_RUNG =
     'CODING_TEAM_RUNG is not set: it names the catalogue model whose rung this run qualifies, e.g. CODING_TEAM_RUNG=gemma-4-12b-it-q8_0';
   const ladder = (passed: unknown): string =>

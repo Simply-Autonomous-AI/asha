@@ -1,4 +1,4 @@
-// A picture an application's team returned, sent to the website over the encrypted session (docs/plans/applications.md,
+// A picture an application's team returned, sent to the website over the encrypted session (docs/plans/archive/applications.md,
 // Version 1.1, R92 to R97): the tab's request, the host's answers, and the host's handling of them. Nothing is written
 // to the cloud: the pieces are the session's frames, which the relay delivers and keeps none of.
 //
@@ -393,7 +393,7 @@ export class AppReads {
   }
 
   /**
-   * A deleted file forgotten (docs/plans/files-delete-rename.md R11): every noted entry of these file ids, on any
+   * A deleted file forgotten (docs/plans/archive/files-delete-rename.md R11): every noted entry of these file ids, on any
    * channel, so no read finds it by its sha256; and the thumbnails kept of these sha256s, which no listed record still
    * has, so none is served again.
    */

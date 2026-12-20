@@ -1,5 +1,5 @@
 // The demo commands' decisions (tools/demos/decide.mts; the code review's round 3 on demo-scene-refresh, R3-COVERAGE-001,
-// -002): the catalogue's order and a demo outside it, the product-team demos after the patterns (docs/plans/nonneural-3d-modeler.md
+// -002): the catalogue's order and a demo outside it, the product-team demos after the patterns (docs/plans/archive/nonneural-3d-modeler.md
 // R21), the demos named on the command line, the combined video's demos less those it leaves out (R17) and which are not
 // promoted, each part's card time and playback bound (R6, R13), and every field of both sidecars, `afterLastLineMs`
 // among them (R12), each with exact values.

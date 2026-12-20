@@ -92,7 +92,7 @@ From a checkout, you need Homebrew and Node.js `^24.0.0` (`engines.node` in [pac
 <span class="l meta" data-s="">[exit 0, 0.9 s]</span></pre>
 </div>
 
-Before a build, `./asha` says ``asha: not built — run `npm install && npm run build` in … first``. To run it from anywhere:
+Before a build, `./asha` says ``asha: not built — run `npm install && npm run build` in … first``; with a Node other than `^24.0.0`, or in a checkout whose build is older than its source (after a `git pull`, say), it says what is wrong and the command to run, and exits `1` ([what it checks](index.md#launch-checks)). To run it from anywhere:
 
 <div class="term" role="region" aria-label="Optional PATH link">
 <pre><span class="l cmd" data-s="">$ ln -s "$PWD/asha" /usr/local/bin/asha    # optional; the script follows the link back to the repo</span></pre>
@@ -100,7 +100,7 @@ Before a build, `./asha` says ``asha: not built — run `npm install && npm run 
 
 ### Or: run a release {#brew}
 
-A release is the tarball `npm run release` makes of one tagged commit and its build ([Deployments](../deployments/index.md#release)); unpacked, its `./asha` runs as a checkout's does, with no build. No tap for Homebrew is published, so this guide gives no `brew` command (`docs/plans/oss-release.md` R31).
+A release is the tarball `npm run release` makes of one tagged commit and its build ([Deployments](../deployments/index.md#release)); unpacked, its `./asha` runs as a checkout's does, with no build. No tap for Homebrew is published, so this guide gives no `brew` command (`docs/plans/archive/oss-release.md` R31).
 
 ### asha's own VM {#vm}
 

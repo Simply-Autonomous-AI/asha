@@ -1,4 +1,4 @@
-// The blocks' arguments as the director passes them (docs/plans/model-training-team.md R2, R14, R15, R16, R26, R27,
+// The blocks' arguments as the director passes them (docs/plans/archive/model-training-team.md R2, R14, R15, R16, R26, R27,
 // R31, R34; its build notes "The blocks"): the notes say what each block reads, never under which argument names. The
 // names, their types and which are required are the lead's call under the owner's 2026-11-26 instruction (the plan's
 // Answered 50), the manifest's commands to declare exactly these. An input from an earlier job is a `job` argument —

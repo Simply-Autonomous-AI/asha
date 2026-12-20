@@ -317,6 +317,17 @@ export function checkSessionProof(
 }
 
 /**
+ * The `exp` a proof or token claims, read without checking it, for the log alone: what the session manager says of one
+ * it refused (the stage run stg-mxsrrnb1-a03c87, 2026-12-18). Null when it has no payload or no whole-number `exp`.
+ */
+export function claimedExp(shown: string): number | null {
+  const parts = shown.split('.');
+  const claims = parts.length === SEGMENTS ? decode(parts[1] ?? '') : undefined;
+  const exp = claims?.['exp'];
+  return typeof exp === 'number' && Number.isSafeInteger(exp) ? exp : null;
+}
+
+/**
  * What a tab shows in `open` or a heartbeat (R19), as the session manager checks it: a session proof (M1), or, until
  * every tab and connector sends one, the tab's relay token as before (harness debt D316). Taking the token harms
  * nothing here; the defect was the tab's handing it over, which the website and the connector stop.

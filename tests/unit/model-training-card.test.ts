@@ -1,4 +1,4 @@
-// The card's prose, checked and filled by the director before `card` starts (docs/plans/model-training-team.md R18;
+// The card's prose, checked and filled by the director before `card` starts (docs/plans/archive/model-training-team.md R18;
 // A5; the owner's Answered 25): its `{{<number key>}}` placeholders filled with the release candidate's numbers as the
 // ledger holds them, a figure of its own refused, the licence pairs checked against licences/compatible.json and the
 // NOTICE lines made.

@@ -1,4 +1,4 @@
-# The checks of `review-data` (docs/plans/model-training-team.md R13, R14; its build notes "What is copied from the Pico
+# The checks of `review-data` (docs/plans/archive/model-training-team.md R13, R14; its build notes "What is copied from the Pico
 # V3 tools"): the Pico V3 dataset review gate, `dataset_review_v3.py`, and the checks of the earlier gate it adds to,
 # `dataset_review.py` of its snapshot, both of the Pico V3 tools at their commit 5b885f55, under Apache-2.0 (the owner,
 # record training-engine-from-pico-v3). Each check asks a hostile question of the rows and the decision of each is the

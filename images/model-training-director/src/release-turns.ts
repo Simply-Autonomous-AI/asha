@@ -1,4 +1,4 @@
-// The release's turns (docs/plans/model-training-team.md R16, R18; its build notes "The director", unit 6): each
+// The release's turns (docs/plans/archive/model-training-team.md R16, R18; its build notes "The director", unit 6): each
 // delivery does the one step `releaseStep` names — the specification's `inspect` again with the shipped files' chat
 // templates checked; one step of a release reading; the readings' `reading` event and its judgement; the
 // release-engineer consulted; its prose checked and filled and `card` started with it (the gather's delivery, as the

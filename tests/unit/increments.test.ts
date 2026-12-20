@@ -1,4 +1,4 @@
-// A persisted channel's files saved in increments (docs/plans/film-crew.md R34): the pure parts and the store's
+// A persisted channel's files saved in increments (docs/plans/archive/film-crew.md R34): the pure parts and the store's
 // side — a checkpoint's plan from a listing, the index after a restore, a restore's archives, the delta a
 // generation's copies are written to, the pointer's fields for increments, the index and the returned files read
 // back, and the generations a start's clean-up keeps. The scenarios against a fake Docker are in
@@ -1120,7 +1120,7 @@ describe("the store's side of files saved in increments (R34)", () => {
   });
 });
 
-// A team's spaces private to some members, saved with the channel's files (docs/plans/model-training-team.md R29):
+// A team's spaces private to some members, saved with the channel's files (docs/plans/archive/model-training-team.md R29):
 // each beside the channel's own in the same generation, as they are saved — in increments here, whole below — with a
 // pointer that keeps every generation a space's index refers to.
 describe("a team space saved with the channel's files (model-training-team R29)", () => {

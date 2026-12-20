@@ -1,7 +1,7 @@
 // TEST-ONLY IMAGE — never shipped: `images/suite-*` and `dist/images/suite-*` are left out of every release
 // (tools/release/pack.mts, NOT_SHIPPED and the dist clean-up; guarded by tests/unit/release.test.ts).
 //
-// The model training twin's members (docs/plans/model-training-team.md, its build notes "Tests and the twin",
+// The model training twin's members (docs/plans/archive/model-training-team.md, its build notes "Tests and the twin",
 // Answered 32 and 53): one scripted image for the team's eleven model members, which answers each of the director's
 // consults in its member's form from the case's fixture table and never calls a model. The member is the agent's
 // handle less its number, its recipe's id; the case is the channel's name; the table is the one ```json block of
@@ -66,7 +66,7 @@ export function memberOf(handle: string): Member {
   const name = handle.replace(/-\d+$/, '');
   if (isMember(name)) return name;
   throw new Error(
-    `the model training twin's members image serves ${MEMBERS.slice(0, -1).join(', ')} and ${MEMBERS[MEMBERS.length - 1] ?? ''}; this agent's handle "${handle}" names none (docs/plans/model-training-team.md Answered 32)`,
+    `the model training twin's members image serves ${MEMBERS.slice(0, -1).join(', ')} and ${MEMBERS[MEMBERS.length - 1] ?? ''}; this agent's handle "${handle}" names none (docs/plans/archive/model-training-team.md Answered 32)`,
   );
 }
 
@@ -256,7 +256,9 @@ export async function serveConsult(
 ): Promise<void> {
   const member = memberOf(agent.handle);
   if (!delivery.question) {
-    await ports.post(`${member} answers only the director's consults (docs/plans/model-training-team.md Answered 32)`);
+    await ports.post(
+      `${member} answers only the director's consults (docs/plans/archive/model-training-team.md Answered 32)`,
+    );
     return;
   }
   const entry = entryFor(parseTable(await ports.readText(TABLE_FILE)), agent.channel, member, delivery.text);

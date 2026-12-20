@@ -1,4 +1,4 @@
-// The model training pack's `train` block's refusals before it loads a model (docs/plans/model-training-team.md R13,
+// The model training pack's `train` block's refusals before it loads a model (docs/plans/archive/model-training-team.md R13,
 // R3b): a recipe missing a field, a field that is no whole number or out of its range, weights of no group, a seed that
 // is not whole, a set job with no rows, and a base folder with no chat template — each refused naming the field, under
 // the host's Python. The training itself is the studio's test, tests/train/model-training-train.test.ts.

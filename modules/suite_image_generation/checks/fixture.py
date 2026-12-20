@@ -19,7 +19,7 @@ overwriting an earlier build is the caller's (the director's, R5) — and an edi
 recognises (by its first bytes) is refused (exit 2). The gate's suite runs the whole team on this script, so no gate
 run loads an image model (R9, R12).
 
-**The film crew's rungs and crops** (docs/plans/film-crew.md R17a, R24, R52; its decisions 59 and 64). Each ladder
+**The film crew's rungs and crops** (docs/plans/archive/film-crew.md R17a, R24, R52; its decisions 59 and 64). Each ladder
 also holds, first and with a benchmark slower than any other, the one rung the crew names — ``hidream-i1-full`` for
 ``generate`` and ``qwen-image-edit-2511-lightning`` for ``edit``. To the image director it is a rung like any other, as
 those two are in the reference's ladders: first, it leaves every path the image suite's scenarios take unchanged, and

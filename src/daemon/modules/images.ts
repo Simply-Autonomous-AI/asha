@@ -1,4 +1,4 @@
-// The images extension modules run in (docs/plans/extension-modules.md R5, R28, R37), each built by ensureImage with
+// The images extension modules run in (docs/plans/archive/extension-modules.md R5, R28, R37), each built by ensureImage with
 // --network=none, tagged by its source digest, and rebuilt only when that digest changes:
 //
 // - the harness's own images, from harness-images/<name>/ and the compiled code they run: the module base, the egress
@@ -102,7 +102,7 @@ export class ModuleImages {
       throw new Error(`module(${manifest.id}): a command plugin is built by plugin()`);
     if (manifest.kind === 'TeamPack')
       throw new Error(
-        `module(${manifest.id}): a team pack has no module image: its commands run in its environments' images (docs/plans/nonneural-3d-modeler.md R4)`,
+        `module(${manifest.id}): a team pack has no module image: its commands run in its environments' images (docs/plans/archive/nonneural-3d-modeler.md R4)`,
       );
     const base = await this.harness('module-base');
     // The second line is part of the source digest: images staged before files were made readable (0600, unreadable

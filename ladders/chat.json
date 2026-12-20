@@ -1,0 +1,16 @@
+{
+  "id": "chat",
+  "description": "Chat's model: qwen3.8-27b-q4_k_m, the one model that passed the chat comparison's bars (R262; qualified again at the 0.2.15 tree after the eval pinned its asked date), and the only rung since gemma-4-12b-it-q8_0 was taken off (R261, R263). A rung's cases are the comparison's six bars (evals/chat/eval.json, record.ts).",
+  "eval": "evals/chat",
+  "evalRuns": 6,
+  "minContextSize": 98304,
+  "rungs": [
+    {
+      "model": "qwen3.8-27b-q4_k_m",
+      "passed": {
+        "file": "evals/chat/results/qwen3.8-27b-q4_k_m.json",
+        "sha256": "d153edf4fc342345bfe40101c9718b61fc9342a89cae8c51904150ecaa57e2c0"
+      }
+    }
+  ]
+}

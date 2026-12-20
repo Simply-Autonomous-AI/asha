@@ -1,0 +1,23 @@
+{
+  "id": "chat",
+  "kind": "TeamPack",
+  "version": "0.1.0",
+  "files": {
+    "LICENSE-APACHE-2.0": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "NOTICE": "7d4ec58bcbc4485334fb4b7153fb66c02cd38a6dbd6e4bf6274ee966b06797e2",
+    "chat.json": "64a73db3c3c683920283f8ede8d23e796b42dd86c1c1a076fc6a1f5c0584345d",
+    "team.json": "8e7b1a1cd8bdf66c242ba32ae8a176eb92297ae76b36d5f008806f425ba34d23"
+  },
+  "licence": {
+    "id": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "read": "2026-12-16"
+  },
+  "hosts": [],
+  "secrets": [],
+  "cost": {
+    "model": "local"
+  },
+  "python": [],
+  "commands": []
+}

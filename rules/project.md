@@ -37,16 +37,16 @@ said only 2 and 3 have plans).
    the core or the gate depends on one.
 2. **Every significant multi-agent pattern, demonstrated.** Runnable, tested,
    documented examples of orchestration, supervision and collaboration
-   patterns (`docs/plans/orchestration-patterns.md`).
+   patterns (`docs/plans/archive/orchestration-patterns.md`).
 3. **Extensible by drop-in modules.** Contributors add tools (web search,
    trading, …) and model providers (Anthropic, OpenAI, AWS Bedrock, Google,
    Azure, …) as modules agents can use, without changing the core.
    A module that calls a cloud service is optional, off unless a recipe grants it, and
    enabling a metered one still needs a written estimate and the owner's
    approval (AGENTS.md §2, PRINCIPLES §7)
-   (`docs/plans/extension-modules.md`).
+   (`docs/plans/archive/extension-modules.md`).
 4. **Enterprise grade** in quality, reliability, performance, security and
    privacy — met through the principles, the gate, and the reviews, not
    asserted. Its 14 measurable targets were approved by the owner on
    2026-09-27 and are specified, each with its automated check, in
-   `docs/plans/enterprise-targets.md`.
+   `docs/plans/archive/enterprise-targets.md`.

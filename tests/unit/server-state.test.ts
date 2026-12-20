@@ -5,7 +5,7 @@
 // state it. The supervisor is a stand-in holding only the methods a test names, each a vi.fn whose whole call list the
 // test compares: any other supervisor call fails the route, which the test's exact answer or stream would show.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { Agent, IncomingMessage, request as httpRequest, type ClientRequest } from 'node:http';
 import type { Socket } from 'node:net';
@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentSupervisor, StateOperations } from '../../src/daemon/agents/index.js';
 import { ContainerRuntimeError } from '../../src/daemon/container-runtime/index.js';
-import type { DrainOutcome, FileSpaces, UploadResult } from '../../src/daemon/files/index.js';
+import type { HeldUploads, TakeResult } from '../../src/daemon/files/held.js';
+import type { DrainOutcome } from '../../src/daemon/files/index.js';
 import { StateStoreCorrupt } from '../../src/daemon/state/store.js';
 import { present } from '../../src/shared/assert-present.js';
 import {
@@ -174,6 +175,96 @@ describe('POST /v1/state/reset without user: a reset, answered as JSON (R5)', ()
     });
     expect(reset.mock.calls).toStrictEqual([[{ channel: 'lab', name: 'hewo' }]]);
     expect(h.logger.entries).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------ the files people sent that still wait (applications R81a)
+
+describe('the files people sent that still wait, when saved state is reset or erased (applications R81a)', () => {
+  const ERASE_DONE: StateEraseEvent = { type: 'erase_done' };
+  const OK = { ok: true, removed: [] } as const;
+  const ONLINE = { ok: false, reason: 'online', detail: 'lab/-/hewo is online; stop it first (asha --stop)' } as const;
+  const NOTHING = { ok: false, reason: 'nothing_matches', detail: 'nothing saved matches channel=lab' } as const;
+  const removed = (identity: string, bytes: number) => ({ kind: 'channel', identity, asset: 'uploads', bytes });
+  const ALL = ['lab/ivy', 'lab/alice', 'den/ivy'];
+  const REST = ['lab/alice', 'den/ivy'];
+  const ERASED = { type: 'uploads_erased', channel: 'lab', files: 1, bytes: 4 };
+
+  it('an erase goes on past a file the disk will not let go, and ends saying so, never as done', async () => {
+    const run = vi.fn((write: (event: StateEraseEvent) => void) => {
+      write({ type: 'no_memory', identity: 'lab/-/hewo', pendingMessages: 0 });
+      write(ERASE_DONE);
+      return Promise.resolve();
+    });
+    h = await serverHarness(stateOf({ prepareErase: () => Promise.resolve({ ok: true, run }) }));
+    const stuck = new Error('1 of the uploads named could not be removed from the disk; see the daemon log');
+    vi.spyOn(h.uploads, 'forget').mockRejectedValue(stuck);
+    const answer = await (await json(Routes.stateReset, { channel: 'lab', user: 'ivy' })).text();
+    expect(new SseDecoder().push(answer)).toEqual([
+      { type: 'no_memory', identity: 'lab/-/hewo', pendingMessages: 0 },
+      { type: 'error', reason: 'internal', detail: stuck.message },
+    ]);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['everything', { all: true }, OK, [], { removed: [removed('lab', 8), removed('den', 4)] }],
+    ["one channel's", { channel: 'lab' }, OK, ['den/ivy'], { removed: [removed('lab', 8)] }],
+    ['one holding nothing else', { channel: 'lab' }, NOTHING, ['den/ivy'], { removed: [removed('lab', 8)] }],
+    ['one holding nothing', { channel: 'gym' }, NOTHING, ALL, { error: NOTHING.detail, reason: NOTHING.reason }],
+    ["one agent's", { channel: 'lab', name: 'hewo' }, OK, ALL, { removed: [] }],
+    ['a channel refused as online', { channel: 'lab' }, ONLINE, ALL, { error: ONLINE.detail, reason: ONLINE.reason }],
+    ['an erase of one person', { channel: 'lab', user: 'ivy' }, OK, ['lab/alice', 'den/ivy'], [ERASED, ERASE_DONE]],
+    ['one of whom nothing else is saved', { channel: 'lab', user: 'ivy' }, NOTHING, REST, [ERASED, ERASE_DONE]],
+    ['one refused as online', { channel: 'lab', user: 'ivy' }, ONLINE, ALL, { error: ONLINE.detail, reason: 'online' }],
+  ])('%s: exactly these are left, and it says what went', async (_label, body, reset, left, said) => {
+    h = await serverHarness(
+      stateOf({
+        reset: () => Promise.resolve(reset),
+        prepareErase: () =>
+          Promise.resolve(
+            reset.ok
+              ? {
+                  ok: true,
+                  run: (write) => {
+                    write(ERASE_DONE);
+                    return Promise.resolve();
+                  },
+                }
+              : reset,
+          ),
+      }),
+    );
+    const { uploads } = h;
+    let drawn = 0;
+    vi.mocked(randomBytes).mockImplementation((size: number) => {
+      drawn += 1;
+      return Buffer.alloc(size, drawn);
+    });
+    const content = Buffer.from('sent');
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const line = `${JSON.stringify([{ name: 'a.txt', size: content.length, sha256 }])}\n`;
+    const sent = new Map<string, string>();
+    for (const who of ['lab/ivy', 'lab/alice', 'den/ivy']) {
+      const [channel = '', user = ''] = who.split('/');
+      const taken = await uploads.take({
+        channel,
+        user,
+        body: (async function* () {
+          yield await Promise.resolve(Buffer.concat([Buffer.from(line), content]));
+        })(),
+      });
+      if (!taken.ok) throw new Error(taken.detail);
+      sent.set(who, taken.answer.upload);
+    }
+    const answer = await (await json(Routes.stateReset, body)).text();
+    expect(answer.startsWith('{') ? JSON.parse(answer) : new SseDecoder().push(answer)).toEqual(said);
+    const found: string[] = [];
+    for (const [who, id] of sent) {
+      const [channel = '', user = ''] = who.split('/');
+      if ((await uploads.find(channel, user, id)) !== undefined) found.push(who);
+    }
+    expect(found).toEqual(left);
   });
 });
 
@@ -703,7 +794,7 @@ describe("the upload route's query and type, checked before the file spaces see 
 describe("the upload route's refusals and their drains (portal R8b)", () => {
   it('a refusal met before the body is read (the daemon stopping) is answered 503 stopping, with no drain', async () => {
     h = await serverHarness({});
-    h.files.stop();
+    h.uploads.stop();
     const response = await h.request(`${Routes.channelFiles}?channel=lab&user=alice`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
@@ -727,7 +818,7 @@ describe("the upload route's refusals and their drains (portal R8b)", () => {
   });
 
   /** A refusal of an upload met after its body began to be read: bad_manifest, with `drain` as its drain. */
-  const refusedWith = (drain: (closed: Promise<void>) => Promise<DrainOutcome>): UploadResult => ({
+  const refusedWith = (drain: (closed: Promise<void>) => Promise<DrainOutcome>): TakeResult => ({
     ok: false,
     reason: 'bad_manifest',
     status: 400,
@@ -746,14 +837,13 @@ describe("the upload route's refusals and their drains (portal R8b)", () => {
   it('a drain that ends with the body keeps the connection, its close listener gone with it: the connection carries the next upload', async () => {
     const outcome = Promise.withResolvers<DrainOutcome>();
     const drain = vi.fn<(closed: Promise<void>) => Promise<DrainOutcome>>(() => outcome.promise);
-    const accepted: UploadResult = {
+    const accepted: TakeResult = {
       ok: true,
       answer: {
         upload: 'f'.repeat(32),
         files: [
           {
             name: 'a',
-            path: '/channel/upload-0123456789abcdef/a',
             size: 1,
             sha256: 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb',
           },
@@ -762,12 +852,12 @@ describe("the upload route's refusals and their drains (portal R8b)", () => {
     };
     // Each upload's server-side connection, and its 'close' listeners as the route is handed the upload.
     const seen: { socket: Socket; listeners: number }[] = [];
-    const upload = vi.fn<FileSpaces['upload']>(({ body }) => {
+    const upload = vi.fn<HeldUploads['take']>(({ body }) => {
       const socket = (body as IncomingMessage).socket;
       seen.push({ socket, listeners: socket.listenerCount('close') });
       return Promise.resolve(seen.length === 1 ? refusedWith(drain) : accepted);
     });
-    h = await serverHarness({}, { files: { upload } as Partial<FileSpaces> as FileSpaces });
+    h = await serverHarness({}, { uploads: { take: upload } as Partial<HeldUploads> as HeldUploads });
     const agent = new Agent({ keepAlive: true, maxSockets: 1 });
     const first = raw(UPLOAD_PATH, uploadHeaders(), 12, agent);
     first.write('not json\n');
@@ -793,8 +883,8 @@ describe("the upload route's refusals and their drains (portal R8b)", () => {
   it('a drain that ends any other way (stalled) closes the connection after the answer', async () => {
     const outcome = Promise.withResolvers<DrainOutcome>();
     const drain = vi.fn<(closed: Promise<void>) => Promise<DrainOutcome>>(() => outcome.promise);
-    const upload = vi.fn<FileSpaces['upload']>(() => Promise.resolve(refusedWith(drain)));
-    h = await serverHarness({}, { files: { upload } as Partial<FileSpaces> as FileSpaces });
+    const upload = vi.fn<HeldUploads['take']>(() => Promise.resolve(refusedWith(drain)));
+    h = await serverHarness({}, { uploads: { take: upload } as Partial<HeldUploads> as HeldUploads });
     const request = raw(UPLOAD_PATH, uploadHeaders(), 64);
     const errors: unknown[] = [];
     request.on('error', (error) => errors.push(error));
@@ -822,8 +912,8 @@ describe("the upload route's refusals and their drains (portal R8b)", () => {
       await closed;
       return 'hung_up';
     });
-    const upload = vi.fn<FileSpaces['upload']>(() => Promise.resolve(refusedWith(drain)));
-    h = await serverHarness({}, { files: { upload } as Partial<FileSpaces> as FileSpaces });
+    const upload = vi.fn<HeldUploads['take']>(() => Promise.resolve(refusedWith(drain)));
+    h = await serverHarness({}, { uploads: { take: upload } as Partial<HeldUploads> as HeldUploads });
     const request = raw(UPLOAD_PATH, uploadHeaders(), 64);
     const errors: unknown[] = [];
     request.on('error', (error) => errors.push(error));
@@ -849,14 +939,14 @@ describe("the upload route's refusals and their drains (portal R8b)", () => {
       return Promise.resolve('hung_up');
     });
     const reading = Promise.withResolvers<undefined>();
-    const upload = vi.fn<FileSpaces['upload']>(async ({ body }) => {
+    const upload = vi.fn<HeldUploads['take']>(async ({ body }) => {
       // Not events.once, which would reject on the 'error' the cut body raises on the socket before its 'close'.
       const gone = new Promise((resolve) => (body as IncomingMessage).socket.once('close', resolve));
       reading.resolve(undefined);
       await gone;
       return refusedWith(drain);
     });
-    h = await serverHarness({}, { files: { upload } as Partial<FileSpaces> as FileSpaces });
+    h = await serverHarness({}, { uploads: { take: upload } as Partial<HeldUploads> as HeldUploads });
     const request = raw(UPLOAD_PATH, uploadHeaders(), 64);
     const errors: unknown[] = [];
     request.on('error', (error) => errors.push(error));

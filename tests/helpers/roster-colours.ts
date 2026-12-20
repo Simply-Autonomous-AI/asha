@@ -1,5 +1,5 @@
 // The colour clashes of teams' rosters, as tests/unit/agent-colour.test.ts and its internal twin, tests/unit/
-// agent-colour-tree.test.ts, both read them (docs/plans/portal-agent-activity.md R2; docs/plans/oss-release.md R12).
+// agent-colour-tree.test.ts, both read them (docs/plans/archive/portal-agent-activity.md R2; docs/plans/archive/oss-release.md R12).
 
 import { AgentColours } from '../../src/portal/agent-colour.js';
 

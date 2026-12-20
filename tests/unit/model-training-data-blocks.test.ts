@@ -1,5 +1,5 @@
 // The training rows' blocks of the model training pack's `train` environment, `import-rows` and `export-rows`
-// (docs/plans/model-training-team.md R2, R13, R14, R36; its build notes "The blocks" and "The vocabulary of a change";
+// (docs/plans/archive/model-training-team.md R2, R13, R14, R36; its build notes "The blocks" and "The vocabulary of a change";
 // Answered 46, 50, 56, 70 and 83), without a daemon: job.py run by the host's Python 3.14 as a job is run (the helper
 // tests/helpers/model-training-block-run.ts), the base's tokenizer a fake `tokenizers` package. Every answer is
 // compared whole; a row is named by its position and never by its id.

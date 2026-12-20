@@ -1,4 +1,4 @@
-# The `card` block (docs/plans/model-training-team.md R18; its build notes "The blocks"; Answered 25, 64, 77 and 87):
+# The `card` block (docs/plans/archive/model-training-team.md R18; its build notes "The blocks"; Answered 25, 64, 77 and 87):
 # the release folder of a `release candidate`, built in the job's own `out/release/`, and its small files written to
 # the write path `out`, which the director's collect copies into the channel's space and posts. It loads no model.
 #

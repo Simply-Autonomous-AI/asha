@@ -1,4 +1,4 @@
-// What reaches the model and the log from a module or a plugin (docs/plans/extension-modules.md R10 (a), R33, R35;
+// What reaches the model and the log from a module or a plugin (docs/plans/archive/extension-modules.md R10 (a), R33, R35;
 // A10, A24, A30): src/daemon/modules/redact.ts and cut.ts.
 
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,8 @@ import {
   MAX_RESULT_JSON_BYTES,
   redact,
   redactValue,
+  formsWhenChanged,
+  secretForms,
 } from '../../src/daemon/modules/index.js';
 import { boundedLines } from '../../src/daemon/process/launcher.js';
 import { resultBytes } from '../../src/agent-sdk/tools.js';
@@ -39,6 +41,26 @@ describe('redact (R33, R35)', () => {
     expect(redact(`${SECRET.slice(10)} end`, [SECRET])).toBe('[redacted] end');
     expect(redact(`${SECRET.slice(-4)} end`, [SECRET])).toBe('[redacted] end');
     expect(redact(`${SECRET.slice(-3)} end`, [SECRET])).toBe(`${SECRET.slice(-3)} end`);
+  });
+
+  it("redacts a fragment only at an edge it is told is the whole text's: a slice of a longer text is not cut at either", () => {
+    const middle = `${SECRET.slice(0, 10)} and more`;
+    expect(redact(`cut at ${SECRET.slice(0, 10)}`, [SECRET], { trailing: false })).toBe(
+      `cut at ${SECRET.slice(0, 10)}`,
+    );
+    expect(redact(`${SECRET.slice(10)} end`, [SECRET], { leading: false })).toBe(`${SECRET.slice(10)} end`);
+    // The other edge still is one.
+    expect(redact(`${SECRET.slice(10)} end ${SECRET.slice(0, 10)}`, [SECRET], { leading: false })).toBe(
+      `${SECRET.slice(10)} end [redacted]`,
+    );
+    expect(redact(`${SECRET.slice(10)} end ${SECRET.slice(0, 10)}`, [SECRET], { trailing: false })).toBe(
+      `[redacted] end ${SECRET.slice(0, 10)}`,
+    );
+    // A whole secret is replaced whatever the edges say, and with no edges given both are edges.
+    expect(redact(`a ${SECRET} ${middle}`, [SECRET], { leading: false, trailing: false })).toBe(
+      `a [redacted] ${middle}`,
+    );
+    expect(redact(`${SECRET.slice(10)} end ${SECRET.slice(0, 10)}`, [SECRET], {})).toBe('[redacted] end [redacted]');
   });
 
   it('redactValue redacts every string at any depth, keys included, and leaves numbers, booleans and null (B-13)', () => {
@@ -71,6 +93,63 @@ describe('redact (R33, R35)', () => {
       `out [redacted] [100 bytes past the ${String(MAX_CAPTURE_BYTES)}-byte capture]`,
     );
     expect(captureText(kept, kept.length, [SECRET])).toBe('out [redacted]');
+  });
+});
+
+describe('secretForms: each form a secret takes in text that escaped it (chat part 2, T7, security review 2)', () => {
+  // A quote, a backslash, a single quote, a tab, two lines and letters past ASCII.
+  const SECRET_TEXT = `it's "hunter"2\\pass\there\nclé-über-長い`;
+
+  it('gives the secret, its JSON forms with and without \\u escapes, its Python repr forms and each of its lines', () => {
+    expect(secretForms([SECRET_TEXT])).toEqual([
+      SECRET_TEXT,
+      `it's \\"hunter\\"2\\\\pass\\there\\nclé-über-長い`,
+      `it's \\"hunter\\"2\\\\pass\\there\\ncl\\u00e9-\\u00fcber-\\u9577\\u3044`,
+      `it's "hunter"2\\\\pass\\there\\nclé-über-長い`,
+      `it\\'s "hunter"2\\\\pass\\there\\nclé-über-長い`,
+      `it's "hunter"2\\pass\there`,
+      'clé-über-長い',
+    ]);
+    expect(secretForms(['plain-secret-1', ''])).toEqual(['plain-secret-1']);
+  });
+
+  it("gives a control character in Python's \\xNN form (security review 3, H6)", () => {
+    expect(secretForms(['esc\u001bape-1'])).toContain('esc\\x1bape-1');
+  });
+
+  it('makes the forms again only when the secrets change, not at each ask', () => {
+    let held: string[] = ['first-secret-1'];
+    const forms = formsWhenChanged(() => [...held]);
+    const first = forms();
+    expect(forms()).toBe(first);
+    held = ['first-secret-1', 'second"secret'];
+    const second = forms();
+    expect(second).not.toBe(first);
+    expect(second).toEqual(secretForms(held));
+    expect(forms()).toBe(second);
+  });
+
+  it('takes a secret out of a line however it was escaped: JSON, JSON in ASCII, a Python repr', () => {
+    const forms = secretForms([SECRET_TEXT]);
+    const json = JSON.stringify({ key: SECRET_TEXT });
+    const ascii = json.replace(/[^ -~]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    const python = `{'key': 'it\\'s "hunter"2\\\\pass\\there\\nclé-über-長い'}`;
+    for (const line of [`INFO payload=${json}`, `INFO ${ascii}`, `INFO ${python}`])
+      expect(redact(line, forms)).not.toMatch(/hunter|pass|cl.?\\?u?00e9|über|長い/u);
+    expect(redact(`INFO payload=${json}`, forms)).toBe('INFO payload={"key":"[redacted]"}');
+    expect(redact(`INFO ${python}`, forms)).toBe("INFO {'key': '[redacted]'}");
+  });
+
+  it('takes a secret of digits alone out of a value where it comes as a JSON number, its precision lost or not', () => {
+    const digits = ['73519046', '12345678901234567890'];
+    expect(
+      redactValue(
+        { count: 73519046, big: Number('12345678901234567890'), other: 73519047, text: 'n 73519046' },
+        digits,
+      ),
+    ).toEqual({ count: '[redacted]', big: '[redacted]', other: 73519047, text: 'n [redacted]' });
+    // A secret that is not digits alone leaves every number as it is.
+    expect(redactValue({ n: 1234 }, ['1234a', '12.34'])).toEqual({ n: 1234 });
   });
 });
 

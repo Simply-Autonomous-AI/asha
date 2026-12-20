@@ -1,4 +1,4 @@
-// The intake (docs/plans/model-training-team.md R35, R36; A39's unit half and A38's intake half): the rule that accepts
+// The intake (docs/plans/archive/model-training-team.md R35, R36; A39's unit half and A38's intake half): the rule that accepts
 // or refuses a proposal, imports its findings and finds a slot no file fills; the listing `inspect` writes, checked;
 // the intake's answer form; and the director's turns that consult it once, judge each file by its class, write the
 // `intake` event before anything is frozen and give each place's files to its block (Answered 24 and 70).

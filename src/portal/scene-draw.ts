@@ -1,7 +1,7 @@
 // Draws the scene (scene-sim.ts) on the watch view's canvas (docs/plans/archive/portal.md R9; docs/plans/archive/portal-scene-chat.md
 // R1–R6, R5b). Adapted from the SimplyAutonomous.AI website's renderer (its `site/robots.js`, by the same holder under
 // the same licences): one flat floor over the whole canvas (its backdrop and perspective gone,
-// docs/plans/demo-scene-refresh.md R1), the dashed dock, and each robot — rounded body, visor with
+// docs/plans/archive/demo-scene-refresh.md R1), the dashed dock, and each robot — rounded body, visor with
 // two eyes that blink and follow the pointer, treads, arms and an antenna lamp — now labelled with its agent's handle,
 // with the boxes layoutBubbles places: what each sender said, each agent's work, each call's card. Every text is drawn
 // with fillText, never as markup (portal R13). Colours come from portal.css's custom properties.
@@ -136,7 +136,7 @@ export class SceneRenderer {
         .join(' '),
     );
     this.canvas.setAttribute('data-badge', String(sim.badge()));
-    // The robots marked with a red ✕ (docs/plans/demo-scene-refresh.md R8), drawn or gone.
+    // The robots marked with a red ✕ (docs/plans/archive/demo-scene-refresh.md R8), drawn or gone.
     this.canvas.setAttribute('data-failed', sim.failed().join(' '));
     this.canvas.setAttribute(
       'data-lamps',

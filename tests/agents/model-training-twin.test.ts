@@ -1,4 +1,4 @@
-// The model training twin's suite (docs/plans/model-training-team.md, its build notes "Tests and the twin"; A3, A42's
+// The model training twin's suite (docs/plans/archive/model-training-team.md, its build notes "Tests and the twin"; A3, A42's
 // suite half): the pack modules/suite_model_training through ./asha, the daemon, the director's scripted image
 // (images/model-training-director), the members' scripted image (images/suite-model-training-members) and the twin's
 // blocks, real jobs of its job-only host environment answering from python/twin/blocks.json. The channel names the

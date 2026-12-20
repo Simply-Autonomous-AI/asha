@@ -1,4 +1,4 @@
-// The preparation's public datasets (docs/plans/model-training-team.md R20, R20a, R28 (4); its build notes "The
+// The preparation's public datasets (docs/plans/archive/model-training-team.md R20, R20a, R28 (4); its build notes "The
 // director", unit 3, and the answer forms' `eval-builder` and `analyst`), read from the ledger: where the public part of
 // the preparation stands — the eval-builder's choice of datasets through the daemon's search and stage, each staged
 // dataset's licence read by the eval-builder and the analyst and decided by rule (`datasets.ts`), then adapted and

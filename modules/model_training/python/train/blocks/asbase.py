@@ -1,4 +1,4 @@
-# A fused Qwen3 model written as the base is published (docs/plans/model-training-team.md R11, R16; its build notes
+# A fused Qwen3 model written as the base is published (docs/plans/archive/model-training-team.md R11, R16; its build notes
 # "What is copied from the Pico V3 tools", `fuse`). Made after `repair_fused.py` of the Pico V3 pipeline at its snapshot
 # commit 41155a00, as the Pico V3 tools at their commit 5b885f55 carry it (vendor/pico-v2/v2pipeline/convert/,
 # Apache-2.0), whose rule is that a LoRA over the attention and MLP projections touches nothing else, so the base's

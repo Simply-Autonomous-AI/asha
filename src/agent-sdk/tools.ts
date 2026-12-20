@@ -94,9 +94,9 @@ export class AgentToolsInvalid extends Error {
 /** The content a turn's tool results have carried so far. One per turn. */
 export class TurnBudget {
   used = 0;
-  /** The image paths attached this turn (docs/plans/nonneural-3d-modeler.md R10), by `look_at`; the next model call carries them. */
+  /** The image paths attached this turn (docs/plans/archive/nonneural-3d-modeler.md R10), by `look_at`; the next model call carries them. */
   readonly images: string[] = [];
-  /** The WAV paths attached this turn (docs/plans/film-crew.md R35), by `listen_to`; the next model call carries them. */
+  /** The WAV paths attached this turn (docs/plans/archive/film-crew.md R35), by `listen_to`; the next model call carries them. */
   readonly audio: string[] = [];
 }
 
@@ -195,9 +195,9 @@ export const COMMON_TOOL_DEFINITIONS: Readonly<Record<CommonToolName, ToolDefini
   ),
 };
 
-/** The wire name of `look_at` (docs/plans/nonneural-3d-modeler.md R10). */
+/** The wire name of `look_at` (docs/plans/archive/nonneural-3d-modeler.md R10). */
 const LOOK_AT = 'look_at';
-/** The wire name of `listen_to` (docs/plans/film-crew.md R35). */
+/** The wire name of `listen_to` (docs/plans/archive/film-crew.md R35). */
 const LISTEN_TO = 'listen_to';
 /** `look_at` as the offered tool (R10): AgentTools.run answers it from the turn's budget, so this handler is never reached;
  * its bound is the bound of look_at's file check (film-crew decision 92). */
@@ -280,7 +280,7 @@ export interface AgentToolsProps {
   readonly channel?: ReadonlyMap<string, ToolDefinition>;
   /**
    * Why a `/channel/…` path `look_at` or `listen_to` names is no file the model can be shown, or undefined when it is one
-   * (docs/plans/nonneural-3d-modeler.md R10, as amended by film-crew decision 92): the file tools'
+   * (docs/plans/archive/nonneural-3d-modeler.md R10, as amended by film-crew decision 92): the file tools'
    * `channelFileProblem` on the agent's channel space. A path holding no file is the model's mistake, answered as data
    * that it can correct, never a model call the gateway refuses and the turn lost.
    */
@@ -318,7 +318,7 @@ export class AgentTools implements TurnTools {
   }
 
   async run(call: ToolCall, budget: TurnBudget): Promise<string> {
-    // `look_at` (docs/plans/nonneural-3d-modeler.md R10) and `listen_to` (film-crew R35) are the turn's attaches: their
+    // `look_at` (docs/plans/archive/nonneural-3d-modeler.md R10) and `listen_to` (film-crew R35) are the turn's attaches: their
     // state is the budget's, the one per-turn object run() already holds — so they are answered here, before the tool
     // map, and their handlers never run.
     const attach = Object.hasOwn(ATTACHES, call.name) ? ATTACHES[call.name] : undefined;
@@ -391,7 +391,7 @@ export class AgentTools implements TurnTools {
   }
 
   /**
-   * `look_at` (docs/plans/nonneural-3d-modeler.md R10) and `listen_to` (docs/plans/film-crew.md R35): 1 to `max`
+   * `look_at` (docs/plans/archive/nonneural-3d-modeler.md R10) and `listen_to` (docs/plans/archive/film-crew.md R35): 1 to `max`
    * `/channel/…` paths by the file tools' path rule (12 images, 4 sounds), at most `max` attached in a turn in all —
    * past it, `invalid_arguments`. The paths are recorded on the budget and returned as `{attached: n}`, a result under
    * 200 bytes: the images and sounds are not tool-result bytes and do not count against R3's bounds. The gateway checks

@@ -165,13 +165,26 @@ describe('the daemon home and daemon.json (A3)', () => {
       expect(Object.keys(content).sort(byCodeUnit)).toEqual(['credential', 'pid', 'port']);
       expect(content.pid).toBe(process.pid);
       expect(content.port).toBe(daemon.port);
-      // The credential is the start's one 32-byte draw from node:crypto's CSPRNG (R2: at least 128 bits), as hex.
-      expect(drawn(32)).toEqual([content.credential]);
+      // The credential is the start's first 32-byte draw from node:crypto's CSPRNG (R2: at least 128 bits), as hex; the
+      // second is the relay's own credential (docs/plans/chat.md R4), which daemon.json does not hold: it is written
+      // nowhere. The third, and the start's only other, is the key the website's proofs answer an unknown proof under
+      // (apps/direct-proof.ts; chat part 2, T10), held in memory alone.
+      const [credential, relay, unknownProof] = drawn(32);
+      expect(drawn(32)).toEqual([content.credential, relay, unknownProof]);
       expect(content.credential).toMatch(/^[0-9a-f]{64}$/);
-      const answer = await fetch(`http://127.0.0.1:${String(daemon.port)}/v1/health`, {
-        headers: { authorization: `Bearer ${content.credential}` },
-      });
-      expect(answer.status).toBe(200);
+      expect(relay).toMatch(/^[0-9a-f]{64}$/);
+      expect(relay).not.toBe(credential);
+      expect(unknownProof).toMatch(/^[0-9a-f]{64}$/);
+      expect(new Set([credential, relay, unknownProof]).size).toBe(3);
+      expect(await readFile(file, 'utf8')).not.toContain(present(relay, "the relay's credential"));
+      expect(await readFile(file, 'utf8')).not.toContain(present(unknownProof, "the proofs' key"));
+      // Both are accepted, each as itself: the relay's on the control API's routes, as the control credential is.
+      for (const bearer of [content.credential, present(relay, "the relay's credential")]) {
+        const answer = await fetch(`http://127.0.0.1:${String(daemon.port)}/v1/health`, {
+          headers: { authorization: `Bearer ${bearer}` },
+        });
+        expect(answer.status).toBe(200);
+      }
       // What a dead daemon of this home left in the runtime is reclaimed before anything else, then its model servers;
       // then asha's old image versions are pruned (debt-paydown-2 R1).
       expect(runtime.calls).toEqual(['reclaim', 'pruneImages']);

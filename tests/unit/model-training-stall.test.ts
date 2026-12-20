@@ -1,4 +1,4 @@
-// Better, stalling and what an iteration teaches, from the ledger alone (docs/plans/model-training-team.md R3a, R3c,
+// Better, stalling and what an iteration teaches, from the ledger alone (docs/plans/archive/model-training-team.md R3a, R3c,
 // R10, R13, R32, R35; A6, A13's unit half, A22, A35's unit half, A38's stall half). Each case builds a ledger of
 // `ledger.ts`'s lines, judging each iteration with `isBetter` against the best as the director does, and reads its
 // standings and its end with `stall.ts`.

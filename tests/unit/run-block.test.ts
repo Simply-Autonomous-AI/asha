@@ -1,4 +1,4 @@
-// The run-command block of a pattern page (docs/plans/orchestration-patterns.md A1; docs/plans/archive/patterns-phase-3.md R9,
+// The run-command block of a pattern page (docs/plans/archive/orchestration-patterns.md A1; docs/plans/archive/patterns-phase-3.md R9,
 // A5): how a command line splits, what the block parses to — a scenario of one command or of several, run in order,
 // a later one naming `conversation=@previous` — and that every page as it stood at 66f3887 still parses to the
 // commands it gave then (tests/unit/fixtures/run-blocks-66f3887.json, recorded with the parser of that commit).
@@ -284,20 +284,21 @@ describe('the run-command block (orchestration-patterns A1)', () => {
     it("takes D3's page at the bound the owner raised for it alone, 392,680,000, and refuses the next millisecond naming it (video-generation R18, A12)", () => {
       const D3 = 'docs/patterns/d03-video-generation.md';
       // The bound's sum from the film crew's own bounds is tests/unit/run-block-tree.test.ts's: the crew is internal
-      // (docs/plans/oss-release.md R12, the owner's answer to oss-0-2-8-film-crew).
+      // (docs/plans/archive/oss-release.md R12, the owner's answer to oss-0-2-8-film-crew).
       expect(parseRunBlock(D3, block(392_680_000, 'd03-a')).boundMs).toBe(392_680_000);
       expect(refusal(D3, block(392_680_001, 'd03-a'))).toBe(
         `${D3}: its second line must be "# bound: <ms> ms", at most 392680000, not: # bound: 392680001 ms`,
       );
     });
 
-    it("takes D2's page at its own bound, six builds of up to five corrections each, 136,470,000, and refuses the next millisecond naming it (image-generation R37 (g) as amended 2026-12-07, and R48 (j))", () => {
+    it("takes D2's page at its own bound, six builds of up to five corrections each, 147,270,000, and refuses the next millisecond naming it (image-generation R37 (g) as amended 2026-12-07, and R48 (j); image-team-decides R12)", () => {
       const D2 = 'docs/patterns/d02-image-generation.md';
-      // A build: the analyst's 300,000, six writer turns at 300,000 and six critic turns at 900,000 (R48 (j)), six
-      // artist commands at 1,800,000 and the 4,445,000 margin, 22,745,000; six builds.
-      expect(parseRunBlock(D2, block(136_470_000, 'd02-a')).boundMs).toBe(136_470_000);
-      expect(refusal(D2, block(136_470_001, 'd02-a'))).toBe(
-        `${D2}: its second line must be "# bound: <ms> ms", at most 136470000, not: # bound: 136470001 ms`,
+      // A build: the analyst's 300,000, twelve writer turns at 300,000 — six, each perhaps asked again (image-team-decides
+      // R12) — and six critic turns at 900,000 (R48 (j)), six artist commands at 1,800,000 and the 4,445,000 margin,
+      // 24,545,000; six builds.
+      expect(parseRunBlock(D2, block(147_270_000, 'd02-a')).boundMs).toBe(147_270_000);
+      expect(refusal(D2, block(147_270_001, 'd02-a'))).toBe(
+        `${D2}: its second line must be "# bound: <ms> ms", at most 147270000, not: # bound: 147270001 ms`,
       );
     });
 

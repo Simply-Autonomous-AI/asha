@@ -1,5 +1,5 @@
 /**
- * A launch's model ladders resolved (docs/plans/model-ladder.md R4–R8): each ladder its recipes name given one rung,
+ * A launch's model ladders resolved (docs/plans/archive/model-ladder.md R4–R8): each ladder its recipes name given one rung,
  * said, logged and compared with this machine's llama.cpp, before the licence check and before anything is
  * downloaded, served or started. Every recipe of the launch comes back as a {@link Recipe} with its model fixed.
  */

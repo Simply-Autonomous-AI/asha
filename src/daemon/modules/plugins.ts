@@ -1,4 +1,4 @@
-// A command plugin's call (docs/plans/extension-modules.md R30–R33): the one place a third-party program runs for an
+// A command plugin's call (docs/plans/archive/extension-modules.md R30–R33): the one place a third-party program runs for an
 // agent. Every layer holds on its own:
 //
 // 1. The harness builds the command (R31, arguments.ts): typed values, no shell, no option the manifest does not name.
@@ -225,7 +225,7 @@ export interface PluginCallRequest {
   readonly idempotencyKey?: string;
   /** Aborted when the call must end at once: its agent gone (not for a consequential call), or the daemon stopping. */
   readonly abandon: AbortSignal;
-  /** Where a `host` command's step lines go while it runs (docs/plans/image-generation.md R25); a container's has none. */
+  /** Where a `host` command's step lines go while it runs (docs/plans/archive/image-generation.md R25); a container's has none. */
   readonly onStep?: (progress: StepProgress) => void;
   /**
    * Each `engineTool` argument's tool, by argument name, its path checked again at this call (docs/plans/archive/model-builds.md
@@ -722,7 +722,7 @@ export class PluginRunner {
       if ('problem' in r) throw new CallFailed(r.reason ?? 'path_refused', `argument ${path.name}: ${r.problem}`);
       resolved.push(r);
     }
-    // A read path named twice in the same way — a `paths` list may repeat a file (docs/plans/film-crew.md R24b) — is
+    // A read path named twice in the same way — a `paths` list may repeat a file (docs/plans/archive/film-crew.md R24b) — is
     // read, counted and copied once: the command is still given it at each place it was named, each mapped from its
     // own resolution (`resolved`). Named once recursively and once not, it is two reads, each with its own check: a
     // folder a list names is refused as a directory whatever else names it.
@@ -833,7 +833,7 @@ export class PluginRunner {
       const checked = await this.checkReadSet(request, built, secrets, signal, pathsIn);
       const { reads, writes, hostFiles, hostDirs } = checked;
       await this.props.afterChecks();
-      // A team pack's `host` command runs on the environment's server (docs/plans/nonneural-3d-modeler.md R7): the read set
+      // A team pack's `host` command runs on the environment's server (docs/plans/archive/nonneural-3d-modeler.md R7): the read set
       // copied into the call folder, one POST /call over the socket, the write paths read back by the same rules.
       const packEnv = this.packEnvOf(plugin, command);
       if (packEnv !== undefined && packEnv.mode === 'host') {
@@ -1070,7 +1070,7 @@ export class PluginRunner {
         .filter((r) => r.name === name)
         .map((r) => this.hostPathOf(r, r.mode === 'read' ? inDir : outDir));
       if (type === 'paths') {
-        // A list of channel files (docs/plans/film-crew.md R24b): each mapped into in/, in the order given.
+        // A list of channel files (docs/plans/archive/film-crew.md R24b): each mapped into in/, in the order given.
         args[name] = mapped;
         continue;
       }
@@ -1531,7 +1531,7 @@ export class PluginRunner {
   }
 
   /**
-   * The call's container: a team pack's runs in its environment's image (docs/plans/nonneural-3d-modeler.md R4–R6) — no module
+   * The call's container: a team pack's runs in its environment's image (docs/plans/archive/nonneural-3d-modeler.md R4–R6) — no module
    * container, no (plugin, channel) network, no proxy, no secret — and a module plugin's on its slot's (R30).
    */
   private async containerSpecFor(
@@ -1572,7 +1572,7 @@ export class PluginRunner {
   }
 
   /**
-   * A team pack command's container (docs/plans/nonneural-3d-modeler.md R4–R6): the environment's image
+   * A team pack command's container (docs/plans/archive/nonneural-3d-modeler.md R4–R6): the environment's image
    * `asha-env-<pack>-<env>:<digest>` — the digest over the installed pack's lock and `checks/`, the one the installer built —
    * present, else `module_unavailable` naming the install command; `--network none`; the prefix's words before the
    * arguments, each one argv element; no environment variable and no secret, a pack reaching nothing and holding none.
@@ -1593,14 +1593,14 @@ export class PluginRunner {
     if (env.mode !== 'container')
       throw new CallFailed(
         'module_unavailable',
-        `environment ${env.id} of pack ${manifest.id} is a host environment: its executor is not built yet (docs/plans/nonneural-3d-modeler.md R7)`,
+        `environment ${env.id} of pack ${manifest.id} is a host environment: its executor is not built yet (docs/plans/archive/nonneural-3d-modeler.md R7)`,
       );
     const digest = await installedEnvDigest(plugin.dir, env.lock);
     const repository = envRepository(manifest.id, env.id);
     if (!(await this.props.imagePresent(repository, digest)))
       throw new CallFailed(
         'module_unavailable',
-        `the image of environment ${env.id} of pack ${manifest.id} is not built: ${this.props.installCommand(manifest.id)} builds it (docs/plans/nonneural-3d-modeler.md R4)`,
+        `the image of environment ${env.id} of pack ${manifest.id} is not built: ${this.props.installCommand(manifest.id)} builds it (docs/plans/archive/nonneural-3d-modeler.md R4)`,
       );
     const prefix = command.prefix;
     return {
@@ -2072,7 +2072,7 @@ export class PluginRunner {
 
   /**
    * The two write-size bounds (R30, B-9): a root's bytes and entries (1 GiB and 10,000), or what the channel's file
-   * space may hold — its own bounds, which an allowance raises (docs/plans/film-crew.md R32) (helper of
+   * space may hold — its own bounds, which an allowance raises (docs/plans/archive/film-crew.md R32) (helper of
    * {@link writeBack}'s entry reader).
    */
   private checkWriteSize(channel: string, w: ResolvedPath, entries: number, bytes: number): void {

@@ -1,8 +1,8 @@
-// The licence agreement's fixtures (docs/plans/licence-agreement.md R1–R4): catalogue entries pinning a licence file
+// The licence agreement's fixtures (docs/plans/archive/licence-agreement.md R1–R4): catalogue entries pinning a licence file
 // or naming only their card, the agreement over a tree in a fresh home, an entry of R1's shape, a recipe launched
 // alone, and the scratch folders, removed after each test. Shared by tests/unit/licence-agreement.test.ts and its
 // internal twin, whose cases take the repository's image_generation pack as one fixture among others
-// (docs/plans/oss-release.md R12).
+// (docs/plans/archive/oss-release.md R12).
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

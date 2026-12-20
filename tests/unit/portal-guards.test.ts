@@ -1,10 +1,11 @@
 // Guards over the portal's sources and its dependency (docs/plans/archive/portal.md A3, A13, A16): the page loads nothing from
 // the network and renders nothing as markup (R3, R13); no module it serves reaches a `node:` import, and none of its
 // own modules decodes a stream, renders the CLI's lines, or calls fetch outside its one client (R15); the browser-test
-// dependency is test-only, exactly pinned, and runs no install script (R12). Each guard is proven to fail on a fixture
-// naming the offender.
+// dependency is test-only, exactly pinned, and runs no install script (R12), and every browser launch site under tests/
+// and tools/ passes `executablePath: requireBrowser(` and names no channel, the form test:affected's empty browsers
+// folder stops. Each guard is proven to fail on a fixture naming the offender.
 
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
@@ -357,6 +358,52 @@ describe('one conversation function (portal-scene-chat R15, A11)', () => {
   });
 });
 
+/** A file of code: `a.ts`, `b.mts`, `c.cjs`; not `d.json` or `e.d.ts.map`. */
+const CODE_FILE = /\.[cm]?[jt]s$/;
+/** Playwright loaded: `from 'playwright-core'`, `import('playwright')`, `require('playwright-core/lib')`; not `'playwrights'`. */
+const LOADS_PLAYWRIGHT = /(?:\bfrom\s+|\bimport\(\s*|\brequire\(\s*)['"]playwright(?:-core)?['"/]/;
+/** A launch on a browser type by name: `chromium.launch(`, `firefox . connectOverCDP(`; not `supervisor.connect(`. */
+const NAMED_LAUNCH =
+  /\b(?:chromium|firefox|webkit)\s*\.\s*(?:launch|launchPersistentContext|launchServer|connect|connectOverCDP)\s*\(/g;
+/** A launch on any receiver: `TYPES[name].launch(`, `type.connect(`; not `launcher(`. */
+const ANY_LAUNCH = /\.\s*(?:launch|launchPersistentContext|launchServer|connect|connectOverCDP)\s*\(/g;
+/** This file, whose fixture holds bad launch sites as text. */
+const THIS_FILE = 'tests/unit/portal-guards.test.ts';
+
+/** The text of a call's arguments: from just past `open`, the index of its `(`, to the parenthesis that closes it. */
+function callArguments(text: string, open: number): string {
+  let depth = 1;
+  let at = open + 1;
+  while (depth > 0 && at < text.length) {
+    if (text[at] === '(') depth += 1;
+    else if (text[at] === ')') depth -= 1;
+    at += 1;
+  }
+  return text.slice(open + 1, at - 1);
+}
+
+/**
+ * Every browser launch site in `files` (relative to `root`, code files only, node_modules and this file left out), as
+ * `path:line`, followed by what is wrong with it: a `channel:`, which finds an installed browser by name, or no
+ * `executablePath: requireBrowser(`, the one form an empty PLAYWRIGHT_BROWSERS_PATH stops.
+ */
+function browserLaunchSites(files: readonly string[], root: string = ROOT): string[] {
+  return files
+    .filter((path) => CODE_FILE.test(path) && !path.includes('node_modules/') && path !== THIS_FILE)
+    .flatMap((path) => {
+      const text = readFileSync(join(root, path), 'utf8');
+      const calls = LOADS_PLAYWRIGHT.test(text) ? ANY_LAUNCH : NAMED_LAUNCH;
+      return [...text.matchAll(calls)].map((call) => {
+        const args = callArguments(text, call.index + call[0].length - 1);
+        const at = `${path}:${String(text.slice(0, call.index).split('\n').length)}`;
+        if (/\bchannel\s*:/.test(args)) return `${at}: names a channel`;
+        if (!/\bexecutablePath\s*:\s*requireBrowser\(/.test(args))
+          return `${at}: does not pass executablePath: requireBrowser(`;
+        return at;
+      });
+    });
+}
+
 describe('the browser-test dependency (A13; R12)', () => {
   it('is playwright-core at exactly 1.63.0, a devDependency only, with no install script', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
@@ -393,6 +440,44 @@ describe('the browser-test dependency (A13; R12)', () => {
       (f) => !f.includes('/node_modules/'),
     );
     expect(shipped.filter((f) => /playwright/.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+  });
+
+  // test:affected gives every step an empty PLAYWRIGHT_BROWSERS_PATH (tools/affected/run-steps.mts), which stops a launch
+  // only when it finds its executable through that folder: requireBrowser does, a `channel:` or any other path does not.
+  // So every launch site takes it (the short review of 2041259a6, R1-DESIGN-001). A site is a call to launch,
+  // launchPersistentContext, launchServer, connect or connectOverCDP on chromium, firefox or webkit by name, or any such
+  // call in a file that loads playwright, where a browser type may be held under another name (tests/helpers/browser.ts).
+  it('is launched under tests/ and tools/ only with executablePath: requireBrowser(…), and never by a channel', () => {
+    // A new site is added here once it passes; a site named with a problem is fixed, never listed.
+    expect(browserLaunchSites([...filesUnder('tests'), ...filesUnder('tools')])).toEqual([
+      'tests/agents/patterns/recorder.ts:1013',
+      'tests/helpers/browser.ts:75',
+      'tools/demos/reel.mts:188',
+    ]);
+  });
+
+  it('a launch site with a channel, or without requireBrowser, is named', () => {
+    const fixture = mkdtempSync(join(tmpdir(), 'asha-launch-sites-'));
+    writeFileSync(
+      join(fixture, 'bad.ts'),
+      [
+        "import { chromium } from 'playwright-core';",
+        "await chromium.launch({ channel: 'chrome', executablePath: requireBrowser('chromium') });",
+        'await chromium.launchPersistentContext(dir, { headless: true });',
+        "await chromium.connectOverCDP('http://127.0.0.1:9222');",
+        "await firefox.launch({ headless: true, executablePath: requireBrowser('firefox') });",
+      ].join('\n'),
+    );
+    try {
+      expect(browserLaunchSites(['bad.ts'], fixture)).toEqual([
+        'bad.ts:2: names a channel',
+        'bad.ts:3: does not pass executablePath: requireBrowser(',
+        'bad.ts:4: does not pass executablePath: requireBrowser(',
+        'bad.ts:5',
+      ]);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   it('a missing browser fails before launch, naming the one-time install step', () => {

@@ -1,4 +1,4 @@
-// The director's collection of a served reading (docs/plans/model-training-team.md R34, R37; A37's collector half):
+// The director's collection of a served reading (docs/plans/archive/model-training-team.md R34, R37; A37's collector half):
 // the frozen set's copy in the space `measure` checked against the frozen set's sha256, each item sent through the
 // gateway to the run model as the item gives it, one call at a time and in the set's order, in chunks that each fit a
 // unit of R25, and one transcripts line for each item. The director's file reads and writes, its ledger and its turns

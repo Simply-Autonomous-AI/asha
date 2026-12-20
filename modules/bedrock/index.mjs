@@ -1,4 +1,4 @@
-// Amazon Bedrock, a ModelProvider (docs/plans/extension-modules.md R19, R20, R24; docs/architecture/modules-bedrock.md).
+// Amazon Bedrock, a ModelProvider (docs/plans/archive/extension-modules.md R19, R20, R24; docs/architecture/modules-bedrock.md).
 // Plain JavaScript with no dependency (R23, R37): Bedrock's OpenAI-compatible Chat Completions API on bedrock-runtime,
 // authenticated by a long-term Amazon Bedrock API key as a bearer token, so no request signing and no SDK. Facts read
 // 2026-10-01 from docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html (the endpoint

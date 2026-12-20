@@ -1,5 +1,5 @@
 // What a pattern scenario's checker reads, and how it answers
-// (docs/plans/orchestration-patterns.md R10, R13): the records of one recorded
+// (docs/plans/archive/orchestration-patterns.md R10, R13): the records of one recorded
 // run, and for each claim of the scenario's proof either its evidence — the
 // transcript line, log record or recipe line that shows it — or why it fails.
 // A checker holds the scenario's assertions once: the agent-suite scenario calls

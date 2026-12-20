@@ -57,6 +57,8 @@ class World {
         this.time += ms;
       },
       now: () => this.time,
+      // Every live taker here holds what it wrote: none has another's number (persistent-macos R14).
+      startedAfter: () => Promise.resolve(false),
     };
   }
 

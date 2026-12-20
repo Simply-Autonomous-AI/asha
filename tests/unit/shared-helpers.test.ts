@@ -1,4 +1,4 @@
-// The shared helpers of docs/plans/lint-format.md R12 and R13: the comparator's exact order (A10) and the
+// The shared helpers of docs/plans/archive/lint-format.md R12 and R13: the comparator's exact order (A10) and the
 // non-null check's message naming what was missing (A10). Each test seen failing by mutating its subject:
 // byCodeUnit via localeCompare's order ( Swedish 'ö' after 'z' in code-unit order, before it in sv-SE),
 // byNumber via returning 0 for everything, byKey via accepting non-strings, present via not throwing.

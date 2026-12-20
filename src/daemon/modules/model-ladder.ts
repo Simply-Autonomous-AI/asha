@@ -1,4 +1,4 @@
-// A recipe's model ladder at a launch (docs/plans/model-ladder.md R4, R6, R7, R9, R27): which rung a launch takes,
+// A recipe's model ladder at a launch (docs/plans/archive/model-ladder.md R4, R6, R7, R9, R27): which rung a launch takes,
 // on the memory rule's own arithmetic, and the llama.cpp versions it compares. Pure: the ladder, the machine's figures
 // and the launch's other residents are given.
 

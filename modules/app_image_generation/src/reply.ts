@@ -1,4 +1,4 @@
-// The director's reply read into its parts, for the Results card's compact row (docs/plans/applications.md, Version 1,
+// The director's reply read into its parts, for the Results card's compact row (docs/plans/archive/applications.md, Version 1,
 // "The page"; the lead, 2026-12-04, under the owner's "high interactivity, low text"). The reply's lines are the team's
 // own (images/image-generation-director/src/protocol.ts, replyLines): `Read as: …`, the critic's `SEEN: …` with its
 // verdict on the line or the next, `Made with <rung> (<n> steps) in <s> s; it holds about <g> GiB of memory.`, then

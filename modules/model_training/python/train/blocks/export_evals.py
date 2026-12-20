@@ -1,4 +1,4 @@
-# The `export-evals` block (docs/plans/model-training-team.md R14, R29, R31; its build notes "The blocks"; Answered 50,
+# The `export-evals` block (docs/plans/archive/model-training-team.md R14, R29, R31; its build notes "The blocks"; Answered 50,
 # 54): a set to update, whole, as the working copy the eval-writer reads — one file of the set's lines, `set.jsonl` (a
 # frozen set's own name) in the write path `out` of the space `eval`, a folder, since a collect copies a write path only
 # as a folder (at most 268,435,456 bytes, which a collect copies, R29). It loads no model. The set

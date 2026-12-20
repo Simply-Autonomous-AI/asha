@@ -1,7 +1,7 @@
 // The model training twin's steps through ./asha, shared by its suite (tests/agents/model-training-twin.test.ts) and
 // A40's studio half (tests/studio/model-training-determinism.test.ts): a case made the twin's and its job folder
 // granted, the team launched, the user's message sent and the director's ledger read, a container's files listed, and
-// the case's channel stopped once its shared space is seen clean (docs/plans/model-training-team.md, its build notes
+// the case's channel stopped once its shared space is seen clean (docs/plans/archive/model-training-team.md, its build notes
 // "Tests and the twin"; A23, R17, R21); and, for a case with a dataset host (A31's `preparation`, D307), the suite's
 // daemon swapped for the test-only entry (tests/agents/disk-reading-daemon.ts) asking that host on the loopback.
 

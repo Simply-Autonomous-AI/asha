@@ -156,7 +156,7 @@ describe("the welcome's chatTimeoutMs and contextSize (coding-agent R4, A4)", ()
         folderTask: { callLimit: 2, opencodeBoundMs: 60_000, memoryGiB: 2, cpus: 1 },
       },
     ],
-    // docs/plans/coding-team.md R34: a coding team member's session bounds, which its sessions refuse to run without
+    // docs/plans/archive/coding-team.md R34: a coding team member's session bounds, which its sessions refuse to run without
     // (member-task.ts's memberTaskBounds; coding-team A29's first studio run, 2026-11-27, failed every analyst session).
     [
       "a coding team member's memberTask",
@@ -167,7 +167,7 @@ describe("the welcome's chatTimeoutMs and contextSize (coding-agent R4, A4)", ()
         memberTask: { callLimit: 40, opencodeBoundMs: 1_800_000, memoryGiB: 4, cpus: 2 },
       },
     ],
-    // docs/plans/model-training-team.md R29: a team member's spaces, with their bounds.
+    // docs/plans/archive/model-training-team.md R29: a team member's spaces, with their bounds.
     ["a team member's spaces", { spaces: [{ name: 'train', bytes: 4_294_967_296, entries: 10_000 }] }],
   ])('the daemon writes %s into the welcome as the agent holds them', async (_, fields) => {
     const TOKEN = 'a'.repeat(64);

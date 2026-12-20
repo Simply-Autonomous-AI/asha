@@ -1,4 +1,4 @@
-// docs/plans/coding-team.md R15, R36 (A15's profile half): the analyst's profile, checked by the director against the
+// docs/plans/archive/coding-team.md R15, R36 (A15's profile half): the analyst's profile, checked by the director against the
 // build notes' schema; a profile that fails it, names no test command, or whose evidence line does not hold the
 // command's first argument or script name is refused and re-asked once, and a second failure ends the run
 // `not accepted: no test procedure found`. An install names a manager and its files and carries no argument list.

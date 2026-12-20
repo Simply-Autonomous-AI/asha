@@ -1,20 +1,35 @@
-// Extension modules' manifest (docs/plans/extension-modules.md R2, R10 (b), R11, R18a, R20, R26, R28, R31): the one
+// Extension modules' manifest (docs/plans/archive/extension-modules.md R2, R10 (b), R11, R18a, R20, R26, R28, R31): the one
 // closed schema the installer (`asha --install-module`) and the daemon's loader both parse with this function, so the
 // two can never disagree. Every name a manifest supplies that becomes a host path or part of another name is
 // pattern-checked here; every failure names the module and the field.
 
+import {
+  APPLICATION_KEYS,
+  APPLICATION_OPTIONAL,
+  APP_SUMMARY_MAX,
+  APP_TITLE_MAX,
+  MODULE_ID_PATTERN,
+  appTextProblem,
+  closedProblem,
+  stageStandInProblem,
+  teamsProblem,
+  type FactProblem,
+} from './application-facts.js';
 import { argumentPatternProblem } from './argument-pattern.js';
 import { present } from './assert-present.js';
 import { PERMISSIVE_LICENCES } from './licences.js';
 import { displayNameOk, MODEL_ID, RUNG_NAME_MAX, rungName } from './loaded-names.js';
 import { NAME_PATTERN } from './protocol.js';
-import { moduleToolWireName, parseToolParameters, ToolSchemaInvalid, type ToolParameters } from './tools.js';
+import {
+  argumentsProblem,
+  moduleToolWireName,
+  parseToolParameters,
+  ToolSchemaInvalid,
+  type ToolParameters,
+} from './tools.js';
 import { hasInvisible, invisibleIn, visible } from './visible.js';
 
-export { PERMISSIVE_LICENCES };
-
-/** A module's id: it names `ASHA_HOME/modules/<id>/`, and is the first part of every wire name (R2, moduleToolWireName). */
-export const MODULE_ID_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
+export { MODULE_ID_PATTERN, PERMISSIVE_LICENCES };
 /**
  * Module ids the harness keeps for itself: `cloud` is Cloud Connect's binding (its host key and token are the secret
  * store's `cloud` secrets, docs/plans/archive/cloud-connect-binding.md). No manifest may claim one, and `--set-secret` and
@@ -103,7 +118,7 @@ type ToolClassName = (typeof TOOL_CLASSES)[number];
  * Bounds a manifest's tool may declare (R34): a module tool at most 60 s, a plugin or pack command at most 6 h —
  * raised from 600 s to 1,800 s for the image_generation pack's `edit`, measured at 1,079 s resident
  * (docs/plans/archive/text-to-image.md R6), and from 1,800 s for the video_generation pack's long chains, measured at
- * 3,978.5 s for five SVI segments on the studio (docs/plans/video-generation.md R6, P1). The bound is the daemon's,
+ * 3,978.5 s for five SVI segments on the studio (docs/plans/archive/video-generation.md R6, P1). The bound is the daemon's,
  * never a per-call patch.
  */
 const MAX_MODULE_TOOL_TIMEOUT_MS = 60_000;
@@ -180,7 +195,7 @@ type EngineToolName = 'quantize' | 'convert';
  */
 const ENGINE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-/** The most files a `paths` argument may declare (docs/plans/film-crew.md R24b). */
+/** The most files a `paths` argument may declare (docs/plans/archive/film-crew.md R24b). */
 const MAX_PATHS_ARGUMENT = 64;
 
 /**
@@ -197,7 +212,7 @@ export type CommandArgument = (
   | { readonly type: 'string'; readonly pattern: string }
   | { readonly type: 'remote'; readonly pattern: string }
   | { readonly type: 'path'; readonly mode: 'read' | 'write'; readonly recursive: boolean }
-  /** A list of `min` to `max` channel files, read (docs/plans/film-crew.md R24b): `option`, when given, precedes each. */
+  /** A list of `min` to `max` channel files, read (docs/plans/archive/film-crew.md R24b): `option`, when given, precedes each. */
   | { readonly type: 'paths'; readonly mode: 'read'; readonly min: number; readonly max: number }
   /** A succeeded job of this pack's `command` (docs/plans/archive/resource-scheduler.md R15): given to a job only. */
   | { readonly type: 'job'; readonly command: string }
@@ -285,10 +300,52 @@ interface ManifestBase {
   readonly cost: CostModel;
 }
 
+/**
+ * A field of a capability's settings (docs/plans/chat.md, "Capabilities"): a secret the module declares, typed into a
+ * password field and never shown again; or one of the meter's three caps, shown in the module's own unit (a search, a
+ * quote) with its price, as a slider from `min` to `max` in steps of `step`, starting at `default`.
+ */
+export type CapabilityField =
+  | { readonly kind: 'secret'; readonly name: string; readonly label: string; readonly help: string }
+  | {
+      readonly kind: 'limit';
+      readonly cap: 'conversation' | 'day' | 'month';
+      readonly label: string;
+      /** The unit's name, singular and plural: `search`, `searches`. */
+      readonly unit: string;
+      readonly units: string;
+      readonly min: number;
+      readonly max: number;
+      readonly step: number;
+      readonly default: number;
+    };
+
+/**
+ * What a module makes possible, declared for the page that turns it on (docs/plans/chat.md, "Capabilities"): its id (the
+ * same for any provider of it: `web-search`), its title, a sentence of what it enables, the sentence the model is told
+ * when it is off, the settings it needs, and an optional test: one call of one of its own tools, with fixed arguments, a
+ * button's words and what one test costs. A page draws all of it from this declaration, so a new provider is a manifest.
+ */
+export interface CapabilityDeclaration {
+  readonly id: string;
+  readonly title: string;
+  readonly enables: string;
+  readonly offWords: string;
+  readonly settings: readonly CapabilityField[];
+  readonly test?: {
+    readonly tool: string;
+    readonly arguments: Readonly<Record<string, unknown>>;
+    readonly label: string;
+    readonly says: string;
+  };
+}
+
 /** A ToolModule (R2): code the harness runs in the module's own container, its tools declared. */
 export interface ToolModuleManifest extends ManifestBase {
   readonly kind: 'ToolModule';
   readonly tools: readonly ModuleToolDeclaration[];
+  /** What it makes possible, for a page that turns it on (docs/plans/chat.md, "Capabilities"); absent: none is declared. */
+  readonly capability?: CapabilityDeclaration;
 }
 
 /** A ModelProvider (R20): a hosted model vendor, each model pinned by the vendor's exact id. */
@@ -305,7 +362,7 @@ export interface CommandToolManifest extends ManifestBase {
 }
 
 /**
- * One Python environment a TeamPack declares (docs/plans/nonneural-3d-modeler.md R1): a hash-pinned lock and its licences, run
+ * One Python environment a TeamPack declares (docs/plans/archive/nonneural-3d-modeler.md R1): a hash-pinned lock and its licences, run
  * by the executor `mode` names — `container` for anything a model wrote, `host` for a GPU model server (R5, R7).
  */
 interface PythonEnvironmentDeclaration {
@@ -341,7 +398,7 @@ interface PythonEnvironmentDeclaration {
 }
 
 /**
- * One rung of a command's ladder (docs/plans/image-generation.md R2): a pipeline — its `pipeline` value — with its
+ * One rung of a command's ladder (docs/plans/archive/image-generation.md R2): a pipeline — its `pipeline` value — with its
  * measured resident peak and the studio's benchmark seconds, its sampling steps, one line the agent reads, and the pack's catalogue entries
  * it loads, which the install downloads only when the rung could fit this machine (R6).
  */
@@ -402,7 +459,7 @@ export interface TeamPackManifest {
   readonly files: Readonly<Record<string, string>>;
   readonly licence: LicenceRecord;
   /**
-   * [] (R1: a pack reaches nothing), or names of PACK_REGISTRY_HOSTS (docs/plans/coding-team.md R35), which only a coding
+   * [] (R1: a pack reaches nothing), or names of PACK_REGISTRY_HOSTS (docs/plans/archive/coding-team.md R35), which only a coding
    * team's fetch container reaches.
    */
   readonly hosts: readonly string[];
@@ -413,12 +470,12 @@ export interface TeamPackManifest {
   readonly python: readonly PythonEnvironmentDeclaration[];
   readonly commands: readonly TeamPackCommandDeclaration[];
   /**
-   * What the pack tells each user before first use, 1–2,000 characters (docs/plans/licence-agreement.md R8), or
+   * What the pack tells each user before first use, 1–2,000 characters (docs/plans/archive/licence-agreement.md R8), or
    * undefined when it has nothing to say: the image_generation pack's says it does not screen what it makes (its R11).
    */
   readonly notice?: string;
   /**
-   * The right to have asha serve files a job wrote (docs/plans/model-training-team.md R33): one member of the pack's own
+   * The right to have asha serve files a job wrote (docs/plans/archive/model-training-team.md R33): one member of the pack's own
    * team may ask the daemon to serve a `.gguf` its job commands `commands` wrote, as one of `bases`. Absent when the
    * manifest names none: no member of the pack may ask.
    */
@@ -479,14 +536,14 @@ interface RunModelsGrant {
 const RUN_MODELS_MAX_COMMANDS = 4;
 const RUN_MODELS_MAX_BASES = 8;
 
-/** A pack notice's bound (docs/plans/licence-agreement.md R8). */
+/** A pack notice's bound (docs/plans/archive/licence-agreement.md R8). */
 const NOTICE_MAX = 2000;
 
 /** A parsed module.json of one of the four kinds the installer and the daemon's module loader take. */
 export type ModuleManifest = ToolModuleManifest | ModelProviderManifest | CommandToolManifest | TeamPackManifest;
 
 /**
- * An application's own declaration (docs/plans/applications.md, Version 1, R54): what the daemon serves at
+ * An application's own declaration (docs/plans/archive/applications.md, Version 1, R54): what the daemon serves at
  * `/apps/<slug>/` and the website's console opens.
  */
 export interface ApplicationDeclaration {
@@ -502,6 +559,18 @@ export interface ApplicationDeclaration {
   readonly teams: readonly string[];
   /** The contract it needs: this major, at least this minor. */
   readonly contract: { readonly major: number; readonly minMinor: number };
+  /**
+   * Its API, when it has one (docs/plans/chat.md, design 5.2, R6): the member of its first team whose container serves
+   * it, a {@link NAME_PATTERN} name, and the API's major version the page was written for. That the member is one of
+   * the team's is checked where the team is read (step 5), not here.
+   */
+  readonly api?: { readonly member: string; readonly major: number };
+  /**
+   * What the staging website's suite does for it (docs/plans/chat.md, R25, design 5.14), when it needs something: the
+   * module that stands in for its team, and the module id it is placed as, both {@link MODULE_ID_PATTERN}. That the stand-in
+   * is in the tree is for that suite to check; the manifest only says what to place. An application without it needs nothing placed.
+   */
+  readonly stageStandIn?: { readonly module: string; readonly as: string };
 }
 
 /**
@@ -539,12 +608,15 @@ export const APP_SLUG_PATTERN = /^[a-z][a-z0-9-]{0,27}$/;
 export class ManifestInvalid extends Error {
   readonly module: string;
   readonly field: string;
+  /** What is wrong with the field, escaped as the message is. */
+  readonly detail: string;
 
   constructor(module: string, field: string, detail: string) {
     super(visible(`module ${module}: ${field}: ${detail}`));
     this.name = 'ManifestInvalid';
     this.module = visible(module);
     this.field = visible(field);
+    this.detail = visible(detail);
   }
 }
 
@@ -585,10 +657,9 @@ class Reader {
   }
 
   closed(raw: unknown, field: string, keys: readonly string[], optional: readonly string[] = []): Obj {
-    if (!isObject(raw)) this.fail(field, 'must be an object');
-    for (const key of Object.keys(raw)) if (!keys.includes(key)) this.fail(at(field, key), 'unknown field');
-    for (const key of keys) if (!(key in raw) && !optional.includes(key)) this.fail(at(field, key), 'missing');
-    return raw;
+    const problem = closedProblem(raw, field, keys, optional);
+    if (problem !== undefined) this.fail(problem.field, problem.detail);
+    return raw as Obj;
   }
 
   string(o: Obj, field: string, key: string, pattern?: RegExp): string {
@@ -767,7 +838,7 @@ function parameterText(r: Reader, schema: ToolParameters['properties'][string], 
 }
 
 /**
- * A `paths` argument's own keys (docs/plans/film-crew.md R24b; helper of {@link commandArgument}): a list of channel
+ * A `paths` argument's own keys (docs/plans/archive/film-crew.md R24b; helper of {@link commandArgument}): a list of channel
  * files, only ever read, 1 <= min <= max <= MAX_PATHS_ARGUMENT.
  */
 function pathsShape(r: Reader, o: Obj, field: string): { mode: 'read'; min: number; max: number } {
@@ -1142,7 +1213,7 @@ function costModel(r: Reader, raw: unknown, kind: ModuleKind): CostModel {
 function ownFields(kind: ModuleKind): readonly string[] {
   switch (kind) {
     case 'ToolModule':
-      return ['tools'];
+      return ['tools', 'capability'];
     case 'ModelProvider':
       return ['models'];
     case 'CommandTool':
@@ -1237,6 +1308,171 @@ function wireToolName(r: Reader, moduleId: string, name: string, field: string):
   } catch (error) {
     r.fail(field, (error as Error).message);
   }
+}
+
+/**
+ * A capability's id (docs/plans/chat.md, "Capabilities"): lower-case words joined by dashes, at most 32 characters.
+ * Accepts "web-search" and "stock-quotes"; rejects "Web", "web_search", "-web" and "".
+ * https://regex101.com/?flavor=javascript&regex=%5E%5Ba-z%5D%5Ba-z0-9%5D*(-%5Ba-z0-9%5D%2B)*%24&testString=web-search
+ */
+const CAPABILITY_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const CAPABILITY_ID_MAX = 32;
+/** The most bytes of a capability's title, label or unit, and of a sentence of it. */
+const CAPABILITY_NAME_BYTES = 60;
+const CAPABILITY_SENTENCE_BYTES = 400;
+const CAPS = ['conversation', 'day', 'month'] as const;
+
+/** One field of a capability's settings, checked against the module's secrets and meter. */
+function parseCapabilityField(
+  r: Reader,
+  raw: unknown,
+  where: string,
+  secrets: readonly string[],
+  metered: boolean,
+): CapabilityField {
+  const kind = isObject(raw) ? raw['kind'] : undefined;
+  if (kind === 'secret') {
+    const o = r.closed(raw, where, ['kind', 'name', 'label', 'help']);
+    const name = r.string(o, where, 'name');
+    if (!secrets.includes(name)) r.fail(`${where}.name`, `"${name}" is not one of the module's secrets`);
+    return {
+      kind,
+      name,
+      label: r.promptText(r.string(o, where, 'label'), `${where}.label`, CAPABILITY_NAME_BYTES, 'a label'),
+      help: r.promptText(r.string(o, where, 'help'), `${where}.help`, CAPABILITY_SENTENCE_BYTES, 'a help line'),
+    };
+  }
+  if (kind !== 'limit') r.fail(`${where}.kind`, 'must be "secret" or "limit"');
+  if (!metered) r.fail(where, 'a limit is a cap of the meter, and the module is not metered');
+  const o = r.closed(raw, where, ['kind', 'cap', 'label', 'unit', 'units', 'min', 'max', 'step', 'default']);
+  const cap = o['cap'];
+  if (!CAPS.some((each) => each === cap)) r.fail(`${where}.cap`, 'must be "conversation", "day" or "month"');
+  const whole = (n: number): boolean => Number.isInteger(n) && n >= 0;
+  const min = r.number(o, where, 'min', whole, 'a whole number of at least 0');
+  const max = r.number(o, where, 'max', (n) => whole(n) && n > min, 'a whole number above min');
+  const step = r.number(o, where, 'step', (n) => whole(n) && n > 0, 'a whole number above 0');
+  const start = r.number(
+    o,
+    where,
+    'default',
+    (n) => whole(n) && n >= min && n <= max && (n - min) % step === 0,
+    'a whole number from min to max, in its steps',
+  );
+  if ((max - min) % step !== 0) r.fail(`${where}.max`, 'must be min plus a whole number of steps');
+  const text = (key: string, what: string): string =>
+    r.promptText(r.string(o, where, key), `${where}.${key}`, CAPABILITY_NAME_BYTES, what);
+  return {
+    kind,
+    cap: cap as (typeof CAPS)[number],
+    label: text('label', 'a label'),
+    unit: text('unit', 'a unit'),
+    units: text('units', 'a unit'),
+    min,
+    max,
+    step,
+    default: start,
+  };
+}
+
+/**
+ * Each limit's most, at the module's price, within its approved cap: a slider offers nothing the meter would refuse.
+ * Tavily's: 3,125 searches × $0.008 is the approved $25.
+ */
+function limitsWithinApproval(r: Reader, settings: readonly CapabilityField[], cost: CostModel): void {
+  if (cost.model !== 'metered') return;
+  const unitUsd = cost.perCall === undefined ? 0 : cost.perCall.units * cost.perCall.unitUsd;
+  const approved = cost.approved?.capUsd ?? 0;
+  settings.forEach((field, i) => {
+    // A cent's millionth of rounding is no overspend: 3,125 × 0.008 is 25.000000000000004 in a double.
+    if (field.kind === 'limit' && field.max * unitUsd > approved + MICRO_USD)
+      r.fail(
+        `capability.settings[${String(i)}].max`,
+        `${String(field.max)} at ${String(unitUsd)} USD is over the module's approved cap of ${String(approved)} USD`,
+      );
+  });
+}
+const MICRO_USD = 1e-6;
+
+/**
+ * A ToolModule's `capability` (docs/plans/chat.md, "Capabilities"): closed; its settings name only the module's own
+ * secrets and, for a metered module, the meter's caps, none twice; its test calls one of its own tools.
+ */
+function parseCapability(
+  r: Reader,
+  raw: unknown,
+  secrets: readonly string[],
+  tools: readonly ModuleToolDeclaration[],
+  cost: CostModel,
+): CapabilityDeclaration {
+  const o = r.closed(raw, 'capability', ['id', 'title', 'enables', 'offWords', 'settings', 'test'], ['test']);
+  const id = r.string(o, 'capability', 'id', CAPABILITY_ID);
+  if (id.length > CAPABILITY_ID_MAX) r.fail('capability.id', `is over ${String(CAPABILITY_ID_MAX)} characters`);
+  const sentence = (key: string, max: number, what: string): string =>
+    r.promptText(r.string(o, 'capability', key), `capability.${key}`, max, what);
+  const settingsRaw = o['settings'];
+  if (!Array.isArray(settingsRaw)) r.fail('capability.settings', 'must be a list of fields');
+  const metered = cost.model === 'metered';
+  const settings = settingsRaw.map((field, i) =>
+    parseCapabilityField(r, field, `capability.settings[${String(i)}]`, secrets, metered),
+  );
+  limitsWithinApproval(r, settings, cost);
+  const keys = settings.map((field) => (field.kind === 'secret' ? `secret ${field.name}` : `limit ${field.cap}`));
+  const twice = keys.find((key, i) => keys.indexOf(key) !== i);
+  if (twice !== undefined) r.fail('capability.settings', `names ${twice} twice`);
+  const missing = secrets.filter((name) => !keys.includes(`secret ${name}`));
+  if (missing.length > 0) r.fail('capability.settings', `has no field for the secret ${missing.join(', ')}`);
+  if (metered && CAPS.some((cap) => !keys.includes(`limit ${cap}`)))
+    r.fail('capability.settings', 'a metered module has a field for each of the three caps');
+  const test = o['test'] === undefined ? undefined : parseCapabilityTest(r, o['test'], tools);
+  return {
+    id,
+    title: sentence('title', CAPABILITY_NAME_BYTES, 'a title'),
+    enables: sentence('enables', CAPABILITY_SENTENCE_BYTES, 'a sentence'),
+    offWords: sentence('offWords', CAPABILITY_SENTENCE_BYTES, 'a sentence'),
+    settings,
+    ...(test === undefined ? {} : { test }),
+  };
+}
+
+/** A capability's test: one of the module's own tools, its arguments an object, a button's words and its cost in words. */
+function parseCapabilityTest(
+  r: Reader,
+  raw: unknown,
+  tools: readonly ModuleToolDeclaration[],
+): NonNullable<CapabilityDeclaration['test']> {
+  const o = r.closed(raw, 'capability.test', ['tool', 'arguments', 'label', 'says']);
+  const tool = r.string(o, 'capability.test', 'tool');
+  const declared = tools.find((each) => each.name === tool);
+  if (declared === undefined) r.fail('capability.test.tool', `"${tool}" is not one of its tools`);
+  const args = o['arguments'];
+  if (!isObject(args)) r.fail('capability.test.arguments', 'must be an object');
+  // The test's arguments are the tool's, checked as a call's are, so a broken test is refused here and not at a press.
+  const problem = argumentsProblem(declared.parameters, args);
+  if (problem !== null) r.fail('capability.test.arguments', problem);
+  return {
+    tool,
+    arguments: args,
+    label: r.promptText(
+      r.string(o, 'capability.test', 'label'),
+      'capability.test.label',
+      CAPABILITY_NAME_BYTES,
+      'a label',
+    ),
+    says: r.promptText(
+      r.string(o, 'capability.test', 'says'),
+      'capability.test.says',
+      CAPABILITY_SENTENCE_BYTES,
+      'a sentence',
+    ),
+  };
+}
+
+/** A ToolModule's own fields: its tools, and its capability when it declares one (docs/plans/chat.md, "Capabilities"). */
+function parseToolModule(r: Reader, o: Obj, idRaw: string, cloud: boolean, base: ManifestBase): ToolModuleManifest {
+  const tools = parseToolModuleTools(r, o, idRaw, cloud);
+  const capability =
+    o['capability'] === undefined ? undefined : parseCapability(r, o['capability'], base.secrets, tools, base.cost);
+  return { ...base, kind: 'ToolModule', tools, ...(capability === undefined ? {} : { capability }) };
 }
 
 /** A ToolModule's `tools` (R2, R10, R11, R34): non-empty, each checked, no name twice. */
@@ -1626,7 +1862,7 @@ function isLimit(min: number, max: number): (n: number) => boolean {
   return (n) => Number.isInteger(n) && n >= min && n <= max;
 }
 
-/** A rung's `peakGiB` bound (docs/plans/image-generation.md R2): above 0, at most this. */
+/** A rung's `peakGiB` bound (docs/plans/archive/image-generation.md R2): above 0, at most this. */
 const MAX_RUNG_PEAK_GIB = 1024;
 /** A rung's `summary` bound, in characters (code points), every one visible (R2). */
 const MAX_RUNG_SUMMARY_CHARS = 160;
@@ -1705,7 +1941,7 @@ function ladderRung(r: Reader, raw: unknown, field: string, ctx: LadderContext):
 }
 
 /**
- * A pack command's `ladder` (docs/plans/image-generation.md R2), at `field`: its `argument` one of the command's
+ * A pack command's `ladder` (docs/plans/archive/image-generation.md R2), at `field`: its `argument` one of the command's
  * required enum arguments whose values are the rungs' values, element for element; its `default` one of them; at
  * least one rung. Every refusal names the command's field.
  */
@@ -1762,12 +1998,12 @@ function checkLadderFloor(
   if (env.memoryGiB !== floor)
     r.fail(
       `${field}.memoryGiB`,
-      `is ${String(env.memoryGiB)}, and must be the ladders' floor ${String(floor)}: the least rung peak of each command, the largest of those, rounded up (docs/plans/image-generation.md R3)`,
+      `is ${String(env.memoryGiB)}, and must be the ladders' floor ${String(floor)}: the least rung peak of each command, the largest of those, rounded up (docs/plans/archive/image-generation.md R3)`,
     );
 }
 
 /**
- * The package registries a TeamPack may list in `hosts` (docs/plans/coding-team.md R35), a closed set the harness
+ * The package registries a TeamPack may list in `hosts` (docs/plans/archive/coding-team.md R35), a closed set the harness
  * holds: only a coding team's fetch container reaches them, through the egress proxy (R36, R37).
  */
 export const PACK_REGISTRY_HOSTS: readonly string[] = ['registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org'];
@@ -1780,7 +2016,7 @@ function packHosts(r: Reader, raw: unknown): string[] {
   if (stranger !== undefined)
     r.fail(
       'hosts',
-      `"${stranger}" is not a package registry a team pack may list: ${PACK_REGISTRY_HOSTS.join(', ')} (docs/plans/coding-team.md R35)`,
+      `"${stranger}" is not a package registry a team pack may list: ${PACK_REGISTRY_HOSTS.join(', ')} (docs/plans/archive/coding-team.md R35)`,
     );
   if (new Set(raw).size !== raw.length) r.fail('hosts', 'names a host twice');
   return raw;
@@ -1882,7 +2118,7 @@ function parseTeamPackManifest(
 }
 
 /**
- * A pack's `runModels` (docs/plans/model-training-team.md R33): a closed object {member, commands, bases}, `member` a
+ * A pack's `runModels` (docs/plans/archive/model-training-team.md R33): a closed object {member, commands, bases}, `member` a
  * member name, `commands` 1 to 4 of this manifest's commands, each with a `job` block — so that only a job's sealed output
  * is ever served; every environment's lock is hash-pinned by its parse — and `bases` 1 to 8 catalogue ids, none twice.
  * That the member is the team's, a scripted image's, and each base a `chat` entry with a recorded peak, are the load's.
@@ -1996,52 +2232,67 @@ const APPLICATION_REFUSED = [
   'executable',
   'entry',
 ] as const;
-const APP_TITLE_MAX = 40;
-const APP_SUMMARY_MAX = 200;
-const APP_TEAMS_MAX = 8;
 
 /** A whole number from 0, at `field` (R54's contract figures). */
 function wholeNumber(r: Reader, o: Obj, field: string, key: string): number {
   return r.number(o, field, key, (n) => Number.isInteger(n) && n >= 0, 'a whole number from 0');
 }
 
-/** Text of 1 to `max` characters with no control character, at `application.<key>` (R54). */
-function appText(r: Reader, o: Obj, key: string, max: number): string {
-  const v = o[key];
-  if (typeof v !== 'string' || v === '' || v.length > max || CONTROL_CHARACTER.test(v))
-    r.fail(`application.${key}`, `must be 1 to ${String(max)} characters with no control character`);
-  return v;
+/** Refuses with the problem one of the shared rules (src/shared/application-facts.ts) found, if it found one. */
+function failOn(r: Reader, problem: FactProblem | undefined): void {
+  if (problem !== undefined) r.fail(problem.field, problem.detail);
 }
 
-/** An Application's `application` object (R54): exactly its six fields, each checked. */
+/** An Application's `api` (docs/plans/chat.md R6): exactly a member's name and a major, a whole number from 0. */
+function applicationApi(r: Reader, raw: unknown): NonNullable<ApplicationDeclaration['api']> {
+  const o = r.closed(raw, 'application.api', ['member', 'major']);
+  return {
+    member: r.string(o, 'application.api', 'member', NAME_PATTERN),
+    major: wholeNumber(r, o, 'application.api', 'major'),
+  };
+}
+
+/**
+ * An Application's `stageStandIn` (docs/plans/chat.md R25): exactly the module that stands in and the module id it is
+ * placed as, which is one of `teams`; the rules are the shared ones, which the bundler holds the manifest to as well.
+ */
+function applicationStageStandIn(
+  r: Reader,
+  raw: unknown,
+  teams: readonly string[],
+): NonNullable<ApplicationDeclaration['stageStandIn']> {
+  failOn(r, stageStandInProblem(raw, 'application.stageStandIn', teams));
+  const stand = raw as Obj;
+  return { module: stand['module'] as string, as: stand['as'] as string };
+}
+
+/**
+ * An Application's `application` object (R54): exactly its six fields, each checked, an optional `api` (R6) and an
+ * optional `stageStandIn` (R25).
+ */
 function applicationDeclaration(r: Reader, raw: unknown): ApplicationDeclaration {
-  const o = r.closed(raw, 'application', ['slug', 'title', 'summary', 'entry', 'teams', 'contract']);
+  const o = r.closed(raw, 'application', APPLICATION_KEYS, APPLICATION_OPTIONAL);
   const slug = r.string(o, 'application', 'slug', APP_SLUG_PATTERN);
-  const title = appText(r, o, 'title', APP_TITLE_MAX);
-  const summary = appText(r, o, 'summary', APP_SUMMARY_MAX);
+  failOn(r, appTextProblem(o['title'], 'application.title', APP_TITLE_MAX));
+  failOn(r, appTextProblem(o['summary'], 'application.summary', APP_SUMMARY_MAX));
   const entry = r.string(o, 'application', 'entry');
   if (moduleFilePathProblem(entry) !== undefined || !entry.endsWith('.js'))
     r.fail('application.entry', `"${entry}" must be a relative .js path`);
-  const teams = o['teams'];
-  if (!Array.isArray(teams) || teams.length === 0 || teams.length > APP_TEAMS_MAX)
-    r.fail('application.teams', `must be 1 to ${String(APP_TEAMS_MAX)} module ids`);
-  const ids = teams.map((each: unknown, i): string => {
-    if (typeof each !== 'string' || !MODULE_ID_PATTERN.test(each))
-      r.fail(`application.teams[${String(i)}]`, `${JSON.stringify(each)} does not match ${String(MODULE_ID_PATTERN)}`);
-    return each;
-  });
-  if (new Set(ids).size !== ids.length) r.fail('application.teams', 'names a module twice');
+  failOn(r, teamsProblem(o['teams'], 'application.teams'));
+  const teams = o['teams'] as string[];
   const contract = r.closed(o['contract'], 'application.contract', ['major', 'minMinor']);
   return {
     slug,
-    title,
-    summary,
+    title: o['title'] as string,
+    summary: o['summary'] as string,
     entry,
-    teams: ids,
+    teams,
     contract: {
       major: wholeNumber(r, contract, 'application.contract', 'major'),
       minMinor: wholeNumber(r, contract, 'application.contract', 'minMinor'),
     },
+    ...(o['api'] === undefined ? {} : { api: applicationApi(r, o['api']) }),
+    ...(o['stageStandIn'] === undefined ? {} : { stageStandIn: applicationStageStandIn(r, o['stageStandIn'], teams) }),
   };
 }
 
@@ -2067,7 +2318,7 @@ function parseApplication(r: Reader, raw: Obj, id: string): ApplicationManifest 
 
 /**
  * Parses a module.json of one of the four module kinds (R2): the installer's, the module loader's and the packs' parse.
- * An Application (docs/plans/applications.md R54) is refused naming its kind: it is served from the tree by
+ * An Application (docs/plans/archive/applications.md R54) is refused naming its kind: it is served from the tree by
  * `src/daemon/apps/`, never installed or run as a module. `expectedId`: the directory's name when the daemon loads an
  * installed module, whose id must match it. Throws ManifestInvalid naming the module and the field.
  */
@@ -2083,7 +2334,7 @@ export function parseModuleManifest(raw: unknown, file: string, expectedId?: str
 }
 
 /**
- * Parses any module.json (R2), an Application included (docs/plans/applications.md R54): what reads every folder of the
+ * Parses any module.json (R2), an Application included (docs/plans/archive/applications.md R54): what reads every folder of the
  * tree's modules/. `expectedId` as {@link parseModuleManifest}'s. Throws ManifestInvalid naming the module and the field.
  */
 export function parseAnyModuleManifest(raw: unknown, file: string, expectedId?: string): AnyModuleManifest {
@@ -2107,7 +2358,7 @@ export function parseAnyModuleManifest(raw: unknown, file: string, expectedId?: 
     raw,
     '',
     ['id', 'kind', 'version', 'entry', 'files', 'licence', 'dependencies', 'hosts', 'secrets', 'cost', ...own],
-    ['dependencies'],
+    ['dependencies', 'capability'],
   );
   const version = r.string(o, '', 'version', VERSION_PATTERN);
   const entry = r.string(o, '', 'entry');
@@ -2135,7 +2386,7 @@ export function parseAnyModuleManifest(raw: unknown, file: string, expectedId?: 
     cost,
   };
   const cloud = hosts.length > 0;
-  if (kind === 'ToolModule') return { ...base, kind, tools: parseToolModuleTools(r, o, idRaw, cloud) };
+  if (kind === 'ToolModule') return parseToolModule(r, o, idRaw, cloud, base);
   if (kind === 'ModelProvider') return { ...base, kind, models: parseModelProviderModels(r, o, cloud) };
   return parseCommandToolManifest(r, o, idRaw, cloud, base, files as Record<string, string>, secrets);
 }

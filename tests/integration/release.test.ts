@@ -8,7 +8,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -86,7 +86,7 @@ describe('npm run release (tools/release/pack.mts)', () => {
       'Formula/asha.rb',
     ]);
 
-    // One top-level directory, holding exactly the entries of R2 as amended (ENTRIES, sixteen), and the built code.
+    // One top-level directory, holding exactly the entries of R2 as amended (ENTRIES), and the built code.
     const entries = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).trim().split('\n');
     expect(entries.filter((entry) => !entry.startsWith(`asha-${VERSION}/`))).toEqual([]);
     const topLevel = new Set(
@@ -105,7 +105,7 @@ describe('npm run release (tools/release/pack.mts)', () => {
         'THIRD_PARTY_LICENSES.md',
         'asha',
         'catalogue/model.json',
-        // The decision model's launcher (docs/plans/decider-tool.md R3).
+        // The decision model's launcher (docs/plans/archive/decider-tool.md R3).
         'decider/launch.py',
         // What an installation stages agent images from (debt-paydown R11).
         'dist/agent-packages/node_modules/dep/index.js',
@@ -119,10 +119,16 @@ describe('npm run release (tools/release/pack.mts)', () => {
         'dist/src/cli/main.js',
         // The engine records an installation reads (docs/plans/archive/model-builds.md R3).
         'engines/analysis-prompt.md',
+        // What a shipped ladder's load reads (chat R269): its eval but results/, its rung's record and check, and the note.
+        'evals/README.md',
+        'evals/demo/eval.json',
+        'evals/demo/results/checks/m.json',
+        'evals/demo/results/m.json',
         'harness-images/module-base/Dockerfile',
         'images/agent/Dockerfile',
-        // The model ladders an installation reads (docs/plans/model-ladder.md, the lead's call (1) of 2026-11-26).
+        // The model ladders an installation reads (docs/plans/archive/model-ladder.md, the lead's call (1) of 2026-11-26).
         'ladders/README.md',
+        'ladders/demo.json',
         'modules/tavily/module.json',
         'node_modules/dep/index.js',
         'node_modules/dep/package.json',
@@ -263,6 +269,94 @@ describe('npm run release (tools/release/pack.mts)', () => {
       'release: package-lock.json: node_modules/sub is installed at 2.0.1 but locked at 2.0.0; run npm ci',
       '',
     ]);
+  });
+
+  // docs/plans/chat.md R27, against the real git: an image with an API is released only with its document recorded as
+  // `npm run api:check -- --record` leaves it, committed before the tag. The refusal comes before the build, so nothing
+  // is built and nothing written.
+  it('refuses an image with an API whose document is not recorded, before the build; releases it once recorded', () => {
+    const repo = makeRepo();
+    write(repo, 'images/counter/src/api.ts', 'export const api = {};\n');
+    write(repo, 'images/counter/openapi.json', '{"openapi":"3.2.0","paths":{}}\n');
+    // A test-only image with an API and no record is no reason to refuse: a release never ships it (R28).
+    write(repo, 'images/suite-fixture/src/api.ts', 'export const api = {};\n');
+    write(repo, 'images/suite-fixture/openapi.json', '{"openapi":"3.2.0","paths":{"/suite":{}}}\n');
+    git(repo, 'add', '--all');
+    git(repo, 'commit', '--quiet', '-m', 'an image with an API');
+    git(repo, 'tag', '-f', '-a', `v${VERSION}`, '-m', `v${VERSION}`);
+
+    const refused = release(repo);
+    expect({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr }).toEqual({
+      status: 1,
+      stdout: '',
+      stderr: [
+        "release: an image's API document is not as a release needs it (docs/plans/chat.md R27):",
+        '  images/counter: images/counter/openapi.released.json is not committed',
+        'run `npm run api:check -- --record`, commit what it writes, then tag that commit (docs/deployments/index.md#release)',
+        '',
+      ].join('\n'),
+    });
+    expect(existsSync(join(repo, 'build'))).toBe(false);
+    expect(existsSync(join(repo, 'dist'))).toBe(false);
+
+    // A record that differs is refused the same way.
+    write(repo, 'images/counter/openapi.released.json', '{"openapi":"3.2.0","paths":{"/x":{}}}\n');
+    git(repo, 'add', '--all');
+    git(repo, 'commit', '--quiet', '-m', 'a stale record');
+    git(repo, 'tag', '-f', '-a', `v${VERSION}`, '-m', `v${VERSION}`);
+    expect(release(repo).stderr).toContain(
+      '  images/counter: images/counter/openapi.released.json is not images/counter/openapi.json\n',
+    );
+    expect(existsSync(join(repo, 'build'))).toBe(false);
+
+    // The record is the document, as data: key order and white space do not matter.
+    write(repo, 'images/counter/openapi.released.json', '{ "paths": {}, "openapi": "3.2.0" }\n');
+    git(repo, 'add', '--all');
+    git(repo, 'commit', '--quiet', '-m', 'the record');
+    git(repo, 'tag', '-f', '-a', `v${VERSION}`, '-m', `v${VERSION}`);
+    const allowed = release(repo);
+    expect(allowed.stderr).not.toMatch(/^release:/m);
+    expect(allowed.status).toBe(0);
+    expect(allowed.stdout).toMatch(/^version: 1\.2\.3\ncommit: [0-9a-f]{40}\n/);
+  });
+
+  // R69, R99, R180: a test application is in no release. The plant is the build leaving the application's bundle where a
+  // release holds whole, dist/apps/, as a fixtures' request made into dist/ would; the plant out, the same release is cut.
+  it("refuses a build that leaves a test application's bundle in dist/apps, naming it, and releases once the plant is taken out", () => {
+    const repo = makeRepo();
+    write(
+      repo,
+      'tests/fixtures/apps/probe/module.json',
+      `${JSON.stringify({ id: 'app_suite_probe', kind: 'Application', application: { slug: 'probe', teams: ['suite_probe'] } })}\n`,
+    );
+    const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')) as { scripts: { build: string } };
+    const clean = pkg.scripts.build;
+    const plant =
+      "const f=require('fs');f.mkdirSync('dist/apps/probe/ui',{recursive:true});f.writeFileSync('dist/apps/probe/bundle.json','{}\\n')";
+    const commit = (build: string, message: string): void => {
+      write(repo, 'package.json', `${JSON.stringify({ ...pkg, scripts: { build } }, null, 2)}\n`);
+      git(repo, 'add', '--all');
+      git(repo, 'commit', '--quiet', '-m', message);
+      git(repo, 'tag', '-f', '-a', `v${VERSION}`, '-m', `v${VERSION}`);
+    };
+
+    commit(`node -e "${plant}" && ${clean}`, 'a build that leaves a test application in dist/apps');
+    const planted = release(repo);
+    const releases = join(repo, 'build', 'release');
+    const runDir = join(releases, present(readdirSync(releases)[0], 'the run directory'));
+    expect({ status: planted.status, stdout: planted.stdout }).toEqual({ status: 1, stdout: '' });
+    const leaked = ['dist/apps/probe/', 'dist/apps/probe/ui/', 'dist/apps/probe/bundle.json'].map(
+      (path) => `asha-${VERSION}/${path}`,
+    );
+    expect(planted.stderr.split('\n')).toContain(
+      `Error: the tarball in ${runDir} holds a test application's files (R69, R99, R180): ${leaked.join(', ')}`,
+    );
+    expect(readdirSync(releases).filter((name) => name.startsWith('v'))).toEqual([]);
+
+    rmSync(join(repo, 'dist'), { recursive: true });
+    rmSync(releases, { recursive: true });
+    commit(clean, 'the plant taken out');
+    expect(release(repo).status).toBe(0);
   });
 
   it('refuses a second release of the same version, leaving the first untouched', () => {

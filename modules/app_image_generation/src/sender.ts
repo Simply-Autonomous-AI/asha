@@ -1,6 +1,6 @@
-// Who sent a request, and when (docs/plans/applications.md, Version 1, R89; the owner, 2026-12-04, confused by a
+// Who sent a request, and when (docs/plans/archive/applications.md, Version 1, R89; the owner, 2026-12-04, confused by a
 // request a test had typed as his user): one line for the Running and Results views; and the request's title, its
-// first words (docs/plans/image-generation.md R46; the owner, 2026-12-06: "give the job a shorter title, maybe just
+// first words (docs/plans/archive/image-generation.md R46; the owner, 2026-12-06: "give the job a shorter title, maybe just
 // the first few words of the prompt followed by '...'"), the whole prompt shown under it as written. Pure: the page
 // hands it the request's user, its own, the conversations it sent itself since it was opened, and the reader's offset
 // from UTC.
@@ -10,7 +10,7 @@
 // server's own, the website's, another tab) or an earlier visit. A user id the cloud made for an invited person, `c`
 // and 31 hex characters (the relay's rule), is named as one.
 //
-// Since the low-text round (docs/plans/low-text-round.md R2 (a), R6; the owner, 2026-12-06) the line is no longer
+// Since the low-text round (docs/plans/archive/low-text-round.md R2 (a), R6; the owner, 2026-12-06) the line is no longer
 // shown: the views draw a time pill (`clockWords`) and an avatar with an icon (`whoOf`, `initialOf`), and the words
 // above are those marks' names and tooltips.
 

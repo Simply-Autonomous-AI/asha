@@ -65,7 +65,7 @@ export interface ArtifactRecord {
   readonly storedAt: string | null;
   readonly outcome: RecordOutcome;
   /**
-   * The server's owner deleted the file (docs/plans/files-delete-rename.md R11): the record stays, so the file is never
+   * The server's owner deleted the file (docs/plans/archive/files-delete-rename.md R11): the record stays, so the file is never
    * recorded again from a channel's history, and is never listed, found, read, copied or renamed.
    */
   readonly deleted?: true;

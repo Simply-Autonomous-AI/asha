@@ -1,4 +1,4 @@
-// An edit of an uploaded image, on the real team, on the studio (docs/plans/image-generation.md R13, R19, A14): the
+// An edit of an uploaded image, on the real team, on the studio (docs/plans/archive/image-generation.md R13, R19, A14): the
 // real image_generation team first draws one fixed subject on its generate default rung (build 1) — so the upload is an
 // image this team's own generate made, never drawn — and that b1.png, read from the channel, is sent back with
 // `./asha … file=<it>` and a message naming no image (build 2). assertBuild (tests/agents/image-generation-support.ts)
@@ -37,9 +37,10 @@ const UPLOAD_NAME = 'mug.png';
  * https://regex101.com/?regex=%5E%5C%2Fchannel%5C%2Fupload-%5B0-9a-f%5D%7B16%7D%5C%2Fmug%5C.png%24&testString=%2Fchannel%2Fupload-0123456789abcdef%2Fmug.png%0A%2Fchannel%2Fb1.png */
 const UPLOADED = /^\/channel\/upload-[0-9a-f]{16}\/mug\.png$/;
 /** One build's bound (image-generation R37 (g) as amended 2026-12-07, the critic's by R48 (j)): the analyst's 300,000, the
- * writer's six turns at 300,000 and the critic's six at 900,000 (the first and one per correction, up to five), the artist's six commands at
+ * writer's twelve turns at 300,000 (six, each perhaps asked again: docs/plans/archive/image-team-decides.md R12) and the critic's
+ * six at 900,000 (the first and one per correction, up to five), the artist's six commands at
  * 1,800,000 and the 4,445,000 margin; a minute's reads follow. */
-const BUILD_MS = 22_745_000;
+const BUILD_MS = 24_545_000;
 const READS_MS = 60_000;
 const CASE_MS = BUILD_MS + READS_MS;
 /** The launch's bound, and the setup's: the launch waits for the host pack's install in this home. */

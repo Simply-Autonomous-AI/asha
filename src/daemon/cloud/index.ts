@@ -25,7 +25,7 @@ import { RelayFiles } from './relay-settings.js';
 import type { OpenSocket, RelayClock, SocketLike } from './relay-socket.js';
 import { Relay } from './relay.js';
 import { TranscriptFolder, nodeTranscriptFiles, transcriptsDir } from '../transcripts/index.js';
-import { ChannelRelay } from './channel-relay.js';
+import { ChannelRelay, type AccessHook } from './channel-relay.js';
 import { InstalledApps } from './app-frames.js';
 import type { JobView } from './app-jobs.js';
 import type { ModuleManifest } from '../../shared/modules.js';
@@ -49,9 +49,12 @@ import { InferenceFiles, InferenceSwitch } from './inference-settings.js';
 import { AppsFiles, appsSwitch } from './apps-settings.js';
 import { ArtifactFiles, FILES_AGREEMENT_NUMBER, storageState } from './artifacts-settings.js';
 import { directReady, manageReady, SwitchesHook, switchesReader } from './switches.js';
-import { HostSigner } from './client.js';
+import { HostSigner, webOrigin } from './client.js';
 import { HttpsObjectGet, HttpsUploadsCloud } from './uploads-cloud.js';
 import { BoundedWebSocket, WEBSOCKET_DEPS } from './relay-websocket.js';
+import { ApiRelay, type ApiRelayDeps, type OwnRoute } from './api-relay.js';
+import type { ApiSink } from './api-frames.js';
+import { HAND_OVER_ROUTE, handOverRoute, isHandOver, type HandOverDeps } from './direct-handover.js';
 
 /**
  * The one place an AppSync socket is made (relay-websocket.ts's client, TLS at node's floor): the daemon's relay and
@@ -131,6 +134,7 @@ interface RelayHooks {
   readonly channels: {
     /** The control API's loopback port. */
     readonly port: () => number;
+    /** The relay's own credential for that API (docs/plans/chat.md R4): never the control credential. */
     readonly credential: string;
     /** What no relayed text may hold: the transcripts' secrets (R29). */
     readonly secrets: () => readonly string[];
@@ -139,6 +143,23 @@ interface RelayHooks {
     readonly loginUser: string;
     /** Each channel's newest message's time, or null (docs/plans/archive/console-live-fields.md R7, R8). */
     readonly lastAt: (channel: string) => string | null;
+    /**
+     * The website sessions' keys (session-keys.ts): the relay key of a session and an application is issued there at
+     * the session's first call to it, and the session's keys end with it (docs/plans/chat.md, the Part 2 list S1, S3).
+     */
+    readonly sessionKeys: ApiRelayDeps['keys'];
+    /**
+     * The website's access to the applications with an API (docs/plans/chat.md, Part 2, T9): which have one, the access
+     * at each change, and each shared person whose share the mint's list no longer names. The daemon's rules for a
+     * session key, its keys and its held prompts follow them (compose.ts).
+     */
+    readonly access: Pick<AccessHook, 'hasApi' | 'changed' | 'left'>;
+    /**
+     * The website's direct path (docs/plans/chat.md 5.8a, Part 2, T11): the store an opening code is made in, the
+     * proofs, and the box the binding's website origin is kept in, which the relay sets at each read of the binding
+     * and the daemon's server reads (R183, R193). The hand-over is answered from them.
+     */
+    readonly direct: Pick<HandOverDeps, 'codes' | 'proofs'> & { readonly site: { current: string | undefined } };
   };
   /** The console's applications (console-live-fields R1, R2, R4): the installed modules' manifests, and their jobs. */
   readonly apps: {
@@ -317,8 +338,12 @@ function newRelay(
     clock: CLOCK,
     logger: props.logger,
   });
+  const { site } = hooks.channels.direct;
+  // Each read of the binding, the channels' tick among them (every 2 s), sets the website origin it has: none once the
+  // server is unbound, so the direct path's origin follows the binding within a tick (R183).
   const readSettings = async (): Promise<ChannelSettings | undefined> => {
     const host = await store.read();
+    site.current = host === undefined ? undefined : webOrigin(host.binding.cloud);
     return host === undefined ? undefined : channelFiles.settings(host.binding.hostId, hooks.channels.loginUser);
   };
   const uploader = newUploader({
@@ -340,6 +365,7 @@ function newRelay(
     port: hooks.channels.port,
     credential: hooks.channels.credential,
     fetch: globalThis.fetch,
+    schedule: CLOCK.schedule,
   });
   const artifactFiles = new ArtifactFiles(props.paths.cloudDir);
   const hostId = async (): Promise<string | undefined> => (await store.read())?.binding.hostId;
@@ -348,11 +374,12 @@ function newRelay(
   // Emptied at each start: a file there is only ever one an upload or a read of this run holds.
   const spool = new DiskSpool(join(props.paths.cloudDir, 'spool'));
   spool.sweep();
+  const late: { calls?: ApiRelay } = {};
   const channels = new ChannelRelay({
     clock: CLOCK,
     logger: props.logger,
     api: control,
-    // docs/plans/applications.md R62, R63, R78: an application's requests and channel.
+    // docs/plans/archive/applications.md R62, R63, R78: an application's requests and channel.
     applications: {
       control,
       launchOn: appsSwitch(appsFiles, hostId, props.logger),
@@ -401,6 +428,17 @@ function newRelay(
     apps: { list: () => installedApps.list(), jobs: hooks.apps.jobs },
     files: uploader,
     started: new StartedFile(props.paths.cloudDir),
+    // T9: who may use an application with an API from the website, read with the mode, and the end of that right.
+    access: {
+      ...hooks.channels.access,
+      loginUser: hooks.channels.loginUser,
+      minted: () => holder.relay?.mintedGrants ?? [],
+      sharing: () => holder.relay?.sharingOn === true,
+      // The relay's calls are made below, after the channels they write to: bound here once they are.
+      writes: (failure) => {
+        late.calls?.cutWrites(failure);
+      },
+    },
     reported: channelReporter({
       files: channelFiles,
       hostId: async () => (await store.read())?.binding.hostId,
@@ -409,6 +447,22 @@ function newRelay(
     }),
   });
   holder.channels = channels;
+  // The relay's calls in (docs/plans/chat.md, the Part 2 list S1): a page's API calls, made on loopback under its own
+  // session's relay key, their frames in the channel relay's lane.
+  const calls = new ApiRelay({
+    keys: hooks.channels.sessionKeys,
+    control,
+    lane: channels,
+    clock: CLOCK,
+    logger: props.logger,
+    secrets: hooks.channels.secrets,
+    // The hand-over of the direct path (T11), answered by the relay itself and never by the daemon's HTTP server.
+    own: new Map<string, OwnRoute>([
+      [HAND_OVER_ROUTE, handOverRoute({ ...hooks.channels.direct, port: hooks.channels.port, logger: props.logger })],
+    ]),
+  });
+  late.calls = calls;
+  const api = accessGated(channels, calls);
   const relay = new Relay({
     clock: CLOCK,
     logger: props.logger,
@@ -422,7 +476,8 @@ function newRelay(
     caps: () => ({ memory: sources.memorySource, unified: mac && arch() === 'arm64' }),
     sample: () => metrics.take(),
     usage,
-    // docs/plans/cloud-connect-all.md R12: the channels' hook, with the `switches` frame for each owner's session.
+    api,
+    // docs/plans/archive/cloud-connect-all.md R12: the channels' hook, with the `switches` frame for each owner's session.
     channels: new SwitchesHook({
       inner: channels,
       read: switchesReader(
@@ -465,6 +520,30 @@ function newRelay(
   });
   holder.relay = relay;
   return { relay, channels, uploader };
+}
+
+/**
+ * The sessions' API sink with the website's access decided first (T9, R220): a call the access can only refuse (any
+ * while it is `off`, any but `GET` while `watch`) is ended through its session's ApiOut, within the lane's bounds, and
+ * never made, so no key is made for it. The direct path's hand-over is decided as a read (T11): given under `watch`,
+ * since the key it leads to reads only there, and refused `switch_off` while the access is off. Cancels and closes go
+ * to the calls as they come.
+ */
+export function accessGated(channels: Pick<ChannelRelay, 'apiRefusal'>, calls: ApiRelay): ApiSink {
+  return {
+    request: (session, request) => {
+      const decided = isHandOver(request.method, request.target) ? { ...request, method: 'GET' as const } : request;
+      const refusal = channels.apiRefusal(session.sid, decided);
+      if (refusal === undefined) calls.request(session, request);
+      else calls.refuse(session, request, refusal);
+    },
+    cancel: (sid, id) => {
+      calls.cancel(sid, id);
+    },
+    closed: (sid, reason) => {
+      calls.closed(sid, reason);
+    },
+  };
 }
 
 /** CC6's inference relay and the switch it reads, for the relay (R38, R40, R41). */

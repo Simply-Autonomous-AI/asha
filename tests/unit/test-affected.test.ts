@@ -1,6 +1,6 @@
 // `npm run test:affected` (CONTRIBUTING.md): where its changed paths come from, and what it runs on them.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -20,9 +20,12 @@ import {
   missingTests,
   plan,
   selection,
+  verdict,
   type AffectedSources,
   type StepResult,
 } from '../../tools/affected/select.mjs';
+import type { TestGraph } from '../../tools/affected/test-graph.mjs';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { TREE_READS_MODE, observationFile, treeReadsMode } from '../helpers/tree-reads.js';
 import {
   TREE_READS_FILE,
@@ -76,13 +79,13 @@ function sources(
 describe('the changed paths (test:affected)', () => {
   it("reads the director's file named in ASHA_CHANGED_PATHS, one path a line, and calls no git", () => {
     const s = sources({ ASHA_CHANGED_PATHS: '/changed/paths' }, { '/changed/paths': 'gone.md\nsrc/b.ts\n' });
-    expect(changedPaths(s)).toEqual({ paths: ['gone.md', 'src/b.ts'], note: null });
+    expect(changedPaths(s)).toEqual({ paths: ['gone.md', 'src/b.ts'], added: [], note: null });
     expect(s.gitCalls).toEqual([]);
   });
 
   it('reads an empty file as nothing changed', () => {
     const s = sources({ ASHA_CHANGED_PATHS: '/changed/paths' }, { '/changed/paths': '' });
-    expect(changedPaths(s)).toEqual({ paths: [], note: null });
+    expect(changedPaths(s)).toEqual({ paths: [], added: [], note: null });
   });
 
   it('fails loudly when the variable names a file that is not there', () => {
@@ -92,7 +95,11 @@ describe('the changed paths (test:affected)', () => {
 
   it('falls back, unset, to the diff against origin/main and the untracked files, and says so', () => {
     const s = sources({});
-    expect(changedPaths(s)).toEqual({ paths: ['docs/b.md', 'new.mts', 'src/a.ts'], note: FALLBACK_NOTE });
+    expect(changedPaths(s)).toEqual({
+      paths: ['docs/b.md', 'new.mts', 'src/a.ts'],
+      added: ['new.mts'],
+      note: FALLBACK_NOTE,
+    });
     expect(FALLBACK_NOTE).toBe(
       'test:affected: ASHA_CHANGED_PATHS is unset, so the changed paths are the diff against origin/main and the untracked files',
     );
@@ -132,8 +139,29 @@ describe('the selection (test:affected)', () => {
       guards: ['tests/unit/docs.test.ts', 'tests/unit/vm-warm.test.ts'],
       typecheck: true,
       unused: true,
+      notRun: [],
       notes: [],
     });
+  });
+
+  // The A2UI renderer the website built (src/app-shell/vendor/a2ui.js) is a minified bundle that defines custom elements
+  // when it runs, so no unit test can import it outside a browser; tests/unit/a2ui-vendor.test.ts holds its bytes to
+  // its record instead. Only that folder is left out of the src/ code that must have a test.
+  it('lists no file of src/app-shell/vendor/ as src/ code that must have a test, and every file beside it', () => {
+    const vendored = ['src/app-shell/vendor/a2ui.js', 'src/app-shell/vendor/deeper/other.mjs'];
+    const beside = [
+      'src/app-shell/planted.ts',
+      'src/app-shell/vendor-extra/planted.js',
+      'src/app-shell/vendors/planted.js',
+      'src/app-shell/vendor.js',
+      'src/app-shell/sub/vendor/planted.js',
+      'src/vendor/planted.js',
+      'src/shared/a2ui/planted.js',
+    ];
+    const chosen = selection([...vendored, ...beside], () => true, { treeReads: READS });
+    expect(chosen.source).toEqual(beside);
+    expect(chosen.eslint).toEqual([...vendored, ...beside]);
+    expect(chosen.prettier).toEqual([...vendored, ...beside]);
   });
 
   // R14a's escape of 2026-11-30: 9fcd5578d changed a comment in evals/coding-team/score.ts, the eval folder's bytes,
@@ -241,6 +269,197 @@ describe('the selection (test:affected)', () => {
     expect(selection([path], exists).integration).toEqual(tests);
   });
 
+  // 0d2f0c807 (2026-12-11) changed tests/integration/cloud-upload-fetch.test.ts alone: the file went to vitest related
+  // under the unit config, which holds tests/unit/ only, printed "No test files found, exiting with code 0", and passed.
+  describe('a changed test file is run, or named as not run', () => {
+    const all = (): boolean => true;
+    const UPLOAD = 'tests/integration/cloud-upload-fetch.test.ts';
+
+    it('runs a changed integration test by its own config, not by the unit one', () => {
+      const chosen = selection([UPLOAD], all);
+      expect([chosen.integration, chosen.vitest, chosen.notRun]).toEqual([[UPLOAD], [], []]);
+      expect(plan(chosen).find((step) => step.name === 'vitest:integration')?.args).toEqual([
+        'node_modules/vitest/vitest.mjs',
+        'run',
+        '--config',
+        'vitest.integration.config.mts',
+        UPLOAD,
+      ]);
+    });
+
+    it('once, with the guards a changed source chose, and itself when it is one', () => {
+      expect(selection([UPLOAD, DAEMON_TEST, 'src/daemon/server.ts'], all).integration).toEqual([UPLOAD, DAEMON_TEST]);
+      expect(selection([DAEMON_TEST], all).integration).toEqual([DAEMON_TEST]);
+    });
+
+    it.each(['tests/integration/fixtures/page.html', 'tests/integration/support.ts'])(
+      'runs no integration test for %s, which is none',
+      (path) => {
+        expect(selection([path], all).integration).toEqual([]);
+      },
+    );
+
+    it('a deleted one is not run, nor named', () => {
+      const chosen = selection([UPLOAD, 'tests/agents/gone.test.ts'], () => false);
+      expect([chosen.integration, chosen.notRun]).toEqual([[], []]);
+    });
+
+    it('names those no command here runs: they load a model, reach a vendor or draw a page, or the unit config leaves them out', () => {
+      const left = [
+        'tests/agents/memory-agent.test.ts',
+        'tests/eval/portal.eval.test.ts',
+        'tests/live/modules.test.ts',
+        'tests/screenshots/portal.screenshots.ts',
+        'tests/studio/image-upload.studio.test.ts',
+        'tests/train/model-training-fuse.test.ts',
+        'tests/unit/left-out.test.ts',
+      ];
+      const chosen = selection(
+        [...left, 'tests/unit/a.test.ts', 'tests/agents/support.ts', 'tests/fixtures/gate-vitest/failing.test.ts'],
+        all,
+        { unitLeftOut: ['tests/unit/left-out.test.ts'] },
+      );
+      expect(chosen.notRun.map(({ path }) => path)).toEqual(left);
+    });
+
+    // The owner's rule: no browser on the Mac outside asha's VM, headless included. 5a821f7d9 started Firefox on it for a
+    // changed browser test (2026-12-11, 10:22 AM Central).
+    describe('never started here', () => {
+      const PAGE = 'tests/integration/page.test.ts';
+      const SIGNS = 'tests/integration/signs.test.ts';
+      const HARNESS = 'tests/helpers/harness.ts';
+      const graph: TestGraph = {
+        drivesBrowser: (test) => test === PAGE,
+        signsCode: (test) => test === SIGNS,
+        onlyIntegration: (path) => (path === HARNESS ? [PAGE, UPLOAD] : []),
+      };
+
+      it('a browser test, changed: named, with where it runs, on any machine', () => {
+        for (const platform of ['darwin', 'linux'] as const) {
+          const chosen = selection([PAGE, UPLOAD], all, { graph, platform });
+          expect([chosen.integration, chosen.vitest]).toEqual([[UPLOAD], []]);
+          expect(verdict([], chosen.notRun)).toEqual([
+            `test:affected: NOT RUN: ${PAGE} changed, and it drives a browser, which this command never starts (the owner: none on the Mac outside asha's VM, headless included): the gate on the studio runs it`,
+            'test:affected: passed, but for 1 file not run, named above',
+          ]);
+        }
+      });
+
+      it('a fixed guard that came to drive one, for a changed source: named too', () => {
+        const chosen = selection(['src/daemon/server.ts'], all, {
+          graph: { ...graph, drivesBrowser: (test) => test === DAEMON_TEST },
+        });
+        expect(chosen.integration).toEqual([]);
+        expect(verdict([], chosen.notRun)[0]).toBe(
+          `test:affected: NOT RUN: ${DAEMON_TEST} guards a changed path, and it drives a browser, which this command never starts (the owner: none on the Mac outside asha's VM, headless included): the gate on the studio runs it`,
+        );
+      });
+
+      it('one that signs code: run on a Mac, named elsewhere', () => {
+        expect(selection([SIGNS], all, { graph, platform: 'darwin' }).integration).toEqual([SIGNS]);
+        const chosen = selection([SIGNS], all, { graph, platform: 'linux' });
+        expect(chosen.integration).toEqual([]);
+        expect(verdict([], chosen.notRun)[0]).toBe(
+          `test:affected: NOT RUN: ${SIGNS} changed, and it signs code, which only macOS does: run it on a Mac, npx vitest run --config vitest.integration.config.mts ${SIGNS}`,
+        );
+      });
+
+      it('a helper integration tests alone use: named with them, the browser ones apart', () => {
+        const chosen = selection([HARNESS], all, { graph });
+        expect([chosen.integration, chosen.vitest]).toEqual([[], [HARNESS]]);
+        expect(verdict([], chosen.notRun)).toEqual([
+          `test:affected: NOT RUN: ${HARNESS} changed, and only integration tests use it: run npx vitest run --config vitest.integration.config.mts ${UPLOAD}; the gate on the studio runs ${PAGE}, which drives a browser`,
+          'test:affected: passed, but for 1 file not run, named above',
+        ]);
+      });
+
+      // An empty run clause, `run npx vitest run --config vitest.integration.config.mts ` with no file, followed on the Mac
+      // runs every integration test, the browser ones included (the short review of 2041259a6, R1-SEM-001).
+      it('a helper two browser tests alone use: no run clause, and "which drive"', () => {
+        const OTHER_PAGE = 'tests/integration/other-page.test.ts';
+        const browserOnly: TestGraph = {
+          ...graph,
+          drivesBrowser: (test) => test === PAGE || test === OTHER_PAGE,
+          onlyIntegration: (path) => (path === HARNESS ? [PAGE, OTHER_PAGE] : []),
+        };
+        const chosen = selection([HARNESS], all, { graph: browserOnly });
+        expect(verdict([], chosen.notRun)).toEqual([
+          `test:affected: NOT RUN: ${HARNESS} changed, and only integration tests use it: the gate on the studio runs ${PAGE}, ${OTHER_PAGE}, which drive a browser`,
+          'test:affected: passed, but for 1 file not run, named above',
+        ]);
+      });
+
+      it('a helper plain integration tests alone use: the run clause, and no studio clause', () => {
+        const OTHER = 'tests/integration/other.test.ts';
+        const plainOnly: TestGraph = { ...graph, onlyIntegration: (path) => (path === HARNESS ? [UPLOAD, OTHER] : []) };
+        const chosen = selection([HARNESS], all, { graph: plainOnly });
+        expect(verdict([], chosen.notRun)).toEqual([
+          `test:affected: NOT RUN: ${HARNESS} changed, and only integration tests use it: run npx vitest run --config vitest.integration.config.mts ${UPLOAD} ${OTHER}`,
+          'test:affected: passed, but for 1 file not run, named above',
+        ]);
+      });
+
+      it('that helper, when each test that uses it runs all the same: not named', () => {
+        const uploadOnly: TestGraph = { ...graph, onlyIntegration: (path) => (path === HARNESS ? [UPLOAD] : []) };
+        const chosen = selection([HARNESS, UPLOAD], all, { graph: uploadOnly });
+        expect([chosen.integration, chosen.notRun]).toEqual([[UPLOAD], []]);
+      });
+
+      it('a setup of the integration config alone: named, with the whole suite', () => {
+        const SETUP = 'tests/helpers/page-build.global.ts';
+        const chosen = selection([SETUP], all, { graph, integrationSetup: [SETUP] });
+        expect(verdict([], chosen.notRun)[0]).toBe(
+          `test:affected: NOT RUN: ${SETUP} changed, and it sets up every integration test, and no unit test: the gate on the studio runs them`,
+        );
+      });
+
+      it('reads the setups of the integration config that the unit config does not share', () => {
+        expect(affectedInputs(join(import.meta.dirname, '..', '..')).integrationSetup).toEqual([
+          'tests/helpers/portal-build.global.ts',
+        ]);
+      });
+
+      it('over the real tree, as run.mts reads it: every browser test named, none run', () => {
+        const root = join(import.meta.dirname, '..', '..');
+        const inputs = affectedInputs(root);
+        const tests = readdirSync(join(root, 'tests', 'integration'))
+          .filter((file) => file.endsWith('.test.ts'))
+          .map((file) => `tests/integration/${file}`);
+        const browser = tests.filter((test) => /\blaunchBrowser\(/.test(readFileSync(join(root, test), 'utf8')));
+        const chosen = selection(tests, (path) => existsSync(join(root, path)), { ...inputs, platform: 'darwin' });
+        expect(browser).not.toEqual([]);
+        expect(chosen.notRun.map(({ path }) => path)).toEqual(browser);
+        expect(chosen.integration).toEqual(tests.filter((test) => !browser.includes(test)).sort(byCodeUnit));
+      });
+    });
+
+    it('reads the unit files left out from the unit config itself', () => {
+      const root = join(import.meta.dirname, '..', '..');
+      // Each line of its exclude list that names a file, read as text: empty once debt D216 is paid.
+      const named = [
+        ...readFileSync(join(root, 'vitest.config.mts'), 'utf8').matchAll(/^ +'(tests\/unit\/[^'*]+\.test\.ts)',$/gm),
+      ].map((m) => m[1]);
+      expect(affectedInputs(root).unitLeftOut).toEqual(named);
+    });
+
+    it('says so in the last lines, the verdict with them', () => {
+      expect(verdict([], [])).toEqual(['test:affected: passed']);
+      const named = (...paths: string[]) => selection(paths, all, { unitLeftOut: ['tests/unit/b.test.ts'] }).notRun;
+      expect(verdict([], named('tests/agents/a.test.ts'))).toEqual([
+        'test:affected: NOT RUN: tests/agents/a.test.ts changed, and test:affected does not run it; run it by its own command (package.json), on the studio when it loads a model (rules/gate-and-tests.md)',
+        'test:affected: passed, but for 1 file not run, named above',
+      ]);
+      expect(verdict([], named('tests/agents/a.test.ts', 'tests/unit/b.test.ts')).slice(1)).toEqual([
+        'test:affected: NOT RUN: tests/unit/b.test.ts changed, and vitest.config.mts leaves it out (its comment says why)',
+        'test:affected: passed, but for 2 files not run, named above',
+      ]);
+      expect(verdict(['eslint (exit 1)'], named('tests/agents/a.test.ts', 'tests/eval/b.test.ts')).at(-1)).toBe(
+        'test:affected: failed: eslint (exit 1)',
+      );
+      expect(verdict(['eslint (exit 1)'], named('tests/agents/a.test.ts', 'tests/eval/b.test.ts'))).toHaveLength(3);
+    });
+  });
+
   it('plans both integration tests as one run of the integration config', () => {
     expect(DAEMON_TEST).toBe('tests/integration/daemon.test.ts');
     const steps = plan(selection(['src/daemon/cloud/a.ts', 'src/daemon/server.ts'], exists));
@@ -343,6 +562,7 @@ describe('the selection (test:affected)', () => {
       guards: [],
       typecheck: false,
       unused: false,
+      notRun: [],
       notes: [],
     });
   });
@@ -409,6 +629,19 @@ describe('the selection (test:affected)', () => {
         ],
       },
     ]);
+  });
+
+  // `git ls-files` names tracked files alone: without it a guard that lists the tree passes over a file not yet added
+  // (tests/unit/new-files-index.test.ts).
+  it('gives the guards, and no other step, the index that lists the new files', () => {
+    const chosen = selection(['docs/b.md', 'src/a.ts'], exists, { treeReads: READS });
+    const steps = plan(chosen, '/scratch/index');
+    expect(steps.map((step) => [step.name, step.env])).toEqual(
+      plan(chosen).map((step) => [
+        step.name,
+        step.name === 'vitest:guards' ? { ASHA_NEW_FILES_INDEX: '/scratch/index' } : undefined,
+      ]),
+    );
   });
 
   it('plans nothing for an empty selection', () => {
@@ -593,12 +826,15 @@ describe('the guards each changed path selects (test:affected)', () => {
 
   // run.mts's wiring (R1-TEST-007): the real record, ladders and markers, read by inputs.mts as run.mts reads them, give
   // each change the review found escaping its guards. Each pair is a path and a test that reads it from disk; the pairs
-  // only this repository holds are tests/unit/test-affected-tree.test.ts's (tests/helpers/affected-wiring.ts).
+  // only this repository holds are tests/unit/test-affected-tree.test.ts's (tests/helpers/affected-wiring.ts). The real
+  // inputs are given the tree's own existence: told that every path is there, the selection read the relay test the export
+  // leaves out, and the published clone failed (the release 0.2.14's oss:check of 398589f55).
   const ROOT = join(import.meta.dirname, '..', '..');
+  const onDisk = (path: string): boolean => existsSync(join(ROOT, path));
   it.each(wiring('shipped'))('a change to %s runs %s', (path, test) => {
     const inputs = affectedInputs(ROOT);
-    expect(existsSync(join(ROOT, path))).toBe(true);
-    expect(selection([path], exists, inputs).guards).toContain(`tests/unit/${test}.test.ts`);
+    expect(onDisk(path)).toBe(true);
+    expect(selection([path], onDisk, inputs).guards).toContain(`tests/unit/${test}.test.ts`);
   });
 });
 

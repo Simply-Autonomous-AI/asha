@@ -1,4 +1,4 @@
-// The meter (docs/plans/extension-modules.md R18a, R18b, R36; A18): src/daemon/modules/meter.ts on a fake clock, its
+// The meter (docs/plans/archive/extension-modules.md R18a, R18b, R36; A18): src/daemon/modules/meter.ts on a fake clock, its
 // file written through an injected writer that keeps every version.
 
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';

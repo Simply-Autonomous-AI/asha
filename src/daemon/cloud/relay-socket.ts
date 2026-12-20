@@ -70,6 +70,22 @@ export type OpenSocket = (url: string, protocols: string[]) => SocketLike;
 
 /** How long an acknowledgement may take: the connection's, a subscribe's and a publish's. */
 const ANSWER_TIMEOUT_MS = 10_000;
+/**
+ * How long an event of a channel left is still handed to the `late` handler its leaver gave (the stage run
+ * stg-mxstckac-a6c4c4, S21): AppSync stops delivering once it has read the `unsubscribe`, and an event already on its way
+ * arrives after; the same bound as a request's answer, so an event later than that is AppSync's to have lost.
+ */
+export const LATE_DELIVERY_MS = ANSWER_TIMEOUT_MS;
+/** The most subscription ids a connection remembers having left, or having logged an unrouted event for. */
+const UNROUTED_REMEMBERED = 256;
+
+/** Adds `id` to `ids`, forgetting the oldest past UNROUTED_REMEMBERED. */
+function remember(ids: Set<string>, id: string): void {
+  ids.add(id);
+  if (ids.size <= UNROUTED_REMEMBERED) return;
+  const [oldest] = ids;
+  if (oldest !== undefined) ids.delete(oldest);
+}
 /** AppSync's own bound on the silence between keep-alives, used until `connection_ack` gives its value. */
 const DEFAULT_CONNECTION_TIMEOUT_MS = 300_000;
 /** AppSync's keep-alive interval, as its protocol page states it (read 2026-12-09). */
@@ -84,7 +100,10 @@ const ID_BYTES = 12;
 /** Why AppSync refused a subscribe or a publish, as far as the client tells them apart. */
 export type RefusalCode =
   'capped' | 'already_subscribed' | 'meter_unavailable' | 'throttled' | 'unauthorized' | 'no_answer' | 'lost' | 'other';
-export type Outcome = { readonly ok: true } | { readonly ok: false; readonly code: RefusalCode };
+/** `accepted`: the events of a publish AppSync's `successful` names, only where its answer took some and not all. */
+export type Outcome =
+  | { readonly ok: true; readonly accepted?: number }
+  | { readonly ok: false; readonly code: RefusalCode; readonly accepted?: number };
 
 /** The codes the namespace handlers refuse with (R48, R52), which AppSync carries in the refusal's errors. */
 const HANDLER_CODES: readonly RefusalCode[] = ['capped', 'already_subscribed', 'meter_unavailable'];
@@ -169,6 +188,8 @@ interface Message {
   readonly event?: unknown;
   readonly errors?: unknown;
   readonly failed?: unknown;
+  /** A `publish_success`'s events taken, `{identifier, index}` each. */
+  readonly successful?: unknown;
   readonly connectionTimeoutMs?: unknown;
 }
 
@@ -196,6 +217,15 @@ function eventOf(raw: unknown): unknown {
 export class RelayConnection {
   private readonly waiting = new Map<string, (message: Message | undefined) => void>();
   private readonly deliveries = new Map<string, (event: unknown) => void>();
+  /**
+   * Subscription ids an event came for that this connection does not route, logged once each (the stage run
+   * stg-mxsuaig2-0c3319: no drop goes unsaid); the ids it left, so the line says which. Each holds at most
+   * UNROUTED_REMEMBERED ids, then forgets the oldest.
+   */
+  private readonly unroutedLogged = new Set<string>();
+  private readonly left = new Set<string>();
+  /** The `late` handlers of channels left within LATE_DELIVERY_MS, by subscription id. */
+  private readonly lateDeliveries = new Map<string, (event: unknown) => void>();
   /** Each subscribed channel's id, for its `unsubscribe`. */
   private readonly subscribed = new Map<string, string>();
   private readonly lostListeners: ((loss: ConnectionLoss) => void)[] = [];
@@ -335,9 +365,36 @@ export class RelayConnection {
     // A connection closed or lost hears nothing more: no watchdog is set again for it.
     if (this.closed) return;
     this.heard(message);
+    if (message.type === 'broadcast_error') this.undelivered(message);
     if (message.id === undefined) return;
-    if (message.type === 'data') this.deliveries.get(message.id)?.(eventOf(message.event));
+    if (message.type === 'data') this.deliver(message.id, message.event);
     else this.waiting.get(message.id)?.(message);
+  }
+
+  /**
+   * An event to its subscription's handler, or a channel left's `late` one; one for neither is logged once for its id,
+   * with whether it is one this connection left, never the event.
+   */
+  private deliver(id: string, event: unknown): void {
+    const handler = this.deliveries.get(id) ?? this.lateDeliveries.get(id);
+    if (handler !== undefined) {
+      handler(eventOf(event));
+      return;
+    }
+    if (this.unroutedLogged.has(id)) return;
+    remember(this.unroutedLogged, id);
+    this.deps.logger.warn('cloud.relay_event_unrouted', { socket: this.deps.role, left: this.left.has(id) });
+  }
+
+  /**
+   * AppSync's own word that an event published to a channel this host subscribes to could not be delivered to it (its
+   * protocol page, read 2026-12-11): a ring or a tab's frame lost on the way, which nothing else says.
+   */
+  private undelivered(message: Message): void {
+    const errors = (Array.isArray(message.errors) ? message.errors : [])
+      .filter(isRecord)
+      .map((error) => String(error['errorType']));
+    this.deps.logger.warn('cloud.relay_broadcast_error', { socket: this.deps.role, errors });
   }
 
   /** The times since the acknowledgement and since AppSync was last heard. */
@@ -421,7 +478,11 @@ export class RelayConnection {
     return this.deps.random(ID_BYTES).toString('hex');
   }
 
-  private ask(body: Readonly<Record<string, unknown>> & { readonly id: string }, ok: string): Promise<Outcome> {
+  private ask(
+    body: Readonly<Record<string, unknown>> & { readonly id: string },
+    ok: string,
+    events = 0,
+  ): Promise<Outcome> {
     if (!this.isOpen) return Promise.resolve({ ok: false, code: 'lost' });
     const { id } = body;
     return new Promise((resolve) => {
@@ -432,7 +493,7 @@ export class RelayConnection {
       this.waiting.set(id, (message) => {
         cancel();
         this.waiting.delete(id);
-        resolve(outcomeOf(message, ok));
+        resolve(outcomeOf(message, ok, events));
       });
       this.socket.send(JSON.stringify(body));
     });
@@ -451,12 +512,22 @@ export class RelayConnection {
     return outcome;
   }
 
-  /** Leaves a channel's subscription, unanswered: nothing more is delivered for it. */
-  unsubscribe(channel: string): void {
+  /**
+   * Leaves a channel's subscription, unanswered: nothing more is delivered to its handler. An event of it that arrives
+   * within LATE_DELIVERY_MS goes to `late`, when given, so its leaver can say it came; then it goes nowhere.
+   */
+  unsubscribe(channel: string, late?: (event: unknown) => void): void {
     const id = this.subscribed.get(channel);
     if (id === undefined) return;
     this.subscribed.delete(channel);
     this.deliveries.delete(id);
+    remember(this.left, id);
+    if (late !== undefined) {
+      this.lateDeliveries.set(id, late);
+      this.deps.clock.schedule(() => {
+        this.lateDeliveries.delete(id);
+      }, LATE_DELIVERY_MS);
+    }
     if (this.isOpen) this.socket.send(JSON.stringify({ type: 'unsubscribe', id }));
   }
 
@@ -470,6 +541,7 @@ export class RelayConnection {
         authorization: { Authorization: token, host: this.httpHost },
       },
       'publish_success',
+      events.length,
     );
   }
 
@@ -503,13 +575,17 @@ function closeText(event: SocketClose, detail: string | null): string {
   return `code ${event.code === undefined ? 'none' : String(event.code)}, reason ${JSON.stringify(event.reason ?? '')}, detail ${detail ?? 'none'}`;
 }
 
-/** A subscribe's or a publish's answer as an outcome. */
-function outcomeOf(message: Message | undefined, ok: string): Outcome {
+/** A subscribe's or a publish's answer as an outcome; `events` is how many events a publish carried. */
+function outcomeOf(message: Message | undefined, ok: string, events: number): Outcome {
   if (message === undefined) return { ok: false, code: 'lost' };
   if (message.type !== ok) return { ok: false, code: refusalCode(message.errors) };
-  if (Array.isArray(message.failed) && message.failed.length > 0)
-    return { ok: false, code: refusalCode(message.failed) };
-  return { ok: true };
+  const named = Array.isArray(message.successful) ? message.successful.length : undefined;
+  if (Array.isArray(message.failed) && message.failed.length > 0) {
+    const code = refusalCode(message.failed);
+    return named === undefined || named === 0 ? { ok: false, code } : { ok: false, code, accepted: named };
+  }
+  const accepted = named ?? events;
+  return accepted < events ? { ok: true, accepted } : { ok: true };
 }
 
 /** The Event API's two names, as the mint gave them (R23). */
@@ -528,6 +604,8 @@ const MAX_CEILING_MS = 8_000;
 const MAX_ATTEMPTS = 6;
 /** The frames of one kind a session keeps waiting before its rule for a full queue applies. */
 const QUEUE_PER_KIND = 5;
+/** The refusals a request is tried again after (R41). */
+const RETRIED: ReadonlySet<RefusalCode> = new Set(['throttled', 'meter_unavailable']);
 const MS_PER_SECOND = 1_000;
 const DOUBLING = 2;
 
@@ -536,17 +614,40 @@ export function retryCeilingMs(attempt: number): number {
   return Math.min(MAX_CEILING_MS, FIRST_CEILING_MS * DOUBLING ** (attempt - 1));
 }
 
+/** How one publish request of a session ended, for its log. */
+export interface PublishReport {
+  /** Its frames' kinds, in the order they were sent. */
+  readonly kinds: readonly string[];
+  /** The frames AppSync took: all of an accepted request's and none of a refused one's, unless its answer named others. */
+  readonly accepted: number;
+  /** The refusal, or null for an accepted request. */
+  readonly code: RefusalCode | null;
+  readonly attempt: number;
+  /** From its send to its answer. */
+  readonly ms: number;
+  /** Whether a refused request's frames are lost; false when it will be tried again. */
+  readonly dropped: boolean;
+}
+
 /** A session's place in the scheduler: its channel, its current token, and what to do when its publishing ends. */
 export interface Lane {
   readonly channel: string;
   token(): string;
   /** A refusal that is not retried, or a frame whose kind closes the session when its queue is full. */
   stop(code: RefusalCode | 'queue_full'): void;
+  /** Told of each of its requests as it is sent. */
+  asked?(): void;
+  /** Told how each of its requests ended, one answered after the session was taken out among them. */
+  answered?(report: PublishReport): void;
+  /** Told the events a request carried once nothing more is done with them: AppSync took them, or they were given up. */
+  settled?(events: readonly string[]): void;
 }
 
 export interface LaneHandle {
   /** Queues one sealed frame of `kind`; false when the kind's rule for a full queue closed the session. */
   enqueue(kind: FrameKind, event: string): boolean;
+  /** The frames of `kind` queued and not yet sent in a request. */
+  waiting(kind: string): number;
   /** Takes the session out: its waiting frames are dropped and it is never served again. */
   remove(): void;
 }
@@ -594,6 +695,7 @@ export class PublishScheduler {
     this.lanes.push(state);
     return {
       enqueue: (kind, event) => this.enqueue(state, kind, event),
+      waiting: (kind) => state.queue.filter((each) => each.kind.kind === kind).length,
       remove: () => {
         this.counts.dropped += state.queue.length;
         state.queue.length = 0;
@@ -613,13 +715,15 @@ export class PublishScheduler {
     if (this.removed.has(state)) return false;
     const sameKind = state.queue.filter((each) => each.kind.kind === kind.kind);
     const oldest = sameKind[0];
-    if (sameKind.length >= QUEUE_PER_KIND && oldest !== undefined) {
+    if (sameKind.length >= (kind.queue ?? QUEUE_PER_KIND) && oldest !== undefined) {
       if (kind.whenFull === 'close') {
         state.lane.stop('queue_full');
         return false;
       }
       state.queue.splice(state.queue.indexOf(oldest), 1);
       this.counts.dropped += 1;
+      // Given up, so a page that asks for it is answered (relay-sessions.ts).
+      state.lane.settled?.([oldest.event]);
     }
     state.queue.push({ kind, event });
     this.pump();
@@ -672,19 +776,38 @@ export class PublishScheduler {
 
   private async send(state: LaneState, frames: readonly Waiting[], attempt: number): Promise<void> {
     this.busy.add(state);
+    const at = this.deps.clock.elapsed();
+    state.lane.asked?.();
     const outcome = await this.deps.publish(
       state.lane.channel,
       frames.map((frame) => frame.event),
       state.lane.token(),
     );
-    if (this.removed.has(state)) return;
+    const removed = this.removed.has(state);
+    const again = !outcome.ok && !removed && attempt < MAX_ATTEMPTS && RETRIED.has(outcome.code);
+    state.lane.answered?.({
+      kinds: frames.map((frame) => frame.kind.kind),
+      accepted: outcome.accepted ?? (outcome.ok ? frames.length : 0),
+      code: outcome.ok ? null : outcome.code,
+      attempt,
+      ms: this.deps.clock.elapsed() - at,
+      dropped: !outcome.ok && !again,
+    });
+    if (!again) state.lane.settled?.(frames.map((frame) => frame.event));
+    if (removed) return;
     if (outcome.ok) {
       this.busy.delete(state);
       this.pump();
       return;
     }
-    if (outcome.code === 'throttled' || outcome.code === 'meter_unavailable') {
+    if (RETRIED.has(outcome.code)) {
       this.retry(state, frames, attempt);
+      return;
+    }
+    if (outcome.code === 'no_answer') {
+      // Nothing is known of it: AppSync may have taken it, and its answer been lost on a connection that lives. The frames
+      // are given up and the session goes on; its page asks for what never came (the web plan live-resilience R18).
+      this.giveUp(state, frames, outcome.code);
       return;
     }
     this.counts.dropped += frames.length;
@@ -692,13 +815,18 @@ export class PublishScheduler {
     state.lane.stop(outcome.code);
   }
 
+  /** Frames that will not be sent: the session goes on without them, unless one is of a kind it cannot do without. */
+  private giveUp(state: LaneState, frames: readonly Waiting[], why: 'no_answer' | 'queue_full'): void {
+    this.counts.dropped += frames.length;
+    this.busy.delete(state);
+    if (frames.some((frame) => frame.kind.whenFull === 'close')) state.lane.stop(why);
+    else this.pump();
+  }
+
   /** A throttled or `meter_unavailable` request, retried after a random delay under a doubling ceiling (R41). */
   private retry(state: LaneState, frames: readonly Waiting[], attempt: number): void {
     if (attempt >= MAX_ATTEMPTS) {
-      this.counts.dropped += frames.length;
-      this.busy.delete(state);
-      if (frames.some((frame) => frame.kind.whenFull === 'close')) state.lane.stop('queue_full');
-      else this.pump();
+      this.giveUp(state, frames, 'queue_full');
       return;
     }
     this.counts.retried += 1;

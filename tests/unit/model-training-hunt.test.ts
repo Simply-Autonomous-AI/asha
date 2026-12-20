@@ -1,4 +1,4 @@
-// The defect-hunter's turn of an iteration (docs/plans/model-training-team.md R7, R32; the team table's forms; the
+// The defect-hunter's turn of an iteration (docs/plans/archive/model-training-team.md R7, R32; the team table's forms; the
 // plan's Answered 69 and 72): the numbers file by position from the iteration's measuring results, the `LAB … ON …`
 // and `NONE` forms, the `lab` job on the job it names with its numbers taken by labNumbers alone, the `PATTERN` and
 // `GAP` answer, and the gap a set is written for when the analyst named none. Pure; the turns that run it are in

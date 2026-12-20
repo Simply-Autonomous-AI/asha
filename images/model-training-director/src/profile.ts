@@ -1,4 +1,4 @@
-// A base's profile (docs/plans/model-training-team.md R9; its build notes "A base's profile"): `bases/<id>.json` of the
+// A base's profile (docs/plans/archive/model-training-team.md R9; its build notes "A base's profile"): `bases/<id>.json` of the
 // pack, eight fields, parsed or refused naming the field; checked against the catalogue entries it names; and the
 // specification's base looked up among the profiles there are.
 

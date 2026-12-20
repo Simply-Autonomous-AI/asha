@@ -1,5 +1,5 @@
 # A trained-looking LoRA adapter of a synthetic base for the tests of the model training pack's `fuse` block
-# (docs/plans/model-training-team.md R16; Answered 92), as the `train` block leaves one (`adapter/adapters.safetensors`
+# (docs/plans/archive/model-training-team.md R16; Answered 92), as the `train` block leaves one (`adapter/adapters.safetensors`
 # and `adapter/adapter_config.json`): mlx-lm 0.29.1's own LoRA layers over the modules given, in every layer, at rank 4
 # and scale 2.0, with `lora_b` drawn at random instead of zero, so the fuse moves exactly the modules it adapts. Run by
 # the `train` environment's interpreter, on the studio alone, since it imports mlx:

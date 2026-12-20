@@ -1,4 +1,4 @@
-// The `leak` and `screen` blocks of the model training pack's `train` environment (docs/plans/model-training-team.md
+// The `leak` and `screen` blocks of the model training pack's `train` environment (docs/plans/archive/model-training-team.md
 // R14, R36, A4's unit half; its build notes "The blocks" and "A written item"), without a daemon:
 // modules/model_training/python/train/job.py run by the host's Python 3.14 as resource-scheduler R17 runs a job, in a
 // job folder whose in/ holds each job argument's copy (with its job.json) as the daemon gives them. Every answer is

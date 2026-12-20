@@ -1,4 +1,4 @@
-// A splitter between two panels (docs/plans/applications.md, Version 1, R68; the umbrella's R44, the owner: "the user
+// A splitter between two panels (docs/plans/archive/applications.md, Version 1, R68; the umbrella's R44, the owner: "the user
 // should be able to resize each column"): a focusable separator with `role="separator"`, its orientation and its value,
 // moved by the arrow keys 16 px at a time, to its least by Home and its most by End, and by the pointer. A panel is never
 // made narrower than 160 px or lower than 96 px. The size lasts for the page's life and is kept in no browser storage.

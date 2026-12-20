@@ -1,4 +1,4 @@
-// `npm run live:modules` (docs/plans/extension-modules.md R17, R18a, R19, R20): the opt-in live-vendor check of one
+// `npm run live:modules` (docs/plans/archive/extension-modules.md R17, R18a, R19, R20): the opt-in live-vendor check of one
 // installed module, outside the gate, in the home ASHA_HOME names (the CLI's default when unset). Name the module with
 // ASHA_LIVE_MODULE=<id>, and for a ToolModule the call with ASHA_LIVE_TOOL=<tool> ASHA_LIVE_ARGS=<json>. It holds the
 // home's daemon.lock — no daemon may run meanwhile, since both would set up the same egress network — runs the check

@@ -1,4 +1,4 @@
-// The integration tier's split for the public export (docs/plans/oss-release.md R12): the cases that read a pack the
+// The integration tier's split for the public export (docs/plans/archive/oss-release.md R12): the cases that read a pack the
 // export leaves out live in internal `*-tree` twins, which tools/oss/manifest.json excludes, beside shipped halves it
 // ships. `oss:check` of a57acb06 met three such cases only in the studio's clone (2026-11-28, PRINCIPLES §21):
 // portal-chat's returned video and python-sandbox's image_generation server. That no shipped integration test names a

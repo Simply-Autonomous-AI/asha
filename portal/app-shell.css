@@ -1,4 +1,4 @@
-/* The frame of an application's own page, /apps/<slug>/ (docs/plans/applications.md, Version 1.5, R115 to R119): the
+/* The frame of an application's own page, /apps/<slug>/ (docs/plans/archive/applications.md, Version 1.5, R115 to R119): the
    website console's frame without what has no meaning on the server itself. The top bar is the console's (its
    site/auth/auth.css .appbar and .brand and site/auth/console.css .console-bar and .console-title, as read
    2026-12-05): 64 px, the logo and SimplyAutonomous.AI at the left, the application's name centred. The tokens are
@@ -81,10 +81,6 @@ body {
   font-weight: 700;
   letter-spacing: -0.01em;
   text-decoration: none;
-}
-
-.shell-brand:focus-visible {
-  border-radius: 4px;
 }
 
 .shell-brand img {

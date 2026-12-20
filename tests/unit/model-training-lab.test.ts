@@ -1,4 +1,4 @@
-// The model training pack's `lab` job entry (docs/plans/model-training-team.md R7, A10; Answered 74), without a
+// The model training pack's `lab` job entry (docs/plans/archive/model-training-team.md R7, A10; Answered 74), without a
 // daemon: modules/model_training/python/lab/job.py run by the host's Python 3.14 as resource-scheduler R17 runs a job,
 // in a job folder with its args.json, a script and a numbers file in in/ and one job's copy beside them. The sandbox's
 // denials, the command's timeout and the daemon's refusal of a score job are the studio's half of A10

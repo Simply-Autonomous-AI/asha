@@ -821,16 +821,18 @@ describe("the runner's arguments and the gate's verdict (R9, R10)", () => {
     const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
       scripts: Record<string, string>;
     };
-    // The gate's steps are listed once, in tools/gate/steps.mts (docs/plans/gate-modes.md R8); `build` is the only one that builds.
+    // The gate's steps are listed once, in tools/gate/steps.mts (docs/plans/archive/gate-modes.md R8); `build` is the only one that builds.
     expect(STEPS.map((step) => step.name)).toEqual([
-      // The linter and the formatter first (docs/plans/lint-format.md R10 (a)), before the typecheck.
+      // The linter and the formatter first (docs/plans/archive/lint-format.md R10 (a)), before the typecheck.
       'lint',
       // Exports, files and dependencies nothing uses, right after the linter (2026-10-17).
       'lint:unused',
       'format:check',
       'typecheck',
-      // The secret scan right after the typecheck (docs/plans/oss-release.md R5).
+      // The secret scan right after the typecheck (docs/plans/archive/oss-release.md R5).
       'scan:secrets',
+      // Each image's API against its committed document and its last released one (docs/plans/chat.md R6, step 6).
+      'api:check',
       'test',
       'test:integration',
       // The demo selector (docs/plans/archive/demo-selector.md R10): after a build, before the agent suite, no build of its own.

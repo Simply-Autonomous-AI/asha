@@ -12,7 +12,7 @@ import type { Schedule } from '../refusal-log/index.js';
 
 /**
  * The page's static files, under `portal/`: served at `/portal/static/<name>`, and index.html at `/` too. The last two
- * are the frame of an application's own page (`shellHtml` in `../apps/index.ts`; docs/plans/applications.md, Version
+ * are the frame of an application's own page (`shellHtml` in `../apps/index.ts`; docs/plans/archive/applications.md, Version
  * 1.5): its stylesheet, and the logo of its top bar.
  */
 export const PORTAL_STATIC_FILES = ['index.html', 'portal.css', 'favicon.svg', 'app-shell.css', 'logo.svg'] as const;
@@ -25,6 +25,8 @@ export const PORTAL_STATIC_FILES = ['index.html', 'portal.css', 'favicon.svg', '
 export const PORTAL_MODULES = [
   'portal/agent-colour.js',
   'portal/app.js',
+  'portal/apps-model.js',
+  'portal/apps-view.js',
   'portal/attach-files.js',
   'portal/catalog.js',
   'portal/chat-thread.js',
@@ -47,6 +49,7 @@ export const PORTAL_MODULES = [
   'shared/credentials.js',
   'shared/files.js',
   'shared/lines.js',
+  'shared/opening-code.js',
   'shared/order.js',
   'shared/protocol.js',
   'shared/recipient.js',
@@ -60,8 +63,8 @@ export const PORTAL_MODULES = [
 /**
  * R13's policy, on every response the portal's paths answer: the page loads and runs nothing but its own files. Its
  * images and media are its own or `blob:` ones: the thread draws a returned preview and plays a returned video from an
- * object URL the page itself made from a download it authenticated (docs/plans/nonneural-3d-modeler.md R18;
- * docs/plans/video-generation.md R20); a `blob:` source is never a network address.
+ * object URL the page itself made from a download it authenticated (docs/plans/archive/nonneural-3d-modeler.md R18;
+ * docs/plans/archive/video-generation.md R20); a `blob:` source is never a network address.
  */
 export const PORTAL_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -105,12 +108,18 @@ export function portalContentType(path: string): string {
   return type;
 }
 
-/** The headers every response of a portal path carries (R2, R13). */
+/**
+ * The headers every response of a portal path carries (R2, R13). `referrer-policy: no-referrer`: nothing the page
+ * loads and no link from it tells another site where the person was. An application's one-time code is only ever in an
+ * address's fragment, which a referrer never holds; this keeps the rest of the address, which application it was,
+ * from travelling as well.
+ */
 export function portalHeaders(contentType: string): Record<string, string> {
   return {
     'content-type': contentType,
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
     'content-security-policy': PORTAL_CSP,
   };
 }

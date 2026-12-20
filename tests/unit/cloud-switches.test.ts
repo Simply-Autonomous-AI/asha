@@ -1,4 +1,4 @@
-// The `switches` frame (docs/plans/cloud-connect-all.md R12 to R14, A9): its kind in the registry and its exact form
+// The `switches` frame (docs/plans/archive/cloud-connect-all.md R12 to R14, A9): its kind in the registry and its exact form
 // as the host writes it; the reader, which sends a switch that cannot be read as off and logs once for each change in
 // which cannot; and the hook around the channels' relay, which tells each owner's session once after its open and
 // again only when a reading differs, tells an operator's nothing, and passes everything on to the relay it wraps.
@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   FRAME_KINDS,
+  bucketOf,
   kindOf,
   registryProblems,
   switchesBodyOk,
@@ -39,6 +40,7 @@ const ALL_ON: Switches = {
   thumbs: true,
   manage: true,
   s3put: true,
+  reuse: true,
   channels: 'on',
 };
 const ALL_OFF: Switches = {
@@ -51,12 +53,14 @@ const ALL_OFF: Switches = {
   thumbs: false,
   manage: false,
   s3put: false,
+  // What this host can do, not a switch: always true (applications R82).
+  reuse: true,
   channels: 'off',
 };
 
 describe('the switches kind (R12, R13)', () => {
-  it("is the last registered kind but the page's reads and trace: from the host, 256 bytes, a burst of 4 then one every 120 s, the newest kept", () => {
-    expect(FRAME_KINDS.at(-3)).toEqual({
+  it("is the last registered kind but the page's reads, trace and again: from the host, 256 bytes, a burst of 4 then one every 120 s, the newest kept", () => {
+    expect(FRAME_KINDS.at(-4)).toEqual({
       kind: 'switches',
       direction: 'host>tab',
       burst: 4,
@@ -65,26 +69,28 @@ describe('the switches kind (R12, R13)', () => {
       whenFull: 'drop-oldest',
       roles: null,
     });
-    expect(kindOf('switches')).toBe(FRAME_KINDS.at(-3));
+    expect(kindOf('switches')).toBe(FRAME_KINDS.at(-4));
   });
 
   it("brings the host's kinds to 11.99 frames a second, inside the registry's 12, with no problem found", () => {
-    const rate = FRAME_KINDS.filter((each) => each.direction === 'host>tab').reduce(
-      (sum, each) => sum + 1 / each.everySeconds,
-      0,
-    );
+    // The kinds of a group are one bucket and add their rate once (an application's own API, the Part 2 list S1).
+    const rate = FRAME_KINDS.filter(
+      (each, at) => FRAME_KINDS.findIndex((other) => bucketOf(other) === bucketOf(each)) === at,
+    )
+      .filter((each) => each.direction === 'host>tab')
+      .reduce((sum, each) => sum + 1 / each.everySeconds, 0);
     expect(rate).toBeCloseTo(11.9916666667, 9);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
 
-  it('is written as k and its ten fields, thumbs, manage and s3put among them, within its size, and caps is written as before', () => {
+  it('is written as k and its eleven fields, thumbs, manage, s3put and reuse among them, within its size, and caps is written as before', () => {
     const plain = writeHostFrame({ kind: 'switches', switches: ALL_OFF });
     expect(plain.toString('utf8')).toBe(
-      '{"k":"switches","live":true,"telemetry":false,"sharing":false,"files":false,"apps":false,"inference":false,"thumbs":false,"manage":false,"s3put":false,"channels":"off"}',
+      '{"k":"switches","live":true,"telemetry":false,"sharing":false,"files":false,"apps":false,"inference":false,"thumbs":false,"manage":false,"s3put":false,"reuse":true,"channels":"off"}',
     );
-    // The longest it can be, every flag on and the mode `watch`: 162 of its 256 bytes (files-delete-rename A2; 149 before
-    // direct-uploads R2's `s3up`, 161 with it, and one more since it became `s3put` on 2026-12-09).
-    expect(writeHostFrame({ kind: 'switches', switches: { ...ALL_ON, channels: 'watch' } })).toHaveLength(162);
+    // The longest it can be, every flag on and the mode `watch`: 175 of its 256 bytes (files-delete-rename A2; 162 before
+    // applications R82's `reuse`, 2026-12-11).
+    expect(writeHostFrame({ kind: 'switches', switches: { ...ALL_ON, channels: 'watch' } })).toHaveLength(175);
     expect(
       writeHostFrame({ kind: 'caps', caps: { telemetry: true, memory: 'os', unified: false } }).toString('utf8'),
     ).toBe('{"k":"caps","telemetry":true,"memory":"os","unified":false}');
@@ -97,6 +103,7 @@ describe('the switches kind (R12, R13)', () => {
     ['manage that is no boolean', { ...ALL_ON, manage: 'yes' }],
     ['s3put that is no boolean', { ...ALL_ON, s3put: 1 }],
     ['s3put missing', { ...ALL_ON, s3put: undefined }],
+    ['reuse missing', { ...ALL_ON, reuse: undefined }],
     ['a field more', { ...ALL_ON, teams: true }],
     [
       'a field missing',
@@ -290,7 +297,7 @@ function hooked() {
   const inner: ChannelHook = {
     opened: (session) => calls.push(`opened ${session.sid}`),
     heard: (sid) => calls.push(`heard ${sid}`),
-    frame: (sid, frame) => calls.push(`frame ${sid} ${frame.kind}`),
+    frame: (sid, frame, n) => calls.push(`frame ${sid} ${frame.kind} ${String(n)}`),
     closed: (sid) => calls.push(`closed ${sid}`),
   };
   const timers: { readonly run: () => void; readonly ms: number; cancelled: boolean }[] = [];
@@ -317,6 +324,7 @@ function hooked() {
       sid,
       cal: 'c'.repeat(40),
       role,
+      waiting: () => 0,
       send: (frame) => {
         if (open.value) sent.push(frame);
         return open.value;
@@ -405,9 +413,9 @@ describe('the hook (R12)', () => {
     w.hook.opened(owner.told);
     await w.settle();
     w.hook.heard('s1');
-    w.hook.frame('s1', { kind: 'ch_ack' });
+    w.hook.frame('s1', { kind: 'ch_ack' }, 7);
     w.hook.closed('s1');
-    expect(w.calls).toEqual(['opened s1', 'heard s1', 'frame s1 ch_ack', 'closed s1']);
+    expect(w.calls).toEqual(['opened s1', 'heard s1', 'frame s1 ch_ack 7', 'closed s1']);
     expect(w.timers.map((each) => each.cancelled)).toEqual([true]);
     await w.settle();
     expect(w.world.reads).toBe(1);

@@ -1,4 +1,4 @@
-// The model training twin's members image (docs/plans/model-training-team.md, its build notes "Tests and the twin",
+// The model training twin's members image (docs/plans/archive/model-training-team.md, its build notes "Tests and the twin",
 // Answered 32 and 53): images/suite-model-training-members answers each of the director's consults in its member's form
 // from the case's fixture table, the member its handle's recipe and the case its channel, and never calls a model. Its
 // pure half, images/suite-model-training-members/src/answers.ts, over injected ports, every call compared whole and in
@@ -109,7 +109,7 @@ describe('the twin members image (Answered 32, 53)', () => {
     expect(memberOf('data-curator-12')).toBe('data-curator');
     expect(memberOf('release-engineer')).toBe('release-engineer');
     expect(() => memberOf('director-1')).toThrow(
-      'the model training twin\'s members image serves intake, strategist, analyst, data-curator, data-reviewer, eval-writer, eval-reviewer, eval-builder, defect-hunter, reporter and release-engineer; this agent\'s handle "director-1" names none (docs/plans/model-training-team.md Answered 32)',
+      'the model training twin\'s members image serves intake, strategist, analyst, data-curator, data-reviewer, eval-writer, eval-reviewer, eval-builder, defect-hunter, reporter and release-engineer; this agent\'s handle "director-1" names none (docs/plans/archive/model-training-team.md Answered 32)',
     );
     expect(() => memberOf('-1')).toThrow('this agent\'s handle "-1" names none');
   });
@@ -431,7 +431,7 @@ describe('the twin members image (Answered 32, 53)', () => {
     const { ports, calls } = fakePorts();
     await serveConsult({ question: false, text: 'hello' }, { handle: 'analyst-1', channel: 'three-iterations' }, ports);
     expect(calls).toEqual([
-      ['post', "analyst answers only the director's consults (docs/plans/model-training-team.md Answered 32)"],
+      ['post', "analyst answers only the director's consults (docs/plans/archive/model-training-team.md Answered 32)"],
     ]);
   });
 

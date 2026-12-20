@@ -20,6 +20,9 @@ import { HOLD, holdHandler } from './hold.js';
 const environment = readAgentEnvironment(process.env);
 // Spans to the harness; an export failure is one JSON line on stdout, in the agent's log.
 const telemetry = AgentTelemetry.forHarness(environment, (line) => process.stdout.write(`${line}\n`));
+// One log for the SDK — its fetch's timeouts among it — and the image's own tool, which announces itself in it
+// (hold.started).
+const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 const client = new HarnessClient({
   environment,
   // The shared bound, 2,220 s: three times the 27B's normal write at the slowest rates observed on the studio (the
@@ -32,12 +35,9 @@ const client = new HarnessClient({
   filesRequestTimeoutMs: REPLY_WITH_FILES_TIMEOUT_MS,
   streamIdleTimeoutMs: 45_000,
   // node:http, not Node's fetch, whose own 300 s header and body bounds would cut a long module call (http-fetch.ts).
-  fetch: createHarnessFetch(harnessHttpAgent()),
+  fetch: createHarnessFetch(harnessHttpAgent(), log),
   telemetry,
 });
-
-// One log for the SDK and the image's own tool, which announces itself in it (hold.started).
-const log = new JsonLinesAgentLog({ write: (line) => process.stdout.write(line), clock: () => new Date() });
 
 console.log(`joining the channel as ${NAME}`);
 await exitOnFailure(

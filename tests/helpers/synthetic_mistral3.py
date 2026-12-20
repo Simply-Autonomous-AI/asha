@@ -1,5 +1,5 @@
 # A synthetic model of the Ministral base's architecture for the tests of the model training pack's model-loading
-# blocks (docs/plans/model-training-team.md, Answered 92): `Mistral3ForConditionalGeneration`, a `ministral3` language
+# blocks (docs/plans/archive/model-training-team.md, Answered 92): `Mistral3ForConditionalGeneration`, a `ministral3` language
 # model under `text_config` and a `pixtral` vision tower under `vision_config`, with random BF16 weights of a few hundred
 # KB, written in two shards with their `model.safetensors.index.json`, a word-level tokenizer that transformers loads
 # and a short `chat_template.jinja`. Its tensor names are the real base's (read from its index at the pinned revision,

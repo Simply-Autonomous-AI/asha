@@ -27,7 +27,7 @@
   --bubble-internal: #f4f6fb;
   --bubble-output: #e8f6ee;
   --bubble-offline: #fdecea;
-  /* Each agent's colour, given to each member of a channel in turn (docs/plans/portal-agent-activity.md R2;
+  /* Each agent's colour, given to each member of a channel in turn (docs/plans/archive/portal-agent-activity.md R2;
      src/portal/agent-colour.ts), ordered so the first few given are the furthest apart: every one at least 4.5:1
      against each agent bubble's background and the panel, and every two at least 15 apart by CIEDE2000
      (tests/unit/agent-colour.test.ts). */
@@ -197,9 +197,9 @@ pre:empty { display: none; }
 .chat-msg a.preview-open { display: inline-block; margin: 2px 0 0; font-size: 12px; }
 .chat-msg.from-user a.preview-open { color: #fff; }
 .chat-msg a.preview-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
-/* A returned sound plays inline (docs/plans/film-crew.md R26): a player as wide as a video's, its name its title. */
+/* A returned sound plays inline (docs/plans/archive/film-crew.md R26): a player as wide as a video's, its name its title. */
 .chat-msg audio.preview { display: block; width: 288px; max-width: 100%; margin: 6px 6px 0 0; }
-/* A returned document, drawn as its text (docs/plans/film-crew.md R26): closed until its name is clicked, its text
+/* A returned document, drawn as its text (docs/plans/archive/film-crew.md R26): closed until its name is clicked, its text
    wrapped and scrolled inside the bubble; and the Show button of a bubble whose previews the thread dropped. */
 .chat-msg details.preview-document { margin: 6px 0 0; max-width: 100%; }
 .chat-msg details.preview-document summary { cursor: pointer; font-size: 13px; }
@@ -213,7 +213,7 @@ pre:empty { display: none; }
 .chat-msg.kind-internal { background: var(--bubble-internal); border: 1px dashed var(--line); }
 .chat-msg.kind-output { background: var(--bubble-output); }
 /* An agent's status the harness marks `failure`, outside a conversation: it is down — its failure status, and the
-   supervisor's restarting, restart-failed and restart-limit lines while it is (docs/plans/demo-scene-refresh.md R7, R16). */
+   supervisor's restarting, restart-failed and restart-limit lines while it is (docs/plans/archive/demo-scene-refresh.md R7, R16). */
 .chat-msg.agent-offline { background: var(--bubble-offline); border: 1px solid var(--bad); }
 .chat-msg.agent-offline .text { color: var(--bad); font-weight: 600; }
 /* An agent's colour (portal-agent-activity R2): its bubble's left bar and its name; the user's and the harness's stay. */
@@ -302,6 +302,18 @@ label.grow { flex: 1 1 16em; }
 .catalog p { margin: 4px 0; font-size: 13px; }
 .catalog .problem { color: var(--bad); }
 .catalog button { padding: 3px 12px; font-size: 13px; }
+
+/* The applications view's list (chat step 17, R36): one card to an application, as the launch view's catalog draws its
+   own; long titles, lines and addresses wrap, so nothing scrolls sideways at 390 px. The status is never `display: none`,
+   empty or not: a live region that is not rendered may lose the first thing it says. */
+.apps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.apps li { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; overflow-wrap: anywhere; }
+.apps h3 { margin: 0; font: 600 14px var(--mono); }
+.apps p { margin: 4px 0; font-size: 13px; }
+.apps .problem { color: var(--bad); }
+.apps button { padding: 3px 12px; font-size: 13px; }
+.apps a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+#apps-status { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .table-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }

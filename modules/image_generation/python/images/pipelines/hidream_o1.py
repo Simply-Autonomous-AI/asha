@@ -1,5 +1,5 @@
 """HiDream-O1-Image, a rung of both ladders (`hidream-o1`: generate rank 7, edit rank 3; docs/plans/archive/text-to-image.md R4,
-docs/plans/image-generation.md R10).
+docs/plans/archive/image-generation.md R10).
 
 The model is HiDream-ai/HiDream-O1-Image, a pixel-space generator built on Qwen3-VL: text, reference images and the
 image being generated are tokens in one sequence. Its only inference path is `generate_image` in HiDream's own
@@ -251,7 +251,7 @@ def load(dirs: dict[str, Path], device: str = "mps") -> Loaded:
 
 def on_step(step_idx: int, total: int, preview: Callable[[], Any]) -> None:
     """`generate_image`'s step callback (the vendored pipeline.py calls `callback(step_idx, len(timesteps), preview)`
-    after each step, from 0): prints step `step_idx + 1` of `total` (docs/plans/image-generation.md R25); the preview,
+    after each step, from 0): prints step `step_idx + 1` of `total` (docs/plans/archive/image-generation.md R25); the preview,
     a decode of the step's prediction, is never asked for."""
     common.print_step(step_idx + 1, total)
 

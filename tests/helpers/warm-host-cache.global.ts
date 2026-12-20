@@ -1,4 +1,4 @@
-// globalSetup of the agent-suite, eval and studio configs (docs/plans/host-pack-auto-install.md R10, R11): every test
+// globalSetup of the agent-suite, eval and studio configs (docs/plans/archive/host-pack-auto-install.md R10, R11): every test
 // daemon's start installs the repository's host packs, so the run starts only on a model cache that already holds
 // each one's venv and the models its install takes on this machine (a ladder's fitting rungs', image-generation R6) — no
 // test's daemon builds a venv or downloads hundreds of GB, and a cold cache fails here, once,

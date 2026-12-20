@@ -1,4 +1,4 @@
-// A30 in five units (the owner, 2026-11-29 2:40 PM Central; docs/plans/coding-team.md Answered 68): one case's three
+// A30 in five units (the owner, 2026-11-29 2:40 PM Central; docs/plans/archive/coding-team.md Answered 68): one case's three
 // runs write a unit record, and the combiner writes R14's record only from five 3-of-3 units at one commit, one set of
 // listings equal to the tree's, one llama.cpp, entry and machine, and the same two image tags, naming any difference.
 // evals/coding-team/units.ts.

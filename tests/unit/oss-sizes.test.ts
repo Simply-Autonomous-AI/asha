@@ -1,4 +1,4 @@
-// No file the public export ships is model weights or over 5 MB (docs/plans/oss-release.md R16): `oss:check`'s own
+// No file the public export ships is model weights or over 5 MB (docs/plans/archive/oss-release.md R16): `oss:check`'s own
 // rule, `sizeProblems`, run here over every tracked file the manifest classifies shipped, so a file that would refuse
 // the release's size check fails the unit tier first. `oss:check` of a036fc08 found two of the retired 3D Modeler's
 // checker fixtures only at that step, on the studio (2026-11-28, PRINCIPLES §21). In a published clone every tracked
