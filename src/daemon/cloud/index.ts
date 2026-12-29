@@ -254,6 +254,7 @@ function machineFacts(props: StartCloudProps): HostFactsReader {
       return stats.blocks * stats.bsize;
     },
     logger: props.logger,
+    clock: CLOCK,
   });
 }
 

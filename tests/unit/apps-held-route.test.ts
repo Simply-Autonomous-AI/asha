@@ -471,6 +471,39 @@ describe('a prompt to an application whose team is stopped (R45, R50)', () => {
     });
   });
 
+  // chat-vera R3: the zone of a prompt held for the team's start waits in memory with the prompt, goes to the agent with the
+  // input when it is posted, and is in no copy a page reads: not the held prompt's listing, not the stream's message.
+  it('holds the person’s zone in memory with the prompt and gives it to the entry alone when it is posted', async () => {
+    const w = await world();
+    const stream = reading(
+      await w.prompt('chat', 'alice', { message: 'weather today?', key: 'k1', timeZone: 'America/Chicago' }),
+    );
+    await launched(w, 1);
+    expect(JSON.stringify(await w.run('chat', w.keyFor('chat', 'alice')))).not.toContain('America/Chicago');
+    w.finishLaunch();
+    const events = await stream.upTo('posted');
+    const posted = events.at(-1) as { message: Record<string, unknown> };
+    expect('timeZone' in posted.message).toBe(false);
+    expect(w.handed.map((h) => [h.agent, h.delivery.message.text, h.delivery.message.timeZone])).toEqual([
+      ['director', 'weather today?', 'America/Chicago'],
+    ]);
+    expect(JSON.stringify([events, w.h.logger.entries])).not.toContain('America/Chicago');
+    await stream.hangUp();
+  });
+
+  it('drops a zone the daemon cannot use from a held prompt: one time_zone_dropped, the prompt held and posted with none', async () => {
+    const w = await world();
+    const stream = reading(await w.prompt('chat', 'alice', { message: 'hi', key: 'k1', timeZone: 'Mars/Olympus' }));
+    await launched(w, 1);
+    w.finishLaunch();
+    await stream.upTo('posted');
+    expect(w.handed.map((h) => 'timeZone' in h.delivery.message)).toEqual([false]);
+    expect(
+      w.h.logger.entries.filter((entry) => entry.event === 'conversation.time_zone_dropped').map((e) => e.fields),
+    ).toEqual([{ channel: 'app-chat', reason: 'unknown' }]);
+    await stream.hangUp();
+  });
+
   it('is the same for an application with no API', async () => {
     const w = await world();
     const stream = reading(await w.prompt('plain', 'alice', { message: 'hello', key: 'k1' }));

@@ -134,7 +134,7 @@ describe('the applications on a real daemon (R56, R58, R59; A55)', () => {
     const response = await fetch(`${base}/v1/apps`, { headers: authorized() });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { apps: unknown[]; contract: unknown; capabilities: unknown };
-    expect(body.contract).toEqual({ major: 1, minor: 6 });
+    expect(body.contract).toEqual({ major: 1, minor: 7 });
     expect(body.capabilities).toEqual([
       'api.call',
       'channels.say',

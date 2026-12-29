@@ -51,6 +51,7 @@ import type {
   SayOptions,
 } from '../../src/app-kit/contract.js';
 import { isSharedUser } from '../../src/shared/shared-user.js';
+import { byCodeUnit } from '../../src/shared/order.js';
 import { mountChat } from '../../modules/app_chat/src/app.js';
 import { QUIET_MS } from '../../modules/app_chat/src/state.js';
 import {
@@ -228,6 +229,8 @@ class World {
   readonly streams: Stream[] = [];
   readonly listeners = new Set<(event: RunEvent) => void>();
   readonly says: SayCall[] = [];
+  /** The minor of contract the host states: 5, the page's own floor, unless a test says more. */
+  contractMinor = 5;
   readonly launches: LaunchCall[] = [];
   readonly agreed: AgreementOffer[] = [];
   /** What the daemon has posted, under each key, and in the order it did. */
@@ -583,7 +586,9 @@ class World {
 
 /** The host as the page sees it. */
 class FakeHost implements ApplicationHost {
-  readonly contract = { major: 1, minor: 5 };
+  get contract(): { readonly major: number; readonly minor: number } {
+    return { major: 1, minor: this.world.contractMinor };
+  }
   get place(): 'local' | 'website' {
     return this.world.place;
   }
@@ -1238,6 +1243,45 @@ describe('sending, watching, stopping and deleting', () => {
     openChat(r, 'hello');
     await settled();
     expect(boxText(r)).toBe('first words');
+  });
+
+  // chat-vera R3, A3: the page reads the browser's zone at each send and gives it to a host that states contract 1.7 or later,
+  // and to no other; no locale goes with it.
+  it('gives say the browser’s IANA zone at each send when the host states contract 1.7, and no other option of it changes', async () => {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(zone).toMatch(/^[A-Za-z][A-Za-z0-9_+/-]*$/u);
+    const r = await open((w) => {
+      w.contractMinor = 7;
+      w.chat('c1', ['hello']);
+    });
+    openChat(r, 'hello');
+    await settled();
+    send(r, 'first');
+    const first = r.world.lastSay();
+    expect(first.options.timeZone).toBe(zone);
+    expect(Object.keys(first.options).toSorted(byCodeUnit)).toEqual(['key', 'onStart', 'start', 'thread', 'timeZone']);
+    first.answer();
+    await settled();
+    send(r, 'second');
+    expect(r.world.lastSay().options.timeZone).toBe(zone);
+  });
+
+  it('gives say no zone when the host states contract 1.6 or earlier', async () => {
+    for (const minor of [5, 6]) {
+      const r = await open((w) => {
+        w.contractMinor = minor;
+        w.chat('c1', ['hello']);
+      });
+      openChat(r, 'hello');
+      await settled();
+      send(r, 'first');
+      expect(Object.keys(r.world.lastSay().options).toSorted(byCodeUnit), `contract 1.${String(minor)}`).toEqual([
+        'key',
+        'onStart',
+        'start',
+        'thread',
+      ]);
+    }
   });
 
   it('the starting step is shown under the waiting bubble and cleared by the first reply (O6)', async () => {

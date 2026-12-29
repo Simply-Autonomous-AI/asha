@@ -41,7 +41,7 @@
         "inputUsdPerMTok": 0.15,
         "outputUsdPerMTok": 0.15,
         "url": "https://aws.amazon.com/bedrock/pricing/",
-        "read": "2026-09-27"
+        "read": "2026-12-28"
       },
       "terms": {
         "url": "https://aws.amazon.com/legal/bedrock/third-party-models/",

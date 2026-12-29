@@ -206,6 +206,7 @@ describe("the check-in's hardware (host-facts R5, R6)", () => {
       totalmem: () => 274_877_906_944,
       diskBytes: () => Promise.resolve(3_996_329_328_640),
       logger: w.logger,
+      clock: { elapsed: () => w.clock.now },
     });
     box.hardware = new CheckinHardware(new HostFactsFile(w.paths.cloudDir), reader, w.logger, {
       elapsed: () => w.clock.now,
@@ -219,6 +220,55 @@ describe("the check-in's hardware (host-facts R5, R6)", () => {
     expect(w.cloud.calls.map(keys)).toEqual(bound ? [SIX, SIX] : []);
     expect(runner.calls).toEqual([]);
     expect(w.logger.events('error')).toEqual([]);
+  });
+
+  // FM-E01-S02-T01, R-j: the daemon reads host-facts.json at each check-in, so the CLI's `hardware on` and `off`
+  // reach a running daemon with no restart and no message to it.
+  it('a notice stored while the daemon runs rides its next check-in, and one withdrawn stops it, with no restart', async () => {
+    const w = await gated();
+    w.cloud.checkins.push(
+      { kind: 'ok', value: { interval: 3600 } },
+      { kind: 'ok', value: { interval: 3600 } },
+      { kind: 'ok', value: { interval: 3600 } },
+      { kind: 'ok', value: { interval: 3600 } },
+    );
+    w.scheduler.start();
+    await w.scheduler.idle();
+    await w.files.write({ hostId: HOST_ID, notice: 1, usageText: null });
+    await w.fire();
+    await w.files.write({ hostId: HOST_ID, notice: null, usageText: null });
+    await w.fire();
+    await w.files.write({ hostId: HOST_ID, notice: 1, usageText: null });
+    await w.fire();
+    expect(w.cloud.calls.map(keys)).toEqual([SIX, WITH_HARDWARE, SIX, WITH_HARDWARE]);
+    expect(w.reads.count).toBe(2);
+    expect(w.logger.events('error')).toEqual([]);
+  });
+
+  // FM-E01-S02-T01: after the cloud refuses a check-in that carried hardware, none rides any later check-in of the
+  // process, whatever wakes it, and the reader is never asked again.
+  it('after a refusal none rides any later check-in of this daemon: three scheduled ones and one brought forward, the reader asked once', async () => {
+    const asked = { count: 0 };
+    const w = await world({
+      hardware: () => {
+        asked.count += 1;
+        return Promise.resolve(HARDWARE);
+      },
+    });
+    w.cloud.checkins.push(
+      { kind: 'refused', status: 400, code: 'invalid' },
+      ...Array.from({ length: 5 }, () => ({ kind: 'ok' as const, value: { interval: 3600 } })),
+    );
+    w.scheduler.start();
+    await w.scheduler.idle();
+    await w.fire();
+    await w.fire();
+    await w.fire();
+    w.scheduler.checkNow();
+    await w.scheduler.idle();
+    expect(w.cloud.calls.map(keys)).toEqual([WITH_HARDWARE, SIX, SIX, SIX, SIX, SIX]);
+    expect(asked.count).toBe(1);
+    expect(w.logger.events('error')).toEqual(['cloud.hardware_refused']);
   });
 
   it('sends none where the reader read no fact', async () => {

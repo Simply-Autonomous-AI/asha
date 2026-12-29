@@ -110,6 +110,7 @@ export async function openApplication(win: Window): Promise<void> {
       app: slug,
       user: session.user,
       capabilities: capabilitiesOf(answer, slug),
+      serverMinor: answer.contract.minor,
       objectUrl: (blob) => URL.createObjectURL(blob),
       saveBlob: (blob, name) => {
         saveBlob(

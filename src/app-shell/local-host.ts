@@ -6,6 +6,8 @@
 
 import {
   CONTRACT,
+  TIME_ZONE_MAX_CHARS,
+  TIME_ZONE_MINOR,
   type AgreementOffer,
   type ApiFailure,
   type ApiStreamEvent,
@@ -89,6 +91,8 @@ export interface LocalHostProps {
   readonly user: string;
   /** The capabilities `GET /v1/apps` states, those of contract 1.0 alone. */
   readonly capabilities: readonly Capability[];
+  /** The minor of the contract the server states (`GET /v1/apps`): a field added in a later minor is sent to no server older than it. */
+  readonly serverMinor: number;
   /** Makes a returned file's bytes an address for an `<img>`. */
   readonly objectUrl: (blob: Blob) => string;
   /** Saves bytes to the person's computer under `name`: the page's own download (R112). */
@@ -917,7 +921,8 @@ class HostModules implements ModuleSetupApi {
 }
 
 export class LocalHost implements ApplicationHost {
-  readonly contract = { major: CONTRACT.major, minor: CONTRACT.minor };
+  /** What this host states: the page's contract, but no minor the server it talks to does not speak (1.7's `timeZone`). */
+  readonly contract: { readonly major: number; readonly minor: number };
   readonly capabilities: readonly Capability[];
   readonly place = 'local';
   /** No largest file (2026-12-07): the daemon takes an upload of any size its VM's disk can hold. */
@@ -929,6 +934,7 @@ export class LocalHost implements ApplicationHost {
   readonly modules?: ModuleSetupApi;
 
   constructor(private readonly props: LocalHostProps) {
+    this.contract = { major: CONTRACT.major, minor: Math.min(CONTRACT.minor, props.serverMinor) };
     this.capabilities = [...props.capabilities];
     this.user = props.user;
     if (props.capabilities.includes('api.call')) this.api = new HostApi(props, (error) => this.failed(error));
@@ -1198,7 +1204,19 @@ export class LocalHost implements ApplicationHost {
       ...(options?.thread === undefined ? {} : { thread: options.thread }),
       ...(options?.key === undefined ? {} : { key: options.key }),
       ...(options?.start === true ? { start: true } : {}),
+      ...this.zoneOf(options),
     };
+  }
+
+  /**
+   * The `timeZone` of a say (contract 1.7), when it is a string of at most 64 characters and the server speaks 1.7: any other
+   * is left out and the send goes on. Passed on unread: the daemon is what checks it, and drops it when it names no zone.
+   */
+  private zoneOf(options: SayOptions | undefined): { readonly timeZone?: string } {
+    const zone: unknown = options?.timeZone;
+    if (this.contract.minor < TIME_ZONE_MINOR || typeof zone !== 'string' || zone.length > TIME_ZONE_MAX_CHARS)
+      return {};
+    return { timeZone: zone };
   }
 
   async stop(): Promise<Done<object>> {

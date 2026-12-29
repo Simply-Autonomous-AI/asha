@@ -403,19 +403,21 @@ usage:
                    messages are posted as (your login name by default)
                    Once bound it asks whether to turn on all Cloud Connect
                    features, yes by default; a no leaves them off, and
-                   asha --cloud all on turns them on later
+                   asha --cloud all on turns them on later. On a server
+                   bound before the hardware notice existed it asks once
+                   about hardware
   asha --logout    unbind this server and remove its key from this machine
   asha --cloud status
                    whether this server is bound, to whom, its last and next
                    check-in, its live connection, telemetry, this machine's
-                   memory and the models its agents use, channels, file
-                   storage and remote inference
+                   memory and the models its agents use, hardware, channels,
+                   file storage and remote inference
   asha --cloud all on [user=<id>] [agree[=<user name>]] [models=<id>[,<id>…] [max=<1-4>]]|off
-                   on: turn on live, channels, telemetry, file storage, apps
-                   and sharing, each as its own command below does, showing
-                   every text not yet agreed to, and remote inference where
-                   models= names its models. off: turn all seven off, asking
-                   nothing
+                   on: turn on live, channels, telemetry, file storage, apps,
+                   hardware and sharing, each as its own command below does,
+                   showing every text not yet agreed to, and remote inference
+                   where models= names its models. off: turn all eight off,
+                   asking nothing
   asha --cloud live on|off
                    let the website open live sessions with this server, or not
   asha --cloud telemetry on|off
@@ -435,6 +437,12 @@ usage:
   asha --cloud apps on|off
                    let applications you open in the website start their own
                    teams on this server (on), or stop that (off)
+  asha --cloud hardware on [agree]|off
+                   let each check-in tell your account what machine this is:
+                   model, chip, CPU and GPU core counts, memory, disk size
+                   and macOS version (on, after its notice and your
+                   agreement, which a server bound before the notice existed
+                   is asked once at --login), or stop (off)
   asha --connector pair [cloud=<address>] [no-browser]|serve [port=<n>]|key|status|forget
                    on your own computer, the connector to your paired ASHA
                    server: pair it with one of your servers (pair), serve

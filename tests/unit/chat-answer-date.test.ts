@@ -1,8 +1,8 @@
 // The date a person asked on (the owner, 2026-12-19: asked about the weather on the studio, Chat answered about another
 // date; "Something should have checked that the response was faithful to the request which should have intuitively used
 // the current date"). Chat's answering loop (images/chat/src/answer.ts) sends the model the person's newest words followed by
-// when they were sent, by this server's clock and in its zone, said as the server's since the page sends no zone of the
-// person's, with the rule that a question depending on the date is about the date asked, searched for and answered for it.
+// when they were sent, in the person's zone when the message carries one (chat-vera R4, the describe at the end), else by this
+// server's clock and in its zone, said as the server's, with the rule that a question depending on the date is about the date asked, searched for and answered for it.
 // The system message stays the recipe's prompt, the same every message, and the note is never saved, so the history holds
 // the person's words alone. The model here is scripted: what is proven is what the model is sent and what is kept, not
 // what a real model does with it (that is evals/chat's, with the model).
@@ -14,13 +14,21 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StreamedChat } from '../../src/agent-sdk/stream-chat.js';
 import type { TurnTools } from '../../src/agent-sdk/tools.js';
 import { present } from '../../src/shared/assert-present.js';
 import type { ChatRequest, ConversationMessage, ToolCall, ToolDefinition } from '../../src/shared/protocol.js';
-import { READ_TOOL, SEARCH_TOOL, WORDS, answer, type AnswerDeps, type AnswerIo } from '../../images/chat/src/answer.js';
+import {
+  READ_TOOL,
+  SEARCH_TOOL,
+  WORDS,
+  answer,
+  asked as askedNote,
+  type AnswerDeps,
+  type AnswerIo,
+} from '../../images/chat/src/answer.js';
 import { makeUsageTeller } from '../../images/chat/src/feed.js';
 import { Live } from '../../images/chat/src/live.js';
 import { openStore, type Store } from '../../images/chat/src/store.js';
@@ -134,7 +142,7 @@ function rig(model: readonly Step[]): Rig {
 }
 
 let sent = 0;
-function say(text: string, at: string): ConversationMessage {
+function say(text: string, at: string, timeZone?: string): ConversationMessage {
   sent += 1;
   return {
     id: `m${String(sent)}`,
@@ -148,6 +156,7 @@ function say(text: string, at: string): ConversationMessage {
     at,
     thread: CHAT,
     key: `k${String(sent)}`,
+    ...(timeZone === undefined ? {} : { timeZone }),
   };
 }
 
@@ -221,5 +230,118 @@ describe("Chat answer: the date the person asked on (the owner's weather case)",
     expect(
       r.log.entries.filter((e) => e.event === 'chat.answer_failed').map((e) => [e.level, e.fields['error']]),
     ).toEqual([['error', 'RangeError']]);
+  });
+});
+
+// chat-vera R4, A4: when the message carries the person's zone the note gives the time in it and says it is the person's;
+// else it says the server's. The rig's server zone here is UTC, so a loop that ignored the message's zone would read the
+// next day (04:30 UTC on Sunday) where the person's Saturday evening is.
+describe("Chat answer: the person's own time zone (chat-vera R4)", () => {
+  /** 04:30 UTC on Sunday 20 December 2026: 22:30 on Saturday 19 December in Chicago, 13:30 on the Sunday in Tokyo. */
+  const SENT = '2026-12-20T04:30:00.000Z';
+
+  /** The rig with its server's clock zone UTC, and the one request its one message made. */
+  async function requestFor(message: ConversationMessage): Promise<{ r: Rig; request: ChatRequest }> {
+    const r = rig([said('Clear tonight.')]);
+    await answer(message, r.io, { ...r.deps, timeZone: 'UTC' });
+    return { r, request: present(r.requests[0], 'the request') };
+  }
+
+  it("gives the date and time in the person's zone, says it is theirs, and names the zone nowhere in the request", async () => {
+    const { request } = await requestFor(say(WEATHER, SENT, ZONE));
+    const [asked] = userTurns(request);
+    expect(
+      asked?.startsWith(
+        `${WEATHER}${NOTE_START}Saturday, 19 December 2026 (2026-12-19), 22:30 in the person's time zone; the server's clock is not used. `,
+      ),
+    ).toBe(true);
+    expect(asked).not.toContain('2026-12-20');
+    expect(asked).not.toContain("by this server's clock");
+    expect(asked).not.toContain('is not known');
+    expect(JSON.stringify(request)).not.toContain(ZONE);
+    expect(JSON.stringify(request)).not.toContain('Chicago');
+  });
+
+  it('reads the zone the message carries, not the server’s: Tokyo is already Sunday, and is not named', async () => {
+    const { request } = await requestFor(say(WEATHER, SENT, 'Asia/Tokyo'));
+    expect(userTurns(request)[0]).toContain(
+      `${NOTE_START}Sunday, 20 December 2026 (2026-12-20), 13:30 in the person's time zone;`,
+    );
+    expect(JSON.stringify(request)).not.toContain('Tokyo');
+  });
+
+  it('without a zone says the time is the server’s and the person’s zone unknown, and names no zone of the person', async () => {
+    const { request } = await requestFor(say(WEATHER, SENT));
+    expect(userTurns(request)[0]).toContain(
+      `${NOTE_START}Sunday, 20 December 2026 (2026-12-20), 04:30 UTC, by this server's clock; the person's own time zone is not known.`,
+    );
+    expect(JSON.stringify(request)).not.toContain(ZONE);
+  });
+
+  it('keeps the zone in no row of the store and no line of the log', async () => {
+    const { r } = await requestFor(say(WEATHER, SENT, ZONE));
+    expect(JSON.stringify(r.store.thread(ALICE, CHAT))).not.toContain(ZONE);
+    expect(JSON.stringify(r.log.entries)).not.toContain(ZONE);
+  });
+
+  describe("a zone the image's runtime rejects", () => {
+    it('the loop writes exactly one chat.time_zone_unusable warn line, with the conversation and no zone, and answers with the server’s note', async () => {
+      const real = Intl.DateTimeFormat;
+      // The image's ICU rejects the person's zone alone, as `new Intl.DateTimeFormat` does with a RangeError.
+      const rejecting = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (
+        this: unknown,
+        locales?: string | string[],
+        options?: Intl.DateTimeFormatOptions,
+      ) {
+        if (options?.timeZone === 'Asia/Tokyo') throw new RangeError('Invalid time zone specified: Asia/Tokyo');
+        return new real(locales, options);
+      } as unknown as typeof Intl.DateTimeFormat);
+      try {
+        const message = say(WEATHER, SENT, 'Asia/Tokyo');
+        const r = rig([said('Clear tonight.')]);
+        await answer(message, r.io, { ...r.deps, timeZone: 'UTC' });
+        const lines = r.log.entries.filter((e) => e.event === 'chat.time_zone_unusable');
+        expect(lines).toStrictEqual([
+          { level: 'warn', event: 'chat.time_zone_unusable', fields: { conversation: message.conversation } },
+        ]);
+        expect(JSON.stringify(r.log.entries)).not.toContain('Tokyo');
+        expect(JSON.stringify(r.requests)).not.toContain('Tokyo');
+        expect(userTurns(r.requests[0])[0]).toContain("04:30 UTC, by this server's clock;");
+      } finally {
+        rejecting.mockRestore();
+      }
+    });
+
+    /** A clock that reads 04:30 UTC on Sunday 20 December 2026 in any zone but the person's, which it rejects as ICU does. */
+    const clock = (_at: Date, zone: string) => {
+      if (zone === 'Asia/Tokyo') throw new RangeError('Invalid time zone specified');
+      return { year: 2026, month: 12, day: 20, hour: 4, minute: 30 };
+    };
+
+    it("falls back to the server's note, said as the server's, and tells the log once without the value", () => {
+      const told = vi.fn<() => void>();
+      const text = askedNote({ text: WEATHER, at: SENT, timeZone: 'Asia/Tokyo' }, 'UTC', told, clock);
+      expect(text).toContain(
+        `${WEATHER}${NOTE_START}Sunday, 20 December 2026 (2026-12-20), 04:30 UTC, by this server's clock;`,
+      );
+      expect(text).not.toContain('Tokyo');
+      expect(told.mock.calls).toEqual([[]]);
+    });
+
+    it('lets any other fault through, and tells nothing for a message with no zone', () => {
+      const told = vi.fn<() => void>();
+      const broken = () => {
+        throw new TypeError('not a zone fault');
+      };
+      expect(() => askedNote({ text: WEATHER, at: SENT, timeZone: ZONE }, 'UTC', told, broken)).toThrow(TypeError);
+      askedNote({ text: WEATHER, at: SENT }, 'UTC', told, clock);
+      expect(told.mock.calls).toEqual([]);
+    });
+
+    it("a server's own zone the runtime rejects is still a fault: it is not the person's to fall back from", () => {
+      const told = vi.fn<() => void>();
+      expect(() => askedNote({ text: WEATHER, at: SENT }, 'Asia/Tokyo', told, clock)).toThrow(RangeError);
+      expect(told.mock.calls).toEqual([]);
+    });
   });
 });

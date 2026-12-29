@@ -353,10 +353,10 @@
     },
     {
       "name": "sqlite-libs",
-      "version": "3.54.1-r0",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.54.1-r0.apk",
-      "sha256": "eca7a0df6fcb81a895c2700bc862ee24ba96610f894eee9ba1ca2601473e07e9",
-      "file": "sqlite-libs-3.54.1-r0.apk",
+      "version": "3.54.1-r1",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.54.1-r1.apk",
+      "sha256": "16c0b81b2fc1ef923a95cdc483d938c6a0450c650b03f8c4d8ac313f2bf348d7",
+      "file": "sqlite-libs-3.54.1-r1.apk",
       "licence": {
         "id": "blessing",
         "source": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz"

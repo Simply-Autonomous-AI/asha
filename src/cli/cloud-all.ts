@@ -3,7 +3,7 @@
 // caller, so every text printed, every question asked and every agreement recorded is that command's. `on` covers
 // live, channels, telemetry, file storage, apps and sharing (the owner's answer (b) to `cloud-all-includes-sharing`,
 // 2026-12-05: "Yes, all means all"), and inference where `models=` names its models, since no model is ever guessed;
-// without `models=` it says the words that turn it on. `off` covers all seven and asks nothing. A step that fails does not stop the ones after it; an interrupt does.
+// without `models=` it says the words that turn it on. `off` covers all eight and asks nothing. A step that fails does not stop the ones after it; an interrupt does.
 
 import { EXIT } from '../shared/lines.js';
 import { agreeWord } from './cloud-channels.js';

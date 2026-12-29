@@ -17,12 +17,13 @@ import { TELEMETRY_LINES } from '../../src/cli/login.js';
 import {
   AGREEMENT_NUMBER,
   OLDEST_ACCEPTED_AGREEMENT,
+  READABLE_AGREEMENT,
   agreementAccepted,
   agreementAcceptedBetween,
   storedAgreement,
   type StoredAgreement,
 } from '../../src/daemon/cloud/agreement-number.js';
-import { agreementText } from '../../src/daemon/cloud/channel-settings.js';
+import { agreementText, effectiveMode, type ChannelSettings } from '../../src/daemon/cloud/channel-settings.js';
 import { byNumber } from '../../src/shared/order.js';
 
 // The numbers of the texts the tests name, as they are numbered.
@@ -70,8 +71,8 @@ describe('agreementAccepted, with the constants as they are', () => {
     expect(AGREEMENT_NUMBER).toBeGreaterThanOrEqual(OLDEST_ACCEPTED_AGREEMENT);
   });
 
-  it('accepts every number from the oldest to the present one', () => {
-    const numbers = range(OLDEST_ACCEPTED_AGREEMENT, AGREEMENT_NUMBER);
+  it('accepts every number from the oldest to the readable one', () => {
+    const numbers = range(OLDEST_ACCEPTED_AGREEMENT, READABLE_AGREEMENT);
     expect(numbers.map((number) => agreementAccepted(stored(number)))).toEqual(numbers.map(() => true));
   });
 
@@ -79,7 +80,7 @@ describe('agreementAccepted, with the constants as they are', () => {
     expect(
       [
         OLDEST_ACCEPTED_AGREEMENT - TEXT_1,
-        AGREEMENT_NUMBER + TEXT_1,
+        READABLE_AGREEMENT + TEXT_1,
         NO_TEXT,
         -AGREEMENT_NUMBER,
         Number.MAX_SAFE_INTEGER,
@@ -93,14 +94,23 @@ describe('agreementAccepted, with the constants as they are', () => {
   });
 
   // The owner's answer (2026-12-16, `chat-api-legal-sentences` (a)): text 4 is the present one and text 3 stays good.
-  it('accepts texts 3 and 4, and refuses 1, 2, 5 and none', () => {
+  it('accepts texts 3, 4 and 5, and refuses 1, 2, 6 and none', () => {
     expect(
-      [TEXT_3, TEXT_4, TEXT_1, TEXT_2, TEXT_5, null, undefined].map((number) => agreementAccepted(stored(number))),
-    ).toEqual([true, true, false, false, false, false, false]);
+      [TEXT_3, TEXT_4, TEXT_5, TEXT_1, TEXT_2, TEXT_6, null, undefined].map((number) =>
+        agreementAccepted(stored(number)),
+      ),
+    ).toEqual([true, true, true, false, false, false, false, false]);
   });
 
-  it('has the present number 4 and the oldest that counts 3', () => {
-    expect([AGREEMENT_NUMBER, OLDEST_ACCEPTED_AGREEMENT]).toEqual([TEXT_4, TEXT_3]);
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): 0.2.16 reads a stored 5 as covering texts 3 and 4,
+  // so a server that goes back from 0.2.17 keeps its channels and figures; a login still stores 4, and there is no
+  // text-5 feature, so a feature that asks for text 5 is refused a stored 4 and given a stored 5 only as its own line.
+  it('has the present number 4, the oldest that counts 3 and the readable upper bound 5', () => {
+    expect([AGREEMENT_NUMBER, OLDEST_ACCEPTED_AGREEMENT, READABLE_AGREEMENT]).toEqual([TEXT_4, TEXT_3, TEXT_5]);
+  });
+
+  it('never lets the readable bound be below the present number', () => {
+    expect(READABLE_AGREEMENT).toBeGreaterThanOrEqual(AGREEMENT_NUMBER);
   });
 
   it.each(NOT_WHOLE)('refuses %s, which is no whole number', (_name, value) => {
@@ -173,10 +183,20 @@ describe('the oldest number as a parameter of agreementAccepted', () => {
     expect(agreementAccepted(stored(OLDEST_ACCEPTED_AGREEMENT), NO_TEXT)).toBe(true);
   });
 
-  it('never accepts a number above the present one, whatever oldest is asked', () => {
+  it('never accepts a number above the readable one, whatever oldest is asked', () => {
     expect(
-      [NO_TEXT, TEXT_1, AGREEMENT_NUMBER].map((oldest) => agreementAccepted(stored(AGREEMENT_NUMBER + TEXT_1), oldest)),
-    ).toEqual([false, false, false]);
+      [NO_TEXT, TEXT_1, AGREEMENT_NUMBER, READABLE_AGREEMENT].map((oldest) =>
+        agreementAccepted(stored(READABLE_AGREEMENT + TEXT_1), oldest),
+      ),
+    ).toEqual([false, false, false, false]);
+  });
+
+  it('accepts a stored 5 for an oldest of 4 or 5, and a stored 4 for an oldest of 5 not', () => {
+    expect([
+      agreementAccepted(stored(TEXT_5), TEXT_4),
+      agreementAccepted(stored(TEXT_5), TEXT_5),
+      agreementAccepted(stored(TEXT_4), TEXT_5),
+    ]).toEqual([true, true, false]);
   });
 });
 
@@ -297,5 +317,31 @@ describe('a number is new only with new words', () => {
     expect(
       repeatedWords({ [TEXT_4]: { ...FIRST }, [TEXT_3]: FIRST, [TEXT_5]: { notice: 'c', telemetry: 'b' } }),
     ).toEqual([TEXT_4]);
+  });
+});
+
+// FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): the relay's reading of channels.json with the real
+// constants. A stored 5 keeps the mode the file holds, a stored 6 is read as not agreed, and what a login stores is 4.
+describe('the relay reads a stored 5 and a stored 6, with the constants as they are', () => {
+  const settings = (mode: ChannelSettings['mode'], number: number): ChannelSettings => ({
+    hostId: 'host-1',
+    mode,
+    agreement: { number: storedAgreement(number), at: '2026-12-20T10:00:00.000Z', how: 'terminal' },
+    user: 'olga',
+  });
+
+  it('keeps on, watch and off under a stored 5', () => {
+    expect([
+      effectiveMode(settings('on', TEXT_5)),
+      effectiveMode(settings('watch', TEXT_5)),
+      effectiveMode(settings('off', TEXT_5)),
+    ]).toEqual([{ mode: 'on' }, { mode: 'watch' }, { mode: 'off', reason: 'off' }]);
+  });
+
+  it('turns on and watch off as not agreed under a stored 6', () => {
+    expect([effectiveMode(settings('on', TEXT_6)), effectiveMode(settings('watch', TEXT_6))]).toEqual([
+      { mode: 'off', reason: 'not_agreed' },
+      { mode: 'off', reason: 'not_agreed' },
+    ]);
   });
 });

@@ -26,11 +26,11 @@
   },
   "files": {
     "src/agreement.ts": "adfd9e2b790777c92eb4af6c1692a113f96fb078b701978bbc1be8ae2fe7b5ea",
-    "src/app.ts": "667b27e219ffe33b351a8c1578e9c4448475a508810744d1f7766dd4c61fbe92",
+    "src/app.ts": "c2e0532ad9609b4692a2a9242462cc1dc891afa09e457c8fb771ec58715d64a8",
     "src/capabilities.ts": "e54a6f9b22799918d18ba8a462ab4b95cd62f23ad2a4a9cc6a9fd8e0a1f39913",
     "src/cards.ts": "32d4782fd4c94b7c36e5271496197fda5b3549e08a9a4fd685144b40aa0a6424",
     "src/client.ts": "4a371a3a082f099b495e03134c7072924ac376a49b37803dba29c32f683a05c2",
-    "src/composer.ts": "8918204dbdbcf2d63d8e980026f8cf824407f45d526b4e34893e7cd705d18931",
+    "src/composer.ts": "20ae829ffdab2410593610e8c102ab160590ef6ae69ad83f23b8d02b400c5bba",
     "src/delete-dialog.ts": "4c0d5ed672d38ee98b2f245fa154c8e6a990a89cd8bec6b03e0f1595c172e6fb",
     "src/dialog.ts": "6b01c2760cfbc7b27cf51c2378d84e0d932bf96d4b9efa47170294c60a6ac597",
     "src/dom.ts": "89b6a347f84de3f55c3072238832618fc781a7c468e3a6d6574f7313ca202cfe",

@@ -41,7 +41,12 @@
 // recent failures' keys), and never says of it that it was not sent. The promise it returns settles when `say` has answered, so that the page may read the run then; the
 // sender reads no run itself. It names the chat it sent for, and the page puts a failure's words back into that chat's box.
 
-import type { ApplicationHost, LaunchStep } from '../../../src/app-kit/contract.js';
+import {
+  TIME_ZONE_MINOR,
+  type ApplicationHost,
+  type LaunchStep,
+  type SayOptions,
+} from '../../../src/app-kit/contract.js';
 import { MAX_TEXT_BYTES, MAX_TEXT_JSON_BYTES, button, el, iconButton, jsonTextBytes, show, utf8Bytes } from './dom.js';
 import { failureOf, type NotSentFailure } from './not-sent.js';
 import type { ComposerOn, ComposerProps, PutBack, View } from './shapes.js';
@@ -435,6 +440,21 @@ const unsent = (detail: string): SendResult => ({ sent: false, reason: 'failed',
 export interface Sender {
   (text: string, thread?: string): Promise<SendResult>;
   forget(thread: string, text: string): void;
+}
+
+/**
+ * `options` with the person's IANA zone as the browser resolves it now (`Intl`), for a host that states contract 1.7 or
+ * later and no other; unchanged when the host is older or the browser resolves none (docs/plans/chat-vera.md R3). Read at
+ * each send, kept nowhere. No locale is sent.
+ */
+export function withTimeZone(
+  host: Pick<ApplicationHost, 'contract'>,
+  options: SayOptions | undefined,
+  resolve: () => string | undefined = () => new Intl.DateTimeFormat().resolvedOptions().timeZone,
+): SayOptions | undefined {
+  if (host.contract.minor < TIME_ZONE_MINOR) return options;
+  const zone = resolve();
+  return zone === undefined || zone === '' ? options : { ...options, timeZone: zone };
 }
 
 /**

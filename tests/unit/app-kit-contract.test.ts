@@ -1,5 +1,5 @@
 // The application contract's registry (docs/plans/archive/applications.md, Version 1, R61, A44): the capability and event-type
-// lists of src/app-kit/contract.ts against the snapshot of contract 1.6 recorded here (1.6, docs/plans/chat.md "Capabilities",
+// lists of src/app-kit/contract.ts against the snapshot of contract 1.7 recorded here (1.7, docs/plans/chat-vera.md R3, added `say`'s optional `timeZone`, no name of a list; 1.6, docs/plans/chat.md "Capabilities",
 // added the capability `modules.setup`; 1.5, step 9, `api.call`). While `major` is 1 no name may be removed or changed; while `minor` is the recorded one none
 // may be added. The check is a function of its own, so the test also shows
 // it failing on a fixture registry that removes a name with `major` still 1, and on one that adds a name with `minor`
@@ -7,7 +7,14 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { CAPABILITIES, CONTRACT, EVENT_TYPES, SEND_LABEL } from '../../src/app-kit/contract.js';
+import {
+  CAPABILITIES,
+  CONTRACT,
+  EVENT_TYPES,
+  SEND_LABEL,
+  TIME_ZONE_MAX_CHARS,
+  TIME_ZONE_MINOR,
+} from '../../src/app-kit/contract.js';
 
 interface Registry {
   readonly contract: { readonly major: number; readonly minor: number };
@@ -16,15 +23,16 @@ interface Registry {
 }
 
 /**
- * Contract 1.6 (R61; Version 1.4, R114; R125; image-generation R45; chat step 9): the lists a bundle built against it
+ * Contract 1.7 (R61; Version 1.4, R114; R125; image-generation R45; chat step 9): the lists a bundle built against it
  * may rely on. 1.1 added the host's optional `save`, a method and not a list's name; 1.2 the event `model_start`; 1.3
  * the optional `model` of `model_start` and `model_done`, a field and not a list's name; 1.4 an upload's optional
  * `reusable` and the refusal `upload-gone` (R82), neither a list's name; 1.5 the capability `api.call` and with it the
  * host's optional `api`, and the optional `text` of `model_delta`; 1.6 the capability `modules.setup` and with it the
- * host's optional `modules` (docs/plans/chat.md, "Capabilities").
+ * host's optional `modules` (docs/plans/chat.md, "Capabilities"); 1.7 the optional `timeZone` of `say`'s options, a field and
+ * not a list's name (docs/plans/chat-vera.md R3).
  */
 const RECORDED: Registry = {
-  contract: { major: 1, minor: 6 },
+  contract: { major: 1, minor: 7 },
   capabilities: [
     'api.call',
     'channels.say',
@@ -72,7 +80,7 @@ function registryProblems(recorded: Registry, current: Registry): readonly strin
 const CURRENT: Registry = { contract: CONTRACT, capabilities: CAPABILITIES, events: EVENT_TYPES };
 
 describe('the contract registry (R61, A44)', () => {
-  it('equals its recorded snapshot of contract 1.6', () => {
+  it('equals its recorded snapshot of contract 1.7', () => {
     expect(CURRENT).toEqual(RECORDED);
     expect(registryProblems(RECORDED, CURRENT)).toEqual([]);
   });
@@ -92,14 +100,14 @@ describe('the contract registry (R61, A44)', () => {
     const renamed: Registry = { ...RECORDED, events: RECORDED.events.map((e) => (e === 'gap' ? 'gaps' : e)) };
     expect(registryProblems(RECORDED, renamed)).toEqual([
       'event gap removed while major is 1',
-      'event gaps added while minor is 6',
+      'event gaps added while minor is 7',
     ]);
   });
 
-  it('fails a fixture registry that adds a name while minor is 6, and passes it once minor is raised', () => {
+  it('fails a fixture registry that adds a name while minor is 7, and passes it once minor is raised', () => {
     const added: Registry = { ...RECORDED, capabilities: [...RECORDED.capabilities, 'run.stop'] };
-    expect(registryProblems(RECORDED, added)).toEqual(['capability run.stop added while minor is 6']);
-    expect(registryProblems(RECORDED, { ...added, contract: { major: 1, minor: 7 } })).toEqual([]);
+    expect(registryProblems(RECORDED, added)).toEqual(['capability run.stop added while minor is 7']);
+    expect(registryProblems(RECORDED, { ...added, contract: { major: 1, minor: 8 } })).toEqual([]);
   });
 
   it('passes any change once major is raised', () => {
@@ -120,5 +128,14 @@ describe("a send's thread and key (chat step 9, R42)", () => {
 
   it('is anchored at both ends and carries no flag that would loosen it', () => {
     expect([SEND_LABEL.source, SEND_LABEL.flags]).toEqual(['^[A-Za-z0-9_-]{1,64}$', '']);
+  });
+});
+
+// chat-vera R3: the minor that added `say`'s `timeZone` and its bound are one pair of constants, which the page and the local
+// host both read, so neither can drift from the contract.
+describe('the contract that has say’s timeZone (1.7)', () => {
+  it('is the contract’s own minor 7 and a name of at most 64 characters, and the kit is not behind it', () => {
+    expect([TIME_ZONE_MINOR, TIME_ZONE_MAX_CHARS]).toEqual([7, 64]);
+    expect(CONTRACT.minor).toBeGreaterThanOrEqual(TIME_ZONE_MINOR);
   });
 });

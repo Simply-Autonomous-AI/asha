@@ -30,7 +30,7 @@ The gateway's provider path ([`providerChat`](../../src/daemon/modules/provider.
 | `id`, `kind`, `version` | `bedrock`, `ModelProvider`, `1.0.0` |
 | `hosts` | `bedrock-runtime.us-east-1.amazonaws.com`, `bedrock.us-east-1.amazonaws.com` (the lifecycle read) |
 | `secrets` | `AWS_BEARER_TOKEN_BEDROCK` |
-| `models` | `ministral`: `mistral.ministral-3-8b-instruct`, launched 2025-12-02, $0.15 / $0.15 per million tokens ([pricing](https://aws.amazon.com/bedrock/pricing/), read 2026-09-27), its card, terms and retention policy each by URL and date |
+| `models` | `ministral`: `mistral.ministral-3-8b-instruct`, launched 2025-12-02, $0.15 / $0.15 per million tokens ([pricing](https://aws.amazon.com/bedrock/pricing/), read 2026-12-28), its card, terms and retention policy each by URL and date |
 | `cost` | `metered`, approved up to $25 a month |
 | `licence` | `Apache-2.0`; no dependency |
 

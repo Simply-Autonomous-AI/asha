@@ -21,7 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CAPABILITIES,
@@ -45,6 +45,7 @@ import {
   sizeProblem,
   type Composer,
   type SendResult,
+  withTimeZone,
 } from '../../modules/app_chat/src/composer.js';
 import { MAX_TEXT_BYTES, MAX_TEXT_JSON_BYTES } from '../../modules/app_chat/src/dom.js';
 import {
@@ -1140,6 +1141,49 @@ const LOST: Done<object> = {
   detail: 'the message stream ended before the message was posted',
 };
 const noStart = (): void => undefined;
+
+// chat-vera R3: the zone is added to a send's options for a host that states 1.7 or later, read at the send, and never a locale.
+describe('withTimeZone: the person’s zone for a host that has contract 1.7', () => {
+  const at = (minor: number) => ({ contract: { major: 1, minor } });
+
+  it('adds the resolved zone to the options of a host of 1.7 or later, keeping what they hold', () => {
+    const options = { thread: 'c1', key: 'k1', start: true as const };
+    expect(withTimeZone(at(7), options, () => 'America/Chicago')).toEqual({ ...options, timeZone: 'America/Chicago' });
+    expect(withTimeZone(at(8), undefined, () => 'Asia/Tokyo')).toEqual({ timeZone: 'Asia/Tokyo' });
+  });
+
+  it('leaves the options as they are for a host of 1.6 or earlier', () => {
+    const options = { thread: 'c1' };
+    expect(withTimeZone(at(6), options, () => 'America/Chicago')).toBe(options);
+    expect(withTimeZone(at(5), undefined, () => 'America/Chicago')).toBeUndefined();
+  });
+
+  it('sends none when the browser resolves none', () => {
+    expect(withTimeZone(at(7), { key: 'k' }, () => undefined)).toEqual({ key: 'k' });
+    expect(withTimeZone(at(7), { key: 'k' }, () => '')).toEqual({ key: 'k' });
+  });
+
+  it('with no reader given reads the zone the browser’s Intl resolves, a value the test sets, and no locale', () => {
+    const intl = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () {
+      return { resolvedOptions: () => ({ timeZone: 'Pacific/Auckland', locale: 'en-NZ' }) } as Intl.DateTimeFormat;
+    });
+    try {
+      const sent = withTimeZone(at(7), { key: 'k' });
+      expect(sent).toEqual({ key: 'k', timeZone: 'Pacific/Auckland' });
+      expect(Object.keys(sent ?? {})).toEqual(['key', 'timeZone']);
+      expect(intl.mock.calls).toEqual([[]]);
+    } finally {
+      intl.mockRestore();
+    }
+  });
+
+  it('reads the zone at each call, so a person who travels is sent the zone they are in', () => {
+    let zone = 'America/Chicago';
+    expect(withTimeZone(at(7), undefined, () => zone)).toEqual({ timeZone: 'America/Chicago' });
+    zone = 'Europe/Paris';
+    expect(withTimeZone(at(7), undefined, () => zone)).toEqual({ timeZone: 'Europe/Paris' });
+  });
+});
 
 describe('the sender: what it hands to say', () => {
   it('start: true is passed, with the chat as the thread, a key, and no attachment', async () => {
@@ -2388,6 +2432,7 @@ function realHost(arrange: (client: FakeDaemonClient) => void): Pick<Application
     app: 'chat',
     user: 'user-1',
     capabilities: CAPABILITIES,
+    serverMinor: 7,
     objectUrl: () => 'blob:x',
     saveBlob: () => undefined,
     setTimeout: () => 0,

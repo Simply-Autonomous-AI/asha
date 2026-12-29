@@ -5,7 +5,7 @@
 // The file names the host id it was set for, as relay.json does, so a mode of an earlier binding is not this one's.
 // With none for this binding the mode is `off` with no agreement: a binding made before this project, or on a stage
 // that did not offer channels, showed nobody the text (R1). A stored agreement for a text `agreementAccepted` refuses
-// (agreement-number.ts: an earlier one than the oldest that counts, or a later one than the present) is read as none
+// (agreement-number.ts: an earlier one than the oldest that counts, or a later one than the readable number) is read as none
 // (R2; docs/plans/chat.md, "Consent"), and the daemon then answers `relay_off` with `not_agreed`.
 //
 // Beside it, `ASHA_HOME/cloud/channel-status.json`, written only by the daemon and read by `asha --cloud status`: the

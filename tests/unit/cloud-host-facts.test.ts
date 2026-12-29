@@ -1,7 +1,8 @@
 // `ASHA_HOME/cloud/host-facts.json` (docs/plans/archive/host-facts.md R8, R11, R13; A7's file clauses): its exact keys and
 // mode, a file of another binding read as none, a corrupt one logged once an hour, and the usage agreement the live
 // sample's figures wait for. Then the hardware reader (R1 to R4; A1 to A3) and the gate a check-in reads it through
-// (R5, R21; A13).
+// (R5, R21; A13). And FM-E01-S02-T01: the reader keeps what it read and reads each fact that failed again at a later
+// check-in, logging a repeated failure of the same fact at most once an hour.
 
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,6 +54,28 @@ describe('host-facts.json (R8, R11)', () => {
     expect(await files.stored('host-2')).toBeUndefined();
   });
 
+  it('records the notice shown or none, keeping the usage text of this host and dropping that of another (FM-E01-S01-T01)', async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    const read = async (): Promise<string> => readFile(join(dir, 'cloud', 'host-facts.json'), 'utf8');
+    await files.recordNotice(HOST_ID, true);
+    expect(await read()).toBe('{\n  "hostId": "host-1",\n  "notice": 1,\n  "usageText": null\n}\n');
+    await files.write({ hostId: HOST_ID, notice: 1, usageText: storedAgreement(3) });
+    await files.recordNotice(HOST_ID, false);
+    expect(await read()).toBe('{\n  "hostId": "host-1",\n  "notice": null,\n  "usageText": 3\n}\n');
+    await files.recordNotice(HOST_ID, true);
+    expect(await files.stored(HOST_ID)).toEqual({ hostId: HOST_ID, notice: 1, usageText: storedAgreement(3) });
+    await files.recordNotice('host-2', false);
+    expect(await read()).toBe('{\n  "hostId": "host-2",\n  "notice": null,\n  "usageText": null\n}\n');
+    expect((await stat(join(dir, 'cloud', 'host-facts.json'))).mode & 0o777).toBe(0o600);
+  });
+
+  it('records no notice over a corrupt file, which it leaves as it is (FM-E01-S01-T01)', async () => {
+    await writeFile(join(dir, 'host-facts.json'), '{');
+    const files = new HostFactsFile(dir);
+    await expect(files.recordNotice(HOST_ID, true)).rejects.toThrow('host-facts.json is not what asha writes there');
+    expect(await readFile(join(dir, 'host-facts.json'), 'utf8')).toBe('{');
+  });
+
   it('reads no file as none, and is gone after remove, which a missing file does not fail', async () => {
     const files = new HostFactsFile(join(dir, 'cloud'));
     expect(await files.stored(HOST_ID)).toBeUndefined();
@@ -76,6 +99,10 @@ describe('host-facts.json (R8, R11)', () => {
     await expect(files.stored(HOST_ID)).rejects.toThrow('host-facts.json is not what asha writes there');
   });
 });
+
+// The texts the 0.2.16 line reads, as numbers of their own: a stored 5 is read, a stored 6 is not.
+const TEXT_5 = 5;
+const TEXT_6 = 6;
 
 describe('the usage agreement (R13)', () => {
   function agreement(): {
@@ -157,6 +184,28 @@ describe('the usage agreement (R13)', () => {
     expect(await usage.agreed(HOST_ID)).toBe(false);
   });
 
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): 0.2.16 reads a stored 5 as it reads a 4, a 6 as none.
+  it.each([
+    [AGREEMENT_NUMBER, true],
+    [TEXT_5, true],
+    [TEXT_6, false],
+  ])('reads a usageText of %s in host-facts.json as agreed: %s', async (number, agreed) => {
+    const { files, usage, logger } = agreement();
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(number) });
+    expect(await usage.agreed(HOST_ID)).toBe(agreed);
+    expect(logger.events('error')).toEqual([]);
+  });
+
+  it.each([
+    [TEXT_5, true],
+    [TEXT_6, false],
+  ])('reads a channels agreement to text %s, channels on, as agreed: %s', async (number, agreed) => {
+    const { channels, usage, logger } = agreement();
+    await channels.write({ hostId: HOST_ID, mode: 'on', agreement: agreedAt(number), user: 'olga' });
+    expect(await usage.agreed(HOST_ID)).toBe(agreed);
+    expect(logger.events('error')).toEqual([]);
+  });
+
   it('reads a corrupt file as not agreed, logged as cloud.host_facts_corrupt once an hour', async () => {
     const { logger, clock, usage } = agreement();
     await writeFile(join(dir, 'host-facts.json'), '{"hostId":"host-1","usageText":3,"cpu":"Apple M4 Pro"}');
@@ -194,27 +243,38 @@ interface Script {
   readonly name?: CommandResult | Error;
   readonly version?: CommandResult | Error;
   readonly platform?: NodeJS.Platform;
-  readonly cpus?: number;
-  readonly totalmem?: number;
+  readonly cpus?: number | (() => number);
+  readonly totalmem?: number | (() => number);
   readonly disk?: () => Promise<number>;
 }
 
-function hardwareReader(script: Script = {}): { runner: FakeRunner; logger: RecordingLogger; reader: HostFactsReader } {
+/** What a script's `cpus` or `totalmem` gives now: a number, or what its function returns. */
+const given = (value: number | (() => number) | undefined, fallback: number): number =>
+  typeof value === 'function' ? value() : (value ?? fallback);
+
+function hardwareReader(script: Script = {}): {
+  runner: FakeRunner;
+  logger: RecordingLogger;
+  clock: { at: number };
+  reader: HostFactsReader;
+} {
   const runner = new FakeRunner()
     .on(PROFILER, script.profiler ?? ok(PROFILE))
     .on(IOREG_LINE, script.ioreg ?? ok(accelerator('80')))
     .on('/usr/bin/sw_vers -productName', script.name ?? ok('macOS\n'))
     .on('/usr/bin/sw_vers -productVersion', script.version ?? ok('26.5.2\n'));
   const logger = new RecordingLogger();
+  const clock = { at: 0 };
   const reader = new HostFactsReader({
     runner,
     platform: script.platform ?? 'darwin',
-    cpus: () => script.cpus ?? 32,
-    totalmem: () => script.totalmem ?? 274_877_906_944,
+    cpus: () => given(script.cpus, 32),
+    totalmem: () => given(script.totalmem, 274_877_906_944),
     diskBytes: script.disk ?? (() => Promise.resolve(3_996_329_328_640)),
     logger,
+    clock: { elapsed: () => clock.at },
   });
-  return { runner, logger, reader };
+  return { runner, logger, clock, reader };
 }
 
 /** Each `cloud.host_fact_unread` line as level, fact and reason. */
@@ -244,12 +304,13 @@ describe('the hardware reader (R1 to R4)', () => {
     expect(logger.entries).toEqual([]);
   });
 
-  it('reads once for the daemon: a second read runs no command and logs nothing more (R21)', async () => {
-    const { runner, logger, reader } = hardwareReader({ version: { code: 1, stdout: '', stderr: '' } });
-    expect(await reader.read()).toEqual(without('os'));
-    expect(await reader.read()).toEqual(without('os'));
+  it('reads a fact that read once no more: a second read of a complete object runs no command and logs nothing (R21)', async () => {
+    const { runner, logger, reader } = hardwareReader();
+    expect(await reader.read()).toEqual(STUDIO);
+    expect(await reader.read()).toEqual(STUDIO);
+    expect(await reader.read()).toEqual(STUDIO);
     expect(runner.calls).toHaveLength(4);
-    expect(unread(logger)).toEqual(['error os exit']);
+    expect(logger.entries).toEqual([]);
   });
 
   it('parses the ioreg text recorded on a Mac to its gpu-core-count of 20', async () => {
@@ -288,6 +349,20 @@ describe('the hardware reader (R1 to R4)', () => {
       { profiler: ok('{"SPHardwareDataType":[{"machine_name":"Mac Studio","chip_type":"M3\\u0007"}]}') },
       ['chip'],
       ['error chip invalid'],
+    ],
+    ...['\\u001f', '\\u007f', '\\u0085', '\\u009f'].map(
+      (character): [string, Script, (keyof HostHardware)[], string[]] => [
+        `a chip holding the control character ${character}`,
+        { profiler: ok(`{"SPHardwareDataType":[{"machine_name":"Mac Studio","chip_type":"M3${character}"}]}`) },
+        ['chip'],
+        ['error chip invalid'],
+      ],
+    ),
+    [
+      'an os name and version of 65 characters',
+      { name: ok('x'.repeat(32)), version: ok('y'.repeat(32)) },
+      ['os'],
+      ['error os invalid'],
     ],
     [
       'a model that is a number',
@@ -370,6 +445,48 @@ describe('the hardware reader (R1 to R4)', () => {
     },
   );
 
+  // R11: every existing bound is kept, from the accepting side: the largest and smallest value each fact allows is read.
+  it.each([
+    [
+      'the longest text and the largest counts',
+      {
+        profiler: ok(`{"SPHardwareDataType":[{"machine_name":"${'m'.repeat(64)}","chip_type":"${'c'.repeat(64)}"}]}`),
+        ioreg: ok(accelerator('1024')),
+        name: ok('x'.repeat(31)),
+        version: ok('y'.repeat(32)),
+        cpus: 1_024,
+        totalmem: 2 ** 50,
+        disk: () => Promise.resolve(Number.MAX_SAFE_INTEGER),
+      },
+      {
+        model: 'm'.repeat(64),
+        chip: 'c'.repeat(64),
+        cpuCores: 1_024,
+        gpuCores: 1_024,
+        memoryBytes: 2 ** 50,
+        diskBytes: Number.MAX_SAFE_INTEGER,
+        os: `${'x'.repeat(31)} ${'y'.repeat(32)}`,
+      },
+    ],
+    [
+      'the shortest text and the smallest counts, and the characters just outside the control ranges',
+      {
+        profiler: ok('{"SPHardwareDataType":[{"machine_name":"m","chip_type":" M3\u00a0"}]}'),
+        ioreg: ok(accelerator('1')),
+        name: ok('m'),
+        version: ok('1'),
+        cpus: 1,
+        totalmem: 1,
+        disk: () => Promise.resolve(1),
+      },
+      { model: 'm', chip: ' M3\u00a0', cpuCores: 1, gpuCores: 1, memoryBytes: 1, diskBytes: 1, os: 'm 1' },
+    ],
+  ] as const)('keeps %s, logging nothing (R11)', async (_name, script, expected) => {
+    const { logger, reader } = hardwareReader(script);
+    expect(await reader.read()).toEqual(expected);
+    expect(logger.entries).toEqual([]);
+  });
+
   it('gives up on a system_profiler that does not answer within 5,000 ms, and keeps the rest (A3)', async () => {
     vi.useFakeTimers();
     try {
@@ -434,13 +551,158 @@ describe('the hardware reader (R1 to R4)', () => {
   });
 });
 
+// FM-E01-S02-T01: a fact that could not be read is read again at a later check-in; a fact that was read is kept.
+describe('the hardware reader reads a failed fact again (FM-E01-S02-T01)', () => {
+  const failed: CommandResult = { code: 1, stdout: '', stderr: '' };
+  const PRODUCT = '/usr/bin/sw_vers -productName';
+  const VERSION = '/usr/bin/sw_vers -productVersion';
+  const count = (runner: FakeRunner, line: string): number => runner.lines().filter((each) => each === line).length;
+
+  it('reads again only the fact whose read failed, keeps the others, and gives the complete object (system_profiler timing out at boot)', async () => {
+    const { runner, logger, reader } = hardwareReader();
+    runner.first(PROFILER, new CommandTimedOut('/usr/sbin/system_profiler', [], 5000), ok(PROFILE));
+    expect(await reader.read()).toEqual(without('model', 'chip'));
+    expect(runner.lines().sort(byCodeUnit)).toEqual([PRODUCT, VERSION, IOREG_LINE, PROFILER].sort(byCodeUnit));
+    expect(unread(logger)).toEqual(['error chip timeout', 'error model timeout']);
+    // The next check-in: one more command, the profiler's, and nothing of the three that were read.
+    expect(await reader.read()).toEqual(STUDIO);
+    expect(runner.lines().slice(4)).toEqual([PROFILER]);
+    expect(runner.calls.map((call) => call.options)).toEqual(Array.from({ length: 5 }, () => ({ timeoutMs: 5000 })));
+    expect(unread(logger)).toEqual(['error chip timeout', 'error model timeout']);
+    // Complete now: no further command, whatever is asked.
+    expect(await reader.read()).toEqual(STUDIO);
+    expect(JSON.stringify(await reader.read())).toBe(
+      '{"model":"Mac Studio","chip":"Apple M3 Ultra","cpuCores":32,"gpuCores":80,"memoryBytes":274877906944,"diskBytes":3996329328640,"os":"macOS 26.5.2"}',
+    );
+    expect(runner.calls).toHaveLength(5);
+  });
+
+  it('never reads a fact that was read, whatever fails around it: three reads with sw_vers failing each time', async () => {
+    const { runner, logger, reader } = hardwareReader({ name: failed });
+    for (let read = 0; read < 3; read += 1) expect(await reader.read()).toEqual(without('os'));
+    expect([count(runner, PROFILER), count(runner, IOREG_LINE)]).toEqual([1, 1]);
+    // `os` is one fact of two commands: both run at each attempt.
+    expect([count(runner, PRODUCT), count(runner, VERSION)]).toEqual([3, 3]);
+    expect(unread(logger)).toEqual(['error os exit']);
+  });
+
+  it('keeps model when only chip failed, and reads the profiler again for the chip alone: a second answer never replaces a fact read', async () => {
+    const { runner, logger, reader } = hardwareReader();
+    runner.first(
+      PROFILER,
+      ok('{"SPHardwareDataType":[{"machine_name":"Mac Studio"}]}'),
+      ok('{"SPHardwareDataType":[{"machine_name":"Mac mini","chip_type":"Apple M3 Ultra"}]}'),
+    );
+    expect(await reader.read()).toEqual(without('chip'));
+    expect(unread(logger)).toEqual(['error chip parse']);
+    expect(await reader.read()).toEqual(STUDIO);
+    expect(count(runner, PROFILER)).toBe(2);
+    expect(unread(logger)).toEqual(['error chip parse']);
+  });
+
+  it('tries every fact again when none was read, and a fact that failed on its value reads when its value is good', async () => {
+    const cores = { value: 0 };
+    const memory = { value: 0 };
+    const { runner, reader } = hardwareReader({
+      profiler: failed,
+      ioreg: failed,
+      name: failed,
+      cpus: () => cores.value,
+      totalmem: () => memory.value,
+      disk: () => Promise.resolve(0),
+    });
+    expect(await reader.read()).toBeUndefined();
+    expect(runner.calls).toHaveLength(4);
+    cores.value = 32;
+    expect(await reader.read()).toEqual({ cpuCores: 32 });
+    memory.value = 274_877_906_944;
+    expect(await reader.read()).toEqual({ cpuCores: 32, memoryBytes: 274_877_906_944 });
+    // cpuCores and memoryBytes read once each; the three commands and the disk are tried at every read.
+    expect(runner.calls).toHaveLength(12);
+  });
+
+  it('shares one reading between callers that ask while it is in flight', async () => {
+    const { runner, reader } = hardwareReader();
+    const [first, second] = await Promise.all([reader.read(), reader.read()]);
+    expect([first, second]).toEqual([STUDIO, STUDIO]);
+    expect(runner.calls).toHaveLength(4);
+  });
+
+  it('logs a fact that fails again at most once an hour, each fact apart, from the last line written (fake clock)', async () => {
+    const { runner, logger, clock, reader } = hardwareReader({ name: failed });
+    const minute = 60_000;
+    const lines = (): string[] => unread(logger);
+    await reader.read();
+    expect(lines()).toEqual(['error os exit']);
+    // Inside the hour: silent, however often it is read.
+    for (const at of [30 * minute, HOUR_MS - 1]) {
+      clock.at = at;
+      await reader.read();
+    }
+    expect(lines()).toEqual(['error os exit']);
+    // The hour passed since the last line: written again, and the hour counts from it.
+    clock.at = HOUR_MS;
+    await reader.read();
+    expect(lines()).toEqual(['error os exit', 'error os exit']);
+    clock.at = 2 * HOUR_MS - 1;
+    await reader.read();
+    expect(lines()).toEqual(['error os exit', 'error os exit']);
+    clock.at = 2 * HOUR_MS;
+    await reader.read();
+    expect(lines()).toEqual(['error os exit', 'error os exit', 'error os exit']);
+    // The failures were attempts all the same: sw_vers ran at each of the six reads.
+    expect(count(runner, PRODUCT)).toBe(6);
+    // Each fact has its own hour: two that fail together are written together, and again only an hour on.
+    const other = hardwareReader({ name: failed, ioreg: failed });
+    other.clock.at = 5 * minute;
+    await other.reader.read();
+    expect(unread(other.logger)).toEqual(['error gpuCores exit', 'error os exit']);
+    other.clock.at = 5 * minute + HOUR_MS - 1;
+    await other.reader.read();
+    expect(unread(other.logger)).toEqual(['error gpuCores exit', 'error os exit']);
+  });
+
+  it('keeps the level, the event and the fields of the first line, and the line holds no value and no output', async () => {
+    const { logger, reader } = hardwareReader({
+      name: new Error('sw_vers could not start: SERIAL-FIXTURE-1'),
+    });
+    await reader.read();
+    await reader.read();
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0]).toMatchObject({ level: 'error', event: 'cloud.host_fact_unread' });
+    expect(Object.keys(logger.entries[0]?.fields ?? {}).sort(byCodeUnit)).toEqual(['error', 'fact', 'reason']);
+    expect(logger.entries[0]?.fields['fact']).toBe('os');
+    expect(logger.entries[0]?.fields['reason']).toBe('exit');
+    expect(JSON.stringify(logger.entries.map((entry) => (entry.fields['error'] as Error).message))).not.toContain(
+      'SERIAL',
+    );
+  });
+
+  it('on another platform attempts only the three facts it can read, tries a failed one again, and says the four Mac facts are skipped once', async () => {
+    const cores = { value: 0 };
+    const { runner, logger, reader } = hardwareReader({ platform: 'linux', cpus: () => cores.value });
+    expect(await reader.read()).toEqual({ memoryBytes: 274_877_906_944, diskBytes: 3_996_329_328_640 });
+    expect(unread(logger)).toEqual([
+      'error cpuCores invalid',
+      'warn chip platform',
+      'warn gpuCores platform',
+      'warn model platform',
+      'warn os platform',
+    ]);
+    cores.value = 32;
+    expect(await reader.read()).toEqual({ cpuCores: 32, memoryBytes: 274_877_906_944, diskBytes: 3_996_329_328_640 });
+    expect(await reader.read()).toEqual({ cpuCores: 32, memoryBytes: 274_877_906_944, diskBytes: 3_996_329_328_640 });
+    expect(runner.calls).toEqual([]);
+    expect(unread(logger)).toHaveLength(5);
+  });
+});
+
 describe("a check-in's hardware, by the binding's notice (R5, R8, R21; A13)", () => {
   function gate() {
     const files = new HostFactsFile(dir);
     const made = hardwareReader();
-    const clock = { at: 0 };
-    const hardware = new CheckinHardware(files, made.reader, made.logger, { elapsed: () => clock.at });
-    return { files, clock, hardware, ...made };
+    const hardware = new CheckinHardware(files, made.reader, made.logger, { elapsed: () => made.clock.at });
+    return { files, hardware, ...made };
   }
 
   it('reads nothing with no file, a file of another binding, or a notice not shown: no command runs', async () => {
@@ -453,6 +715,21 @@ describe("a check-in's hardware, by the binding's notice (R5, R8, R21; A13)", ()
     await files.write({ hostId: HOST_ID, notice: HARDWARE_NOTICE_NUMBER + 1, usageText: storedAgreement(3) });
     expect(await hardware.of(HOST_ID)).toBeUndefined();
     expect(runner.calls).toEqual([]);
+  });
+
+  // FM-E01-S02-T01, R-j: the file is read at each check-in, so a notice stored or withdrawn while the daemon runs takes
+  // effect at the next one, with no restart; the reader behind it reads once.
+  it('reads host-facts.json at every check-in: a notice stored then withdrawn takes effect with no restart, and the reader is not asked after', async () => {
+    const { files, runner, hardware } = gate();
+    expect(await hardware.of(HOST_ID)).toBeUndefined();
+    await files.write({ hostId: HOST_ID, notice: HARDWARE_NOTICE_NUMBER, usageText: storedAgreement(3) });
+    expect(await hardware.of(HOST_ID)).toEqual(STUDIO);
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(3) });
+    expect(await hardware.of(HOST_ID)).toBeUndefined();
+    await files.write({ hostId: HOST_ID, notice: HARDWARE_NOTICE_NUMBER, usageText: storedAgreement(3) });
+    expect(await hardware.of(HOST_ID)).toEqual(STUDIO);
+    // Withdrawn, the reader is not asked at all; stored again, it still holds what it read: four commands in all.
+    expect(runner.calls).toHaveLength(4);
   });
 
   it('reads each command once over two check-ins of a binding whose login printed the notice', async () => {

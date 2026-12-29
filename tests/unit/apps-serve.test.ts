@@ -184,7 +184,7 @@ describe('the applications served (R56, A41)', () => {
     const response = await h.request('/v1/apps');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      contract: { major: 1, minor: 6 },
+      contract: { major: 1, minor: 7 },
       capabilities: [
         'api.call',
         'channels.say',

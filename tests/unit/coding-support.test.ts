@@ -105,7 +105,9 @@ describe('deliveredTip', () => {
     });
     // The folder itself is untouched: still at its base.
     expect(plainGit(folder, ['rev-parse', 'HEAD']).trim()).toBe(base);
-  });
+    // Building the fixture and reading the tip spawns git seventeen times: past vitest's 5 s default when a git call
+    // takes 400 ms (the slow-spawn check).
+  }, 30_000);
 
   it("reads a fast-forwarded folder's own branch, with no document when the tip has none", () => {
     const folder = makeRepo({ 'README.md': '# r\n', 'src/a.ts': 'export {};\n' });

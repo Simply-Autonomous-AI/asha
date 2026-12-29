@@ -335,10 +335,12 @@ describe('the script: which prompt gets which answer', () => {
   it('answers by the person’s words alone: the note the loop puts after them (when they were sent) holds no word of a kind', () => {
     const note = sentNote(new Date(T0), 'UTC');
     expect(kindOf(note)).toBe('plain');
-    expect(kindOf(withSentNote({ text: 'hello', at: new Date(T0).toISOString() }, 'UTC'))).toBe('plain');
-    expect(kindOf(withSentNote({ text: 'please search for it', at: new Date(T0).toISOString() }, 'UTC'))).toBe(
-      'search',
+    expect(kindOf(withSentNote({ text: 'hello', at: new Date(T0).toISOString() }, 'UTC', () => undefined))).toBe(
+      'plain',
     );
+    expect(
+      kindOf(withSentNote({ text: 'please search for it', at: new Date(T0).toISOString() }, 'UTC', () => undefined)),
+    ).toBe('search');
   });
 });
 
@@ -841,7 +843,10 @@ describe('the twin answers the scripted text and calls the real loop', () => {
     expect(request).toEqual({
       messages: [
         { role: 'system', content: PROMPT },
-        { role: 'user', content: withSentNote({ text: 'hello', at: new Date(T0).toISOString() }, 'UTC') },
+        {
+          role: 'user',
+          content: withSentNote({ text: 'hello', at: new Date(T0).toISOString() }, 'UTC', () => undefined),
+        },
       ],
       maxTokens: MAX_TOKENS,
       tools: r.scripted.tools.definitions,
@@ -918,7 +923,10 @@ describe('the twin answers the scripted text and calls the real loop', () => {
       { role: 'system', content: PROMPT },
       { role: 'user', content: 'hello' },
       { role: 'assistant', content: PLAIN },
-      { role: 'user', content: withSentNote({ text: 'and again', at: new Date(T0).toISOString() }, 'UTC') },
+      {
+        role: 'user',
+        content: withSentNote({ text: 'and again', at: new Date(T0).toISOString() }, 'UTC', () => undefined),
+      },
     ]);
     expect(lastReply(r).parts).toEqual([{ kind: 'text', text: PLAIN }]);
     expect(rows(r)).toHaveLength(ROWS_OF_TWO_PROMPTS);

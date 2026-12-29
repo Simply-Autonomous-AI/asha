@@ -110,6 +110,18 @@ async function bindFirst(w: Awaited<ReturnType<typeof world>>): Promise<void> {
   );
 }
 
+/** What a login that binds sends the cloud: bind/start with its four fields, then one poll for the device code. */
+function expectBindCalls(w: Awaited<ReturnType<typeof world>>): void {
+  expect(w.fake.calls.map((call) => [call.route, call.cloud, call.body])).toEqual([
+    [
+      'start',
+      'https://api.simplyautonomous.ai',
+      { name: 'lab-mac', platform: 'linux x64', publicKey: expect.any(String) as unknown, version: '0.2.7' },
+    ],
+    ['poll', 'https://api.simplyautonomous.ai', { deviceCode: STARTED.deviceCode }],
+  ]);
+}
+
 describe("--login's telemetry agreement (R27, A11)", () => {
   // The lines are pinned to the agreement number they are text of (host-facts R10, A8) in cloud-channel-settings.test.ts.
   it('holds the lines the tests below look for', () => {
@@ -134,6 +146,7 @@ describe("--login's telemetry agreement (R27, A11)", () => {
         return bindStart(...args);
       };
       await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+      expectBindCalls(w);
       const text = w.text();
       expect(text.split(HARDWARE_NOTICE)).toHaveLength(2);
       expect(before).toEqual([
@@ -163,6 +176,7 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true } });
     w.fake.polls.push({ kind: 'ok', value: BOUND });
     await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    expectBindCalls(w);
     const text = w.text();
     expect(text.indexOf(LINES)).toBeGreaterThan(-1);
     expect(text.indexOf(LINES)).toBeLessThan(text.indexOf(STARTED.userCode));
@@ -189,6 +203,7 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true } });
     w.fake.polls.push({ kind: 'ok', value: BOUND });
     await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(0);
+    expectBindCalls(w);
     expect(w.text()).toContain(`${QUESTION}\nTelemetry is off for this server.\n`);
     await expect(w.store.readBinding()).resolves.toMatchObject({ hostId: HOST_ID });
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -211,6 +226,7 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     w.fake.starts.push({ kind: 'ok', value: { ...STARTED, relay: true } });
     w.fake.polls.push({ kind: 'ok', value: BOUND });
     await expect(login(w.ctx, args, w.io)).resolves.toBe(0);
+    expectBindCalls(w);
     expect(w.text()).not.toContain(QUESTION);
     expect(w.text()).toContain(`Bound to testuser2.\nTelemetry is ${telemetry ? 'on' : 'off'} for this server.\n`);
     await expect(w.relay.settings(HOST_ID)).resolves.toEqual({
@@ -230,6 +246,7 @@ describe("--login's telemetry agreement (R27, A11)", () => {
     const w = await world({ typed: [''] });
     w.fake.polls.push({ kind: 'ok', value: BOUND });
     await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
+    expectBindCalls(w);
     expect(w.text()).not.toMatch(/telemetry/i);
     expect(w.text()).toContain('Bound to testuser2.\n');
     await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: null });
@@ -334,7 +351,9 @@ describe('--cloud live and telemetry (R21, R27)', () => {
   it.each([[['live']], [['live', 'maybe']], [['telemetry', 'on', 'now']], [['ring']]])('refuses %j', async (args) => {
     const w = await world();
     await expect(cloud(w.ctx, args, w.io)).resolves.toBe(2);
-    expect(w.err.join('')).toBe('--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off\n');
+    expect(w.err.join('')).toBe(
+      '--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off, hardware on [agree]|off\n',
+    );
   });
 });
 
@@ -434,6 +453,7 @@ describe("--cloud status's relay lines (R21, R27, R49)", () => {
         'live:           on',
         'telemetry:      off (asha --cloud telemetry on turns it on)',
         'sharing:        off (asha --cloud sharing on turns it on)',
+        'hardware:       off (asha --cloud hardware on turns it on)',
         'relay:          not reported by the daemon yet',
         '',
       ].join('\n'),
@@ -458,6 +478,7 @@ describe("--cloud status's relay lines (R21, R27, R49)", () => {
         'live:           on',
         'telemetry:      on',
         'sharing:        off (asha --cloud sharing on turns it on)',
+        'hardware:       off (asha --cloud hardware on turns it on)',
         'relay:          in session',
         'open sessions:  2',
         'doorbell:       subscribed 2026-11-28T11:59:00.000Z',

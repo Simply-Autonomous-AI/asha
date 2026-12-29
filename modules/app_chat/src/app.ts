@@ -45,7 +45,14 @@ import type {
 import { openAgreementDialog } from './agreement.js';
 import { readCard, readingCard, searchCard } from './cards.js';
 import { createChatClient } from './client.js';
-import { createComposer, createSender, newMessageKey, type Composer, type SendResult } from './composer.js';
+import {
+  createComposer,
+  createSender,
+  newMessageKey,
+  withTimeZone,
+  type Composer,
+  type SendResult,
+} from './composer.js';
 import { openDeleteDialog } from './delete-dialog.js';
 import { createChatsButton, createDrawer } from './drawer.js';
 import { el } from './dom.js';
@@ -345,7 +352,7 @@ export const mountChat =
           keyOf.set(JSON.stringify([thread, text]), key);
           state.sending({ chat: thread, key, text, ...(made.has(thread) ? { fresh: true as const } : {}) });
         }
-        const answer = host.say(text, attached, options);
+        const answer = host.say(text, attached, withTimeZone(host, options));
         if (key !== undefined) {
           const answered = (): void => {
             inFlight.delete(key);

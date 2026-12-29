@@ -176,24 +176,35 @@ function scriptOf(plan: { readonly content?: string; readonly calls?: readonly S
 const receivedAt = new WeakMap<ModelRequest, number>();
 /** The zone the daemon gives an agent (src/daemon/agents/time-zone.ts), computed as the daemon computes it: the note names it. */
 export const AGENT_ZONE = containerTimeZone(hostResolvedTimeZone()).zone;
+/**
+ * The zone a test's browser sends with a message (chat-vera R3: the page sends `Intl`'s zone, and a test browser has the
+ * host's): a message sent from the page carries it, and the note is then said in it, as the person's.
+ */
+export const PAGE_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone;
 const MINUTE_MS = 60_000;
 /** How many minutes before its request a message may have been sent: a start that holds it, a slow page. */
 const NOTE_WINDOW_MINUTES = 15;
 
 /**
  * The person's words in `content`, their newest turn as the loop sent it at `came` (ms): the loop puts a note after them
- * (images/chat/src/answer.ts, `sentNote`: when they were sent, by the server's clock, in its zone), so the note is held to be
- * exactly the one `sentNote` writes in the agents' zone for a minute of the window before `came`, and is taken off; a turn
- * without it, or with any other words, throws.
+ * (images/chat/src/answer.ts, `sentNote`: when they were sent, by the server's clock in its zone, or in the person's zone when
+ * the message carries one), so the note is held to be exactly the one `sentNote` writes in the agents' zone, or in the
+ * browser's as the person's (`PAGE_ZONE`), for a minute of the window before `came`, and is taken off; a turn without it, or
+ * with any other words, throws.
  */
 export function withoutSentNote(content: string, came: number): string {
   const minute = Math.floor(came / MINUTE_MS) * MINUTE_MS;
   for (let back = 0; back <= NOTE_WINDOW_MINUTES; back += 1) {
-    const note = `\n\n${sentNote(new Date(minute - back * MINUTE_MS), AGENT_ZONE)}`;
-    if (content.endsWith(note)) return content.slice(0, content.length - note.length);
+    const at = new Date(minute - back * MINUTE_MS);
+    // The server's note when the message carries no zone; the person's, in the browser's zone, when the page sent one.
+    for (const written of [sentNote(at, AGENT_ZONE), sentNote(at, AGENT_ZONE, PAGE_ZONE)]) {
+      const note = `\n\n${written}`;
+      if (content.endsWith(note)) return content.slice(0, content.length - note.length);
+    }
   }
   throw new Error(
-    `the person's newest turn does not end with the loop's note of when it was sent (${AGENT_ZONE}, within ` +
+    `the person's newest turn does not end with the loop's note of when it was sent (${AGENT_ZONE}, or the person's ` +
+      `${PAGE_ZONE}, within ` +
       `${String(NOTE_WINDOW_MINUTES)} minutes before the request): ${JSON.stringify(content.slice(-160))}`,
   );
 }
@@ -1204,7 +1215,14 @@ export class ChatWorld {
   /** A prompt sent as the page's `say` sends it: the conversation's stream. */
   async say(
     key: AppKey,
-    options: { readonly message: string; readonly key: string; readonly thread?: string; readonly start?: true },
+    options: {
+      readonly message: string;
+      readonly key: string;
+      readonly thread?: string;
+      readonly start?: true;
+      /** Sent as given, whatever it is: a case of the daemon's check sends what no page would (chat-vera R3). */
+      readonly timeZone?: unknown;
+    },
   ): Promise<Frames> {
     const abort = new AbortController();
     const response = await fetch(`${this.base}/v1/conversations`, {
@@ -1217,6 +1235,7 @@ export class ChatWorld {
         key: options.key,
         ...(options.thread === undefined ? {} : { thread: options.thread }),
         ...(options.start === undefined ? {} : { start: true }),
+        ...(options.timeZone === undefined ? {} : { timeZone: options.timeZone }),
       }),
       signal: abort.signal,
     });

@@ -7,7 +7,7 @@
 // application's team has members on its channel, online or suspended for a restart; and `memberHandles`, which handles
 // of an application's API member are members of that channel, online or suspended, and none once they have left (R35);
 // and the server test harness's own API registry, which reads the harness's own channels with those two (chat step 8). The
-// local host's contract is 1.6 with eight capabilities (step 9; "Capabilities"), and the relay's answer about Image Generation is byte for
+// local host's contract is 1.7 with eight capabilities (step 9; "Capabilities"), and the relay's answer about Image Generation is byte for
 // byte what it was at 1.4 but for the contract's minor, with no `api.call`.
 
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -144,7 +144,7 @@ describe('GET /v1/apps (R58, A43)', () => {
     const response = await h.request('/v1/apps');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      contract: { major: 1, minor: 6 },
+      contract: { major: 1, minor: 7 },
       capabilities: [
         'api.call',
         'channels.say',
@@ -220,7 +220,7 @@ describe('what the relay says of an application (chat step 9)', () => {
 
   it('is, for Image Generation, byte for byte what it was at 1.4 but for the contract’s minor, and states no api.call', async () => {
     const now = await stated();
-    expect(now).toBe(RELAY_ANSWER_AT_1_4.replace('"minor":4', '"minor":6'));
+    expect(now).toBe(RELAY_ANSWER_AT_1_4.replace('"minor":4', '"minor":7'));
     expect(now).not.toContain('api.call');
     expect(now).not.toContain('thread');
     expect(now).not.toContain('"text"');

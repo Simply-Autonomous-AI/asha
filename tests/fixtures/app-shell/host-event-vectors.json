@@ -4850,7 +4850,7 @@
       "finds": "the host's own properties that every page reads: the contract it speaks and the user it acts for (the file's `user`: the local host knows it from its address, the website's from the answer to its opening read and from nowhere else, R144: a run read later, which says no user, leaves it as it was).",
       "source": "no daemon line; the contract of src/app-kit/contract.ts and the file's user.",
       "steps": [
-        {"expect": {"host": "contract", "is": {"major": 1, "minor": 6}}},
+        {"expect": {"host": "contract", "is": {"major": 1, "minor": 7}}},
         {"expect": {"host": "user", "is": "alice"}},
         {"expect": {"requests": []}},
         {"call": "run", "as": "r"},

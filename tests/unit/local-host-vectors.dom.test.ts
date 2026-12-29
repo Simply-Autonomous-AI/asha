@@ -222,6 +222,7 @@ class Session {
       app: file.app,
       user: file.user,
       capabilities: CAPABILITIES,
+      serverMinor: 7,
       objectUrl: () => 'blob:none',
       saveBlob: () => undefined,
       setTimeout: (handler, ms) => this.timers.push(new Timer(ms, handler)) - 1,

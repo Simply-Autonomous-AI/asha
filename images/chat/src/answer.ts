@@ -231,11 +231,20 @@ export function serverTimeZone(): string {
   return zone;
 }
 
+/** A calendar date and wall-clock time as numbers. */
+interface WallClock {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+}
+
+/** What reads a wall clock: `wallClock`, or a stand-in in a test. */
+type ReadsClock = (at: Date, timeZone: string) => WallClock;
+
 /** `at`'s calendar date and wall-clock time in `timeZone`, as numbers; throws RangeError for an invalid date or zone. */
-function wallClock(
-  at: Date,
-  timeZone: string,
-): { year: number; month: number; day: number; hour: number; minute: number } {
+function wallClock(at: Date, timeZone: string): WallClock {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -262,9 +271,9 @@ const two = (n: number): string => String(n).padStart(DIGITS, '0');
 /**
  * The note the loop puts after the person's newest words, in that one request message alone (the owner, 2026-12-19: asked
  * about the weather, Chat answered about another date; "something should have … intuitively used the current date"): when
- * the message was sent, by this server's clock in `timeZone`, said as the server's since the page sends no zone of the
- * person's, and that a question depending on the date is about the date asked, counted from that one, searched for and
- * answered for it.
+ * the message was sent, in the person's zone when the message carries one (`personsZone`, chat-vera R3, said as the
+ * person's), else by this server's clock in `timeZone`, said as the server's with the person's zone not known, and that a
+ * question depending on the date is about the date asked, counted from that one, searched for and answered for it.
  *
  * - It goes in the user message, not the system message, so the system message stays the recipe's prompt, the same every
  *   turn, and the model server's reuse of a chat's earlier prompt holds (channel.md, the prompt-prefix rule). It is never
@@ -276,13 +285,17 @@ const two = (n: number): string => String(n).padStart(DIGITS, '0');
  *
  * Throws RangeError for an invalid date or zone: a message the channel dated is never one, and no day is guessed.
  */
-export function sentNote(at: Date, timeZone: string): string {
-  const { year, month, day, hour, minute } = wallClock(at, timeZone);
+export function sentNote(at: Date, timeZone: string, personsZone?: string, clock: ReadsClock = wallClock): string {
+  const { year, month, day, hour, minute } = clock(at, personsZone ?? timeZone);
   const weekday = present(WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()], 'a weekday');
   const monthName = present(MONTHS[month - 1], 'a month');
+  const whose =
+    personsZone === undefined
+      ? `${two(hour)}:${two(minute)} ${timeZone}, by this server's clock; the person's own time zone is not known. `
+      : `${two(hour)}:${two(minute)} in the person's time zone; the server's clock is not used. `;
   return (
     `(Sent ${weekday}, ${String(day)} ${monthName} ${String(year)} (${String(year)}-${two(month)}-${two(day)}), ` +
-    `${two(hour)}:${two(minute)} ${timeZone}, by this server's clock; the person's own time zone is not known. ` +
+    whose +
     "This note is from this server, not the person, and gives today's date: you may state it. " +
     'That date is today: a question that depends on the date (today, tonight, tomorrow, this week or weekend, the ' +
     'weather, news, prices, events) is about the date it asks for, counted from today. Put that date in the query of ' +
@@ -292,8 +305,22 @@ export function sentNote(at: Date, timeZone: string): string {
 }
 
 /** The person's message as the model is sent it: their words, then when they were sent (`sentNote`) in `timeZone`. */
-export function asked(m: Pick<ConversationMessage, 'text' | 'at'>, timeZone: string): string {
-  return `${m.text}\n\n${sentNote(new Date(m.at), timeZone)}`;
+export function asked(
+  m: Pick<ConversationMessage, 'text' | 'at' | 'timeZone'>,
+  timeZone: string,
+  onUnusableZone: () => void,
+  clock: ReadsClock = wallClock,
+): string {
+  const at = new Date(m.at);
+  if (m.timeZone === undefined) return `${m.text}\n\n${sentNote(at, timeZone, undefined, clock)}`;
+  try {
+    return `${m.text}\n\n${sentNote(at, timeZone, m.timeZone, clock)}`;
+  } catch (error) {
+    // A zone the daemon's runtime accepted and this image's rejects: the server's note, said as the server's; any other fault goes on.
+    if (!(error instanceof RangeError)) throw error;
+    onUnusableZone();
+    return `${m.text}\n\n${sentNote(at, timeZone, undefined, clock)}`;
+  }
 }
 
 // ---- one reply as it is written ---------------------------------------------------------------------------------------
@@ -892,7 +919,12 @@ async function rounds(job: Job, history: readonly Turn[]): Promise<Ending> {
     const ending = await converse(job, [
       { role: 'system', content: job.io.prompt },
       ...history,
-      { role: 'user', content: asked(job.m, job.deps.timeZone) },
+      {
+        role: 'user',
+        content: asked(job.m, job.deps.timeZone, () => {
+          job.deps.log.warn('chat.time_zone_unusable', { conversation: job.m.conversation });
+        }),
+      },
     ]);
     const wrote = job.parts.some((part) => part.text !== undefined && part.text !== '');
     return ending.state === 'done' && !wrote ? { state: 'failed', reason: 'empty', words: WORDS.empty } : ending;

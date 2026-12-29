@@ -121,7 +121,7 @@ const OFFER: AgreementOffer = {
   digest: 'd',
 };
 
-function host(capabilities: LocalHostProps['capabilities'] = CAPABILITIES) {
+function host(capabilities: LocalHostProps['capabilities'] = CAPABILITIES, serverMinor: number = CONTRACT.minor) {
   const client = new FakeDaemonClient();
   const timers: { handler: () => void; ms: number; ran?: boolean }[] = [];
   /** The timers the host let go before they ran, as the page's own `clearTimeout` is told them: each timer's number. */
@@ -133,6 +133,7 @@ function host(capabilities: LocalHostProps['capabilities'] = CAPABILITIES) {
     app: 'image-generation',
     user: 'user-1',
     capabilities,
+    serverMinor,
     objectUrl,
     saveBlob,
     setTimeout: (handler, ms) => timers.push({ handler, ms }),
@@ -171,7 +172,7 @@ describe('LocalHost (contract 1.0)', () => {
       place: local.place,
       user: local.user,
       capabilities: local.capabilities,
-    }).toEqual({ contract: { major: 1, minor: 6 }, place: 'local', user: 'user-1', capabilities: ['channels.watch'] });
+    }).toEqual({ contract: { major: 1, minor: 7 }, place: 'local', user: 'user-1', capabilities: ['channels.watch'] });
   });
 
   it('run() reads GET /v1/apps/run and gives its RunState', async () => {
@@ -425,6 +426,64 @@ describe('LocalHost (contract 1.0)', () => {
       expect(longest).toHaveLength(64);
       expect(await local.say('a blue mug', undefined, { thread: longest, key: longest })).toEqual({ ok: true });
       expect(bodyOf(client)).toEqual([{ ...BASE, thread: longest, key: longest }]);
+    });
+
+    // chat-vera R3, A3 (contract 1.7): the person's zone goes in the body, as given, only to a server that speaks 1.7.
+    describe('timeZone (contract 1.7)', () => {
+      const withZone = (minor: number) => {
+        const t = host(CAPABILITIES, minor);
+        t.client.answers.set(RUN_PATH, { body: { run: RUN, history: [] } });
+        t.client.streams.push(streamOf([{ type: 'posted', message: {}, working: [] }]));
+        return t;
+      };
+
+      it('puts timeZone in the body of a server of contract 1.7, passed on as given', async () => {
+        const { client, local } = withZone(7);
+        expect(local.contract).toEqual({ major: 1, minor: 7 });
+        expect(await local.say('a blue mug', undefined, { timeZone: 'America/Chicago' })).toEqual({ ok: true });
+        expect(bodyOf(client)).toEqual([{ ...BASE, timeZone: 'America/Chicago' }]);
+      });
+
+      it('puts none in the body of a server of contract 1.6, and states 1.6 as its own contract', async () => {
+        const { client, local } = withZone(6);
+        expect(local.contract).toEqual({ major: 1, minor: 6 });
+        expect(await local.say('a blue mug', undefined, { timeZone: 'America/Chicago' })).toEqual({ ok: true });
+        expect(bodyOf(client)).toEqual([BASE]);
+      });
+
+      it('leaves out a zone of 65 characters and one that is no string, and the send goes on', async () => {
+        const longest = `A/${'b'.repeat(62)}`;
+        const over = `A/${'b'.repeat(63)}`;
+        expect([longest.length, over.length]).toEqual([64, 65]);
+        const kept = withZone(7);
+        expect(await kept.local.say('a blue mug', undefined, { timeZone: longest })).toEqual({ ok: true });
+        expect(bodyOf(kept.client)).toEqual([{ ...BASE, timeZone: longest }]);
+        for (const value of [over, 7, null, {}]) {
+          const { client, local } = withZone(7);
+          expect(await local.say('a blue mug', undefined, { timeZone: value as unknown as string })).toEqual({
+            ok: true,
+          });
+          expect(bodyOf(client)).toEqual([BASE]);
+        }
+      });
+
+      it('sends it beside a prompt that starts the team, too', async () => {
+        const { client, local } = host(CAPABILITIES, 7);
+        client.streams.push(streamOf([{ type: 'posted', message: {}, working: [] }]));
+        expect(
+          await local.say('a blue mug', undefined, { start: true, key: 'send-7', timeZone: 'Asia/Tokyo' }),
+        ).toEqual({ ok: true });
+        expect(bodyOf(client)).toEqual([
+          {
+            channel: 'app-image-generation',
+            user: 'user-1',
+            message: 'a blue mug',
+            key: 'send-7',
+            start: true,
+            timeZone: 'Asia/Tokyo',
+          },
+        ]);
+      });
     });
 
     it("gives the daemon's 409 key_reused as a refusal by its words, naming neither the key nor the text", async () => {
@@ -2314,6 +2373,7 @@ describe('LocalHost.say with start: true, sent again with its key after its stre
         app: 'image-generation',
         user: 'user-1',
         capabilities: CAPABILITIES,
+        serverMinor: CONTRACT.minor,
         objectUrl: () => 'blob:shown',
         saveBlob: () => undefined,
         setTimeout: (handler, ms) => setTimeout(handler, ms),

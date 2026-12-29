@@ -69,7 +69,7 @@ const MODE_ON = "Channels are on for this server: its account's browser can read
 const MODE_WATCH = "Channels are watch-only for this server: its account's browser can read them, not write to them.";
 const OFFERED = { kind: 'ok', value: { ...STARTED, relay: true, channels: true } } as const;
 const CLOUD_USAGE =
-  '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>\n';
+  '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>, hardware on [agree]|off\n';
 /** The question raising the mode asks at a terminal (the security review of 2026-11-30, M1). */
 const RAISE_ON =
   "This server is bound to testuser2. If this is your own account, press Enter to let its browser read and write this server's channels; Ctrl-C changes nothing.";
@@ -135,6 +135,10 @@ interface AgreedCall {
   readonly offer: AgreementOffer;
   readonly how: AgreementHow;
 }
+
+// The texts the 0.2.16 line reads, as numbers of their own: a stored 5 is read, a stored 6 is not.
+const TEXT_5 = 5;
+const TEXT_6 = 6;
 
 async function world(options: WorldOptions = {}) {
   const home = await mkdtemp(join(tmpdir(), 'asha-cloud-channels-cli-'));
@@ -275,6 +279,8 @@ async function bindFirst(w: World): Promise<void> {
     newHostKey().privateKey,
     'host.token.value',
   );
+  // A binding made by `--login` has the notice stored with it (host-facts R8): hardware on, as the tests below expect.
+  await w.hostFacts.write({ hostId: HOST_ID, notice: 1, usageText: null });
 }
 
 describe("--login's agreement where bind/start offers channels (R1)", () => {
@@ -486,6 +492,22 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
     await expect(w.channels.settings(HOST_ID, 'nobody')).resolves.toMatchObject({ user: 'bob' });
   });
 
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): reading a 5 changes what is read, never what is stored.
+  it('stores the number 4 at a login, in channels.json and in host-facts.json, though a stored 5 is read', async () => {
+    const w = await world({ typed: [''] });
+    w.fake.starts.push(OFFERED);
+    w.fake.polls.push({ kind: 'ok', value: BOUND });
+    await expect(login(w.ctx, ['no-browser', 'agree'], w.io)).resolves.toBe(0);
+    const channels = JSON.parse(await readFile(join(w.paths.cloudDir, 'channels.json'), 'utf8')) as {
+      agreement: { number: number };
+    };
+    const facts = JSON.parse(await readFile(join(w.paths.cloudDir, 'host-facts.json'), 'utf8')) as {
+      usageText: number;
+    };
+    const stored = [channels.agreement.number, facts.usageText];
+    expect(stored).toEqual([4, 4]);
+  });
+
   it("refuses a user=<id> of another account's form before anything is started", async () => {
     const w = await world();
     await expect(login(w.ctx, [`user=${OTHER}`], w.io)).resolves.toBe(2);
@@ -682,7 +704,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
   it.each([
     ['text 1, the earlier one', 1],
     ['text 2, before CPU use and GPU use were named', 2],
-    ['a later number', AGREEMENT_NUMBER + 1],
+    ['a later number', TEXT_6],
   ])('asked for on where it is stored under %s, asks for the current text again (R36)', async (_name, number) => {
     const w = await world({ typed: ['', ''] });
     await bindFirst(w);
@@ -1006,6 +1028,51 @@ describe("--cloud status's channel lines (R36)", () => {
       ].join('\n'),
     );
   });
+
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): a server that went back from 0.2.17 holds a stored 5.
+  it.each([
+    [TEXT_5, "on: this account's browser can read and write them", `text ${String(TEXT_5)}, at the terminal`],
+    [
+      TEXT_6,
+      `off until agreed: on is stored without the current agreement (asha --cloud channels on shows it)`,
+      `text ${String(TEXT_6)}, at the terminal; not the current text ${String(AGREEMENT_NUMBER)}, so channels stay off`,
+    ],
+  ])('says a stored %s by its own number, older only when it is refused', async (number, mode, words) => {
+    const w = await world();
+    await bindFirst(w);
+    await w.channels.write({
+      hostId: HOST_ID,
+      mode: 'on',
+      agreement: { number: storedAgreement(number), at: '2026-12-20T10:00:00.000Z', how: 'terminal' },
+      user: 'bob',
+    });
+    await expect(cloud(w.ctx, ['status'], w.io)).resolves.toBe(0);
+    expect(w.text()).toContain(
+      [`channels:       ${mode}`, `agreement:      2026-12-20T10:00:00.000Z, ${words}`, 'website user:   bob', ''].join(
+        '\n',
+      ),
+    );
+  });
+
+  it('keeps asking nothing under a stored 5 for channels on, which stays stored as 5', async () => {
+    const w = await world({ typed: ['unread'] });
+    await bindFirst(w);
+    const held = {
+      number: storedAgreement(TEXT_5),
+      at: '2026-12-20T10:00:00.000Z',
+      how: 'terminal',
+    } as const;
+    const record = { hostId: HOST_ID, mode: 'on', agreement: held, user: 'olga' } as const;
+    await w.channels.write(record);
+    await expect(cloud(w.ctx, ['channels', 'on'], w.io)).resolves.toBe(EXIT.ok);
+    expect({ out: w.text(), err: w.errors(), minted: w.minted, typedLeft: w.typedLeft() }).toEqual({
+      out: '✓ channels already on\n',
+      err: '',
+      minted: [],
+      typedLeft: 1,
+    });
+    await expect(w.channels.stored(HOST_ID)).resolves.toEqual(record);
+  });
 });
 
 // Cloud Connect 4's command line (the web plan cloud-connect-artifacts, "When file storage is on"; R2, R3; A2's
@@ -1166,7 +1233,7 @@ describe('--cloud artifacts on|off (files plan R3)', () => {
     await bindFirst(w);
     await expect(cloud(w.ctx, ['artifacts', 'maybe'], w.io)).resolves.toBe(2);
     expect(w.errors()).toBe(
-      '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off\n',
+      '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, hardware on [agree]|off\n',
     );
   });
 });
@@ -1403,8 +1470,43 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
   ].join('\n');
   const INFERENCE_LEFT =
     'Remote inference is left off, since it needs its models named: asha --cloud all on models=<id>[,<id>…] turns it on too.\n';
+  /** FM-E01-S01-T01: `hardware on`'s lines, each printed by its own command's function. */
+  const HARDWARE_ASK = [
+    HARDWARE_NOTICE,
+    'Press Enter to let this server tell your account these details, or type no and press Enter to leave them off.',
+  ];
+  const HARDWARE_ON = [
+    'Hardware is on for this server: its model, chip, CPU and GPU core counts, total memory, disk size and macOS version go to your account at each check-in. The daemon reads this at each check-in, so it needs no restart.',
+    'Next check-in: when the daemon next starts.',
+  ];
+  const HARDWARE_OFF = [
+    'Hardware is off for this server: no check-in carries its details. The website stops showing the details at the next check-in. The daemon reads this at each check-in, so it needs no restart.',
+    'Next check-in: when the daemon next starts.',
+  ];
+  /** What each `all on` that reaches the channel and file steps asks the mint: once each, signed with no offset. */
+  const MINTED = [0, 1].map(() => ({
+    cloud: 'https://api-beta.simplyautonomous.ai',
+    hostId: HOST_ID,
+    hostToken: 'host.token.value',
+    offsetMs: 0,
+  }));
+  /** `all on` at a terminal from live to apps, where every agreement is taken by Enter. */
+  const TO_APPS = (): string[] => [
+    'Live is on for this server.',
+    agreementText('olga'),
+    RAISE_ON,
+    MODE_ON,
+    'Telemetry is on for this server.',
+    filesAgreementText(),
+    'File storage is on for this server: files its agents return in relayed conversations are copied to the website for 7 days.',
+    APPS_ON,
+  ];
+  const STILL_OFF = (names: string): string =>
+    `Still off: ${names}. Each has its own command; asha --cloud status shows them.\n`;
+  const NO_TERMINAL_HARDWARE =
+    'Hardware stays off: the notice above cannot be agreed to without a terminal. To agree without one: asha --cloud hardware on agree\n';
   const USAGE =
-    '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, apps on|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n';
+    '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, apps on|off, hardware on [agree]|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n';
 
   /** A bound home with live on and everything else as a binding that agreed to nothing leaves it. */
   async function boundOff(options: WorldOptions = {}): Promise<World> {
@@ -1438,6 +1540,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
         filesAgreementText(),
         'File storage is on for this server: files its agents return in relayed conversations are copied to the website for 7 days.',
         APPS_ON,
+        '✓ hardware already on',
         `${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`,
       ].join('\n'),
     );
@@ -1468,7 +1571,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     const before = await stored(w);
     await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
     expect(w.text()).toBe(
-      `✓ live already on\n✓ channels already on\n✓ telemetry already on\n✓ file storage already on\n${APPS_ON}\n✓ sharing already on\n\n${SHARING_STATEMENTS.join('\n\n')}\n${EVERY_ON}`,
+      `✓ live already on\n✓ channels already on\n✓ telemetry already on\n✓ file storage already on\n${APPS_ON}\n✓ hardware already on\n✓ sharing already on\n\n${SHARING_STATEMENTS.join('\n\n')}\n${EVERY_ON}`,
     );
     expect({ typedLeft: w.typedLeft(), minted: w.minted, err: w.errors() }).toEqual({
       typedLeft: 1,
@@ -1503,6 +1606,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
       [
         'Live is on for this server.',
         APPS_ON,
+        '✓ hardware already on',
         `${SHARING_ON}${INFERENCE_LEFT}Still off: channels, telemetry, file storage. Each has its own command; asha --cloud status shows them.\n`,
       ].join('\n'),
     );
@@ -1518,6 +1622,44 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
       artifacts: undefined,
       apps: { hostId: HOST_ID, on: true },
       inference: undefined,
+    });
+  });
+
+  // FM-E02-S01-T02 (R1, A10): telemetryOn reads the stored number through agreementAccepted, so 0.2.16 counts a 5 as agreed.
+  it('on, under a stored text 5 for channels: telemetry turns on with no text shown, no mint and no line read', async () => {
+    const w = await boundOff({ typed: ['unread'], files: false });
+    const held = { number: storedAgreement(TEXT_5), at: '2026-12-20T10:00:00.000Z', how: 'terminal' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: held, user: 'olga' });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.errors()).toBe('');
+    expect(w.text()).toContain('Telemetry is on for this server.');
+    expect(w.text()).not.toContain(agreementText('olga'));
+    expect({ minted: w.minted, typedLeft: w.typedLeft() }).toEqual({ minted: [], typedLeft: 1 });
+    await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ telemetry: true });
+    await expect(w.channels.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      mode: 'on',
+      agreement: held,
+      user: 'olga',
+    });
+  });
+
+  it('on, under a stored text 6 for channels: the text is asked for again, and where the stage refuses telemetry stays off, exit 1', async () => {
+    const w = await boundOff({ typed: ['unread'], files: false });
+    const held = { number: storedAgreement(TEXT_6), at: '2026-12-20T10:00:00.000Z', how: 'terminal' } as const;
+    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: held, user: 'olga' });
+    w.mint.push({ kind: 'ok', grant: grant(false) }, { kind: 'ok', grant: grant(false) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.failed);
+    expect(w.errors()).toContain(
+      '✗ telemetry is not turned on: the text that names it, the channels agreement, is not agreed to\n',
+    );
+    expect(w.minted.length).toBeGreaterThan(0);
+    await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ telemetry: false });
+    await expect(w.channels.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      mode: 'on',
+      agreement: held,
+      user: 'olga',
     });
   });
 
@@ -1556,8 +1698,9 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     });
   });
 
-  it('off: all seven stored off, nothing asked, no mint asked', async () => {
+  it('off: all eight stored off, hardware by its own command with the usage text kept, nothing asked, no mint asked', async () => {
     const w = await boundOff({ typed: ['unread'] });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: 1, usageText: storedAgreement(AGREEMENT_NUMBER) });
     await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: true });
     const agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
@@ -1566,6 +1709,18 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     await w.inference.write({ hostId: HOST_ID, on: true, models: ['m'], max: 1 });
     await expect(cloud(w.ctx, ['all', 'off'], w.io)).resolves.toBe(EXIT.ok);
     expect(w.text().endsWith('✓ Every Cloud Connect feature is off for this server.\n')).toBe(true);
+    // FM-E01-S01-T01: hardware is turned off between sharing and apps, the reverse of `all on`'s order.
+    const at = (text: string): number => w.text().indexOf(text);
+    expect(at('Sharing is off for this server.')).toBeLessThan(at(HARDWARE_OFF[0] ?? ''));
+    expect(at(HARDWARE_OFF[0] ?? '')).toBeLessThan(
+      at('Applications you open in the website can no longer start teams'),
+    );
+    expect(w.text()).toContain(`${HARDWARE_OFF.join('\n')}\n`);
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      notice: null,
+      usageText: storedAgreement(AGREEMENT_NUMBER),
+    });
     expect({ typedLeft: w.typedLeft(), minted: w.minted, err: w.errors() }).toEqual({
       typedLeft: 1,
       minted: [],
@@ -1578,6 +1733,128 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
       apps: { hostId: HOST_ID, on: false },
       inference: { hostId: HOST_ID, on: false, models: [], max: 0 },
     });
+  });
+
+  it('on, with hardware not agreed, at a terminal: its notice after apps and before sharing, Enter agrees, the usage text is kept', async () => {
+    const w = await boundOff({ typed: ['', '', '', ''] });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(AGREEMENT_NUMBER) });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      [
+        'Live is on for this server.',
+        agreementText('olga'),
+        RAISE_ON,
+        MODE_ON,
+        'Telemetry is on for this server.',
+        filesAgreementText(),
+        'File storage is on for this server: files its agents return in relayed conversations are copied to the website for 7 days.',
+        APPS_ON,
+        ...HARDWARE_ASK,
+        ...HARDWARE_ON,
+        `${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`,
+      ].join('\n'),
+    );
+    expect({ err: w.errors(), typedLeft: w.typedLeft(), minted: w.minted }).toEqual({
+      err: '',
+      typedLeft: 0,
+      minted: MINTED,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({
+      hostId: HOST_ID,
+      notice: 1,
+      usageText: storedAgreement(AGREEMENT_NUMBER),
+    });
+  });
+
+  it('on, off a terminal with agree=<the bound account>: the notice is shown once and agreed by the word, nothing asked', async () => {
+    const w = await boundOff({ terminal: false });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on', 'agree=testuser2'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      [
+        'Live is on for this server.',
+        agreementText('olga'),
+        MODE_ON,
+        'Telemetry is on for this server.',
+        filesAgreementText(),
+        'File storage is on for this server: files its agents return in relayed conversations are copied to the website for 7 days.',
+        APPS_ON,
+        HARDWARE_NOTICE,
+        ...HARDWARE_ON,
+        `${SHARING_ON}${INFERENCE_LEFT}${EVERY_ON}`,
+      ].join('\n'),
+    );
+    expect({ err: w.errors(), typedLeft: w.typedLeft(), minted: w.minted }).toEqual({
+      err: '',
+      typedLeft: 0,
+      minted: MINTED,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: 1, usageText: null });
+  });
+
+  it('on, with hardware not agreed, off a terminal without agree: the notice is shown, nothing is written, hardware is among those still off, exit 2', async () => {
+    const w = await boundOff({ terminal: false });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    const before = await readFile(join(w.paths.cloudDir, 'host-facts.json'), 'utf8');
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.usage);
+    expect(w.text()).toBe(
+      [
+        'Live is on for this server.',
+        agreementText('olga'),
+        filesAgreementText(),
+        APPS_ON,
+        HARDWARE_NOTICE,
+        `${SHARING_ON}${INFERENCE_LEFT}${STILL_OFF('channels, telemetry, file storage, hardware')}`,
+      ].join('\n'),
+    );
+    expect({ err: w.errors(), typedLeft: w.typedLeft(), minted: w.minted }).toEqual({
+      err: `✗ telemetry is not turned on: the text that names it, the channels agreement, is not agreed to\n${NO_TERMINAL_HARDWARE}`,
+      typedLeft: 0,
+      minted: MINTED,
+    });
+    await expect(readFile(join(w.paths.cloudDir, 'host-facts.json'), 'utf8')).resolves.toBe(before);
+  });
+
+  it('on, interrupted at the hardware question: exit 130, sharing is not turned on and no last line is printed', async () => {
+    const w = await boundOff({ typed: ['', '', '', null] });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.interrupted);
+    expect(w.text()).toBe(
+      `${[...TO_APPS(), HARDWARE_ASK.join('\n')].join('\n')}\n\nHardware stays off: nothing is changed. To turn it on: asha --cloud hardware on\n`,
+    );
+    expect({ err: w.errors(), typedLeft: w.typedLeft(), minted: w.minted }).toEqual({
+      err: '',
+      typedLeft: 0,
+      minted: MINTED,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: null, usageText: null });
+    await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ sharing: false });
+  });
+
+  it('on, with hardware declined at its question: the others are on, hardware stays off, exit 1', async () => {
+    const w = await boundOff({ typed: ['', '', '', 'no'] });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    w.mint.push({ kind: 'ok', grant: grant(true, true) }, { kind: 'ok', grant: grant(true, true) });
+    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.failed);
+    expect(w.text()).toBe(
+      [
+        ...TO_APPS(),
+        ...HARDWARE_ASK,
+        'Not agreed, so nothing is changed: hardware stays off. To turn it on: asha --cloud hardware on',
+        `${SHARING_ON}${INFERENCE_LEFT}${STILL_OFF('hardware')}`,
+      ].join('\n'),
+    );
+    expect({ err: w.errors(), typedLeft: w.typedLeft(), minted: w.minted }).toEqual({
+      err: '',
+      typedLeft: 0,
+      minted: MINTED,
+    });
+    await expect(w.hostFacts.stored(HOST_ID)).resolves.toEqual({ hostId: HOST_ID, notice: null, usageText: null });
+    await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ live: true, telemetry: true, sharing: true });
   });
 
   it.each([
@@ -1728,6 +2005,14 @@ describe("--login's last question (cloud-connect-all R6 to R10)", () => {
     expect(w.text()).toBe(
       `${already}Off for this server: telemetry, channels, file storage. To turn them all on: asha --cloud all on\n`,
     );
+    // FM-E01-S01-T01: hardware is the sixth, named last, once its record says no.
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    w.out.length = 0;
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      `${already}Off for this server: telemetry, channels, file storage, hardware. To turn them all on: asha --cloud all on\n`,
+    );
+    await w.hostFacts.write({ hostId: HOST_ID, notice: 1, usageText: null });
     const agreement = { number: storedAgreement(AGREEMENT_NUMBER), at: AT, how: 'terminal' } as const;
     await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: true, sharing: false });
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement, user: 'olga' });
@@ -1735,6 +2020,29 @@ describe("--login's last question (cloud-connect-all R6 to R10)", () => {
     w.out.length = 0;
     await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
     expect(w.text()).toBe(already);
+  });
+
+  it('names hardware after apps in the line, where both are off, and apps without hardware where only apps is off (cloud-connect-all R10; FM-E01-S01-T02)', async () => {
+    const w = await world({ typed: ['unread'], files: true, every: true });
+    await bindFirst(w);
+    await w.relay.writeSettings({ hostId: HOST_ID, live: true, telemetry: false, sharing: false });
+    await w.hostFacts.write({ hostId: HOST_ID, notice: null, usageText: null });
+    const already = '✓ already bound to testuser2. To bind another account: asha --logout, then asha --login.\n';
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      `${already}Off for this server: telemetry, channels, file storage, apps, hardware. To turn them all on: asha --cloud all on\n`,
+    );
+    await w.hostFacts.write({ hostId: HOST_ID, notice: 1, usageText: null });
+    w.out.length = 0;
+    await expect(login(w.ctx, ['no-browser'], w.io)).resolves.toBe(EXIT.ok);
+    expect(w.text()).toBe(
+      `${already}Off for this server: telemetry, channels, file storage, apps. To turn them all on: asha --cloud all on\n`,
+    );
+    expect({ err: w.errors(), typedLeft: w.typedLeft(), minted: w.minted }).toEqual({
+      err: '',
+      typedLeft: 1,
+      minted: [],
+    });
   });
 
   it('counts channels off while the agreement stored with a mode of on is none, or one that no longer counts: the mode in force, not the stored one', async () => {

@@ -95,6 +95,7 @@ import {
   type OnlineAgent,
 } from './agents/index.js';
 import { StateSaveEnded, StateSaveFailed } from './agents/persisted.js';
+import { zoneProblem } from './agents/time-zone.js';
 import { ThreadEraseFailed } from './transcripts/index.js';
 import {
   CallRefused,
@@ -1935,6 +1936,7 @@ async function handleConversationsRoute(
     'thread',
     'key',
     'start',
+    'timeZone',
   ]);
   // An application key's own channel, and its own user, filled in when the body leaves it out (R2; ruling R12); it
   // brings nothing online. On an application with an API's channel the user is this Mac's account (R4, step 4).
@@ -1945,7 +1947,10 @@ async function handleConversationsRoute(
   // patterns-phase-3 R25: an answer to the ask a conversation waits on is channel, user, message and conversation only.
   const answers = optionalString(body, 'conversation');
   if (answers !== undefined) {
-    const extra = Object.keys(body).filter((k) => !['channel', 'user', 'message', 'conversation'].includes(k));
+    // `timeZone` is allowed with an answer and unused: a zone is never a reason to refuse a message (chat-vera R3).
+    const extra = Object.keys(body).filter(
+      (k) => !['channel', 'user', 'message', 'conversation', 'timeZone'].includes(k),
+    );
     const extraDetail = extra.length > 0 ? `: not ${extra.join(', ')}` : '';
     if (extra.length > 0 || named === undefined)
       throw new BadRequest(
@@ -1974,6 +1979,7 @@ async function handleConversationsRoute(
   const sendKey = optionalLabel(body, 'key');
   if (sendKey !== undefined && named === undefined) throw new BadRequest('key: a message with a key names its user');
   const start = startOf(body, channelName, sendKey);
+  const { zone: timeZone, dropped: droppedZone } = personsTimeZone(body['timeZone']);
   await conversationSent(props, res, channel, caller, body, named, {
     attachmentId: start === undefined ? undefined : optionalString(body, 'attachments'),
     start,
@@ -1986,7 +1992,28 @@ async function handleConversationsRoute(
     rungs,
     thread,
     sendKey,
+    timeZone,
+    droppedZone,
   });
+}
+
+/** Why a body's `timeZone` was dropped (`zoneProblem`'s reasons). */
+type ZoneDropped = NonNullable<ReturnType<typeof zoneProblem>>;
+
+/**
+ * A body's `timeZone` (docs/plans/chat-vera.md R3), checked: the zone, or no zone and why it was dropped. Never a refusal and
+ * never a log here: the message goes on without it, and `zoneDropped` logs the one `conversation.time_zone_dropped` where the
+ * message is posted, so a replay of a send under its key, which posts nothing, logs nothing.
+ */
+function personsTimeZone(value: unknown): { readonly zone?: string; readonly dropped?: ZoneDropped } {
+  if (value === undefined) return {};
+  const dropped = zoneProblem(value);
+  return dropped === undefined ? { zone: value as string } : { dropped };
+}
+
+/** The one `conversation.time_zone_dropped` of a posted message whose zone was dropped: the channel and the reason, never the value. */
+function zoneDropped(props: Pick<DaemonServerProps, 'logger'>, channel: string, reason: ZoneDropped | undefined): void {
+  if (reason !== undefined) props.logger.info('conversation.time_zone_dropped', { channel, reason });
 }
 
 /**
@@ -3589,6 +3616,10 @@ type ConversationRequest = {
   key: AppKey | undefined;
   /** The label its page gave the conversation (chat step 9, R17); undefined for none. */
   thread: string | undefined;
+  /** The person's zone, checked (chat-vera R3): given to the agent with the input, held in memory, never stored or logged. */
+  timeZone: string | undefined;
+  /** Why the page's zone was dropped, when it was: logged where the message is posted (chat-vera R3). */
+  droppedZone: ZoneDropped | undefined;
   /** The key its page sent it under, which makes a repeat of it harmless (R17, R42); undefined for none. */
   sendKey: string | undefined;
   /** The memory's hold on that key, when this send is the one that posts under it: settled when it posts or ends. */
@@ -3768,6 +3799,10 @@ async function conversation(
  * Made before the request's first await, and filled in as the request goes on.
  */
 export interface HeldRequest extends HeldPrompt {
+  /** The person's zone, checked (chat-vera R3): in memory with the prompt, given to the agent when it is posted, never stored. */
+  timeZone?: string;
+  /** Why the page's zone was dropped, when it was: logged when the prompt is posted. */
+  droppedZone?: ZoneDropped;
   /** The upload it goes with: kept as the prompt's own until it is posted or not sent, so its expiry cannot take it (R47). */
   upload: HeldUpload | undefined;
   /** Its file as copied into the channel's space, once the team is up and until the prompt is posted or not sent. */
@@ -3794,7 +3829,7 @@ function heldRequestOf(
   props: HeldPostProps,
   channel: Channel,
   user: string,
-  request: Pick<ConversationRequest, 'text' | 'thread' | 'sendKey' | 'attachmentId'>,
+  request: Pick<ConversationRequest, 'text' | 'thread' | 'sendKey' | 'attachmentId' | 'timeZone' | 'droppedZone'>,
   web: boolean,
 ): HeldRequest {
   const prompt: HeldRequest = {
@@ -3804,6 +3839,8 @@ function heldRequestOf(
     // T9: a website session's prompt, which the website's input turned off takes back (HeldPrompts.inputOff).
     ...(web ? { web: true as const } : {}),
     ...(request.thread === undefined ? {} : { thread: request.thread }),
+    ...(request.timeZone === undefined ? {} : { timeZone: request.timeZone }),
+    ...(request.droppedZone === undefined ? {} : { droppedZone: request.droppedZone }),
     ...(request.attachmentId === undefined ? {} : { attachments: request.attachmentId }),
     upload: undefined,
     placed: undefined,
@@ -4078,8 +4115,10 @@ export function postHeldPrompt(
       to: handle,
       ...(prompt.placed === undefined ? {} : { attachments: prompt.placed.files }),
       ...(prompt.thread === undefined ? {} : { thread: prompt.thread }),
+      ...(prompt.timeZone === undefined ? {} : { timeZone: prompt.timeZone }),
       key: prompt.key,
     });
+    zoneDropped(props, channel.name, prompt.droppedZone);
     // The message is posted, and no failure of what its request then does makes it not: logged, never thrown.
     try {
       prompt.posted(message);
@@ -4222,18 +4261,21 @@ function postConversationMessage(
   refuseUpload: () => void,
 ): ConversationMessage | undefined {
   try {
-    return request.answers !== undefined
-      ? channel.answer({ from: request.user.id, conversation: request.answers, text: request.text })
-      : channel.postToConversation({
-          from: request.user.id,
-          kind: 'input',
-          text: request.text,
-          ...(request.to === undefined ? {} : { to: request.to }),
-          ...(request.attachments === undefined ? {} : { attachments: request.attachments }),
-          ...(request.budget === undefined ? {} : { budget: request.budget }),
-          ...(request.topic === undefined ? {} : { topic: request.topic }),
-          ...sendLabelsOf(request),
-        });
+    const posted =
+      request.answers !== undefined
+        ? channel.answer({ from: request.user.id, conversation: request.answers, text: request.text })
+        : channel.postToConversation({
+            from: request.user.id,
+            kind: 'input',
+            text: request.text,
+            ...(request.to === undefined ? {} : { to: request.to }),
+            ...(request.attachments === undefined ? {} : { attachments: request.attachments }),
+            ...(request.budget === undefined ? {} : { budget: request.budget }),
+            ...(request.topic === undefined ? {} : { topic: request.topic }),
+            ...sendLabelsOf(request),
+          });
+    if (request.answers === undefined) zoneDropped(props, channel.name, request.droppedZone);
+    return posted;
   } catch (error) {
     if (handleConversationRefusal(props, channel, request, stream, write, refuseUpload, error)) return undefined;
     fail('conversation.post_failed', error);
@@ -4241,9 +4283,14 @@ function postConversationMessage(
   }
 }
 
-/** A post's `thread` and `key` (chat step 9, R17), each only when the page gave it: a post with none is exactly as before. */
-function sendLabelsOf(request: ConversationRequest): { readonly thread?: string; readonly key?: string } {
+/** A post's `thread`, `key` and `timeZone` (chat step 9, R17; chat-vera R3), each only when the page gave it: a post with none is exactly as before. */
+function sendLabelsOf(request: ConversationRequest): {
+  readonly thread?: string;
+  readonly key?: string;
+  readonly timeZone?: string;
+} {
   return {
+    ...(request.timeZone === undefined ? {} : { timeZone: request.timeZone }),
     ...(request.thread === undefined ? {} : { thread: request.thread }),
     ...(request.sendKey === undefined ? {} : { key: request.sendKey }),
   };

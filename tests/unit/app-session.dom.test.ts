@@ -400,6 +400,7 @@ describe('the host over a key that ended (R13)', () => {
       app: SLUG,
       user: 'mac-user',
       capabilities,
+      serverMinor: 7,
       objectUrl: () => 'blob:x',
       saveBlob: () => undefined,
       setTimeout: (handler, ms) => timers.push({ handler, ms }),

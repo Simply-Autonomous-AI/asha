@@ -25,6 +25,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGREEMENT_NUMBER,
   OLDEST_ACCEPTED_AGREEMENT,
+  READABLE_AGREEMENT,
   agreementAccepted,
   storedAgreement,
   storedAgreementText,
@@ -305,7 +306,9 @@ describe('what the type refuses', () => {
       agreementAccepted(null),
       agreementAccepted(agreement.number, OLDEST_ACCEPTED_AGREEMENT),
       agreementAccepted(agreement.number, AGREEMENT_NUMBER + STEP),
-    ]).toEqual([true, true, false, false, true, false]);
+      agreementAccepted(storedAgreement(READABLE_AGREEMENT)),
+      agreementAccepted(storedAgreement(READABLE_AGREEMENT + STEP)),
+    ]).toEqual([true, true, false, false, true, false, true, false]);
   });
 
   it('is shown as the text it is for, and is stored as the number it is', () => {

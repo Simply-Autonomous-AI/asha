@@ -1,15 +1,18 @@
 // What a bound server tells its account about its machine (docs/plans/archive/host-facts.md), in three parts.
 //
 // `ASHA_HOME/cloud/host-facts.json` (R8, R11, R13): what this binding's owner was shown at `asha --login`, by number.
-// `notice` is the hardware notice's number (R7, HARDWARE_NOTICE_NUMBER), stored by the `--login` that printed it;
-// `usageText` is the agreement text whose words name CPU use and GPU use (AGREEMENT_NUMBER: 3 since 2026-12-02, and 4
-// since 2026-12-16, which names them too, with 3 still accepted), stored when the login turned telemetry on, and `null`
-// otherwise. Written only by `--login`, removed by `--logout`, read by the daemon at each check-in and each sample; it
+// `notice` is the hardware notice's number (R7, HARDWARE_NOTICE_NUMBER), stored by the `--login` that printed it, or
+// by `asha --cloud hardware on` once its owner agreed to the same notice, and `null` once `hardware off` or an answer of
+// no (FM-E01-S01-T01, FM-E01-S01-T02); `usageText` is the agreement text whose words name CPU use and GPU use
+// (AGREEMENT_NUMBER: 3 since 2026-12-02, and 4 since 2026-12-16, which names them too; 3 to 5 are read as agreed), stored
+// when the login turned telemetry on, and `null` otherwise. Written by `--login` and `asha --cloud hardware`, removed
+// by `--logout`, read by the daemon at each check-in and each sample, so a change takes effect with no restart; it
 // names the host id it was set for, as relay.json does, so an earlier binding's is read as none.
 //
 // The hardware description (R1 to R4): model, chip, CPU and GPU core counts, total memory, the size of the disk that
 // holds ASHA_HOME and the macOS version, each from one named source, each checked, and each left out and logged when
-// it cannot be read: never a default. `system_profiler` is run only with `-detailLevel mini`, which prints no serial
+// it cannot be read: never a default. A fact that could not be read is read again at a later check-in, and one that was
+// read is kept (FM-E01-S02-T01). `system_profiler` is run only with `-detailLevel mini`, which prints no serial
 // number, hardware UUID or provisioning UDID, and only two of its fields are taken; no command's output reaches a log
 // line or an error. A check-in carries the object only for a binding whose `notice` is the current number (R5), so
 // nothing is read for an unbound server or one bound before the notice (R21).
@@ -86,6 +89,20 @@ export class HostFactsFile {
     await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
     const ordered: HostFacts = { hostId: facts.hostId, notice: facts.notice, usageText: facts.usageText };
     await writePrivateFile(this.file, `${JSON.stringify(ordered, null, JSON_INDENT)}\n`);
+  }
+
+  /**
+   * FM-E01-S01-T01, FM-E01-S01-T02: stores whether this binding's owner agreed to the hardware notice: its number, or
+   * `null`. The usage text stored for this binding is kept, `null` where none is stored (or the file is another's). A
+   * corrupt file throws and is not overwritten.
+   */
+  async recordNotice(hostId: string, agreed: boolean): Promise<void> {
+    const stored = await this.stored(hostId);
+    await this.write({
+      hostId,
+      notice: agreed ? HARDWARE_NOTICE_NUMBER : null,
+      usageText: stored?.usageText ?? null,
+    });
   }
 
   async remove(): Promise<void> {
@@ -227,67 +244,100 @@ export interface HostFactsReaderProps {
   /** The total size, in bytes, of the file system that holds ASHA_HOME (`statfs`: blocks times block size). */
   readonly diskBytes: () => Promise<number>;
   readonly logger: Logger;
+  /** The monotonic clock the hourly bound on a repeated failure's log line is counted on. */
+  readonly clock: Pick<RelayClock, 'elapsed'>;
 }
 
+/** The seven facts, in the order the object holds them. */
+const FACTS: readonly Fact[] = ['model', 'chip', 'cpuCores', 'gpuCores', 'memoryBytes', 'diskBytes', 'os'];
+/** The four that come from the Mac's own programs: another platform does not attempt them (R4). */
+const MAC_FACTS: readonly Fact[] = ['model', 'chip', 'gpuCores', 'os'];
+
+/** What has been read of the machine: each fact once, as it was read. */
+type Known = { -readonly [K in Fact]?: HostHardware[K] };
+
 /**
- * R1 to R4, R21: the machine's description, read once, at the first call, and kept for the daemon's life. Each
- * command runs with no shell, bounded at 5,000 ms; a fact that cannot be read is absent and logged once as
- * `cloud.host_fact_unread` with its name and reason; with none read the answer is undefined.
+ * R1 to R4, R21 as amended by FM-E01-S02-T01: the machine's description, one fact at a time. Each command runs with
+ * no shell, bounded at 5,000 ms. A fact read stays for the daemon's life and is never read again; a fact that cannot be
+ * read is absent from the object and read again at the next call, which is the next check-in that may carry it: a
+ * `system_profiler` that timed out at boot no longer keeps the card empty until the daemon restarts. A command whose
+ * facts were all read is not run again. A fact's failure is logged as `cloud.host_fact_unread` with its name and
+ * reason, and a repeated failure of the same fact at most once an hour (the first at once); the four facts another
+ * platform cannot read are logged once, at the first call, and not tried. With none read the answer is undefined.
  */
 export class HostFactsReader {
   private reading: Promise<HostHardware | undefined> | undefined;
+  private readonly known: Known = {};
+  /** When each fact's failure was last logged, on the clock's own scale. */
+  private readonly loggedAt = new Map<Fact, number>();
+  private skippedLogged = false;
 
   constructor(private readonly props: HostFactsReaderProps) {}
 
   read(): Promise<HostHardware | undefined> {
-    this.reading ??= this.readAll();
+    if (this.missing().length === 0) return Promise.resolve(this.hardware());
+    this.reading ??= this.attempt();
     return this.reading;
   }
 
-  private async readAll(): Promise<HostHardware | undefined> {
+  /** The facts this platform can read that have not been read. */
+  private missing(): Fact[] {
     const mac = this.props.platform === 'darwin';
-    const [profile, gpuCores, os, diskBytes] = await Promise.all([
-      mac ? this.profile() : this.skipped(['model', 'chip']),
-      mac ? this.fact('gpuCores', () => this.gpuCores()) : this.skipped(['gpuCores']),
-      mac ? this.fact('os', () => this.os()) : this.skipped(['os']),
-      this.fact('diskBytes', async () => this.count(await this.disk(), DISK_MAX)),
-    ]);
-    const hardware: HostHardware = {
-      ...(profile?.model === undefined ? {} : { model: profile.model }),
-      ...(profile?.chip === undefined ? {} : { chip: profile.chip }),
-      ...this.present('cpuCores', await this.fact('cpuCores', () => this.count(this.props.cpus(), CORES_MAX))),
-      ...this.present('gpuCores', gpuCores),
-      ...this.present(
-        'memoryBytes',
-        await this.fact('memoryBytes', () => this.count(this.props.totalmem(), MEMORY_MAX)),
-      ),
-      ...this.present('diskBytes', diskBytes),
-      ...this.present('os', os),
-    };
-    return Object.keys(hardware).length === 0 ? undefined : hardware;
+    return FACTS.filter((fact) => this.known[fact] === undefined && (mac || !MAC_FACTS.includes(fact)));
   }
 
-  private present<K extends Fact>(name: K, value: HostHardware[K]): Pick<HostHardware, K> | Record<string, never> {
-    return value === undefined ? {} : ({ [name]: value } as Pick<HostHardware, K>);
+  /** The object of what has been read, in the order of FACTS, or undefined when nothing has. */
+  private hardware(): HostHardware | undefined {
+    const read = FACTS.flatMap((fact) => (this.known[fact] === undefined ? [] : [[fact, this.known[fact]] as const]));
+    return read.length === 0 ? undefined : Object.fromEntries(read);
   }
 
-  /** R4: on another platform the Mac's facts are not attempted; each is logged, at warn. */
-  private skipped(facts: readonly Fact[]): Promise<undefined> {
-    for (const fact of facts) this.props.logger.warn('cloud.host_fact_unread', { fact, reason: 'platform' });
-    return Promise.resolve(undefined);
-  }
-
-  /** One fact, or undefined with its reason logged; the log holds no value and no output. */
-  private async fact<T>(fact: Fact, read: () => T | Promise<T>): Promise<T | undefined> {
+  /** One pass over the facts not yet read; a call that arrives meanwhile has this pass's answer. */
+  private async attempt(): Promise<HostHardware | undefined> {
     try {
-      return await read();
+      await this.readMissing();
+    } finally {
+      this.reading = undefined;
+    }
+    return this.hardware();
+  }
+
+  private async readMissing(): Promise<void> {
+    const missing = this.missing();
+    const wants = (...facts: Fact[]): boolean => facts.some((fact) => missing.includes(fact));
+    if (this.props.platform !== 'darwin') this.skipMac();
+    const reads: Promise<void>[] = [];
+    if (wants('model', 'chip')) reads.push(this.profile(missing));
+    if (wants('gpuCores')) reads.push(this.keep('gpuCores', () => this.gpuCores()));
+    if (wants('os')) reads.push(this.keep('os', () => this.os()));
+    if (wants('diskBytes')) reads.push(this.keep('diskBytes', async () => this.count(await this.disk(), DISK_MAX)));
+    await Promise.all(reads);
+    if (wants('cpuCores')) await this.keep('cpuCores', () => this.count(this.props.cpus(), CORES_MAX));
+    if (wants('memoryBytes')) await this.keep('memoryBytes', () => this.count(this.props.totalmem(), MEMORY_MAX));
+  }
+
+  /** R4: on another platform the Mac's facts are not attempted; each is logged once, at warn. */
+  private skipMac(): void {
+    if (this.skippedLogged) return;
+    this.skippedLogged = true;
+    for (const fact of MAC_FACTS) this.props.logger.warn('cloud.host_fact_unread', { fact, reason: 'platform' });
+  }
+
+  /** One fact kept once read; unread, its reason is logged (at most once an hour), and it is tried again next time. */
+  private async keep<K extends Fact>(fact: K, read: () => HostHardware[K] | Promise<HostHardware[K]>): Promise<void> {
+    try {
+      this.known[fact] = await read();
     } catch (error) {
       this.unread(fact, error instanceof FactUnread ? error.reason : 'read');
-      return undefined;
     }
   }
 
+  /** The log line of an unread fact: the first at once, a repeat of the same fact only an hour after the last. */
   private unread(fact: Fact, reason: FactReason): void {
+    const now = this.props.clock.elapsed();
+    const last = this.loggedAt.get(fact);
+    if (last !== undefined && now - last < HOUR_MS) return;
+    this.loggedAt.set(fact, now);
     this.props.logger.error('cloud.host_fact_unread', {
       fact,
       reason,
@@ -333,8 +383,11 @@ export class HostFactsReader {
     return result.stdout;
   }
 
-  /** R1, R2: `machine_name` and `chip_type` of one `system_profiler` run, and no other field of it. */
-  private async profile(): Promise<{ readonly model?: string; readonly chip?: string } | undefined> {
+  /**
+   * R1, R2: `machine_name` and `chip_type` of one `system_profiler` run, and no other field of it. Only the facts of
+   * `missing` are taken from it and logged: one already read is neither replaced nor reported again.
+   */
+  private async profile(missing: readonly Fact[]): Promise<void> {
     let fields: { readonly machine_name?: unknown; readonly chip_type?: unknown };
     try {
       const stdout = await this.run(SYSTEM_PROFILER, PROFILER_ARGS);
@@ -350,18 +403,16 @@ export class HostFactsReader {
       fields = first;
     } catch (error) {
       const reason = error instanceof FactUnread ? error.reason : 'read';
-      this.unread('model', reason);
-      this.unread('chip', reason);
-      return undefined;
+      for (const fact of ['model', 'chip'] as const) if (missing.includes(fact)) this.unread(fact, reason);
+      return;
     }
-    const text = (fact: 'model' | 'chip', value: unknown): string | undefined => {
-      if (textOk(value)) return value;
-      this.unread(fact, value === undefined ? 'parse' : 'invalid');
-      return undefined;
+    const text = (fact: 'model' | 'chip', value: unknown): void => {
+      if (!missing.includes(fact)) return;
+      if (textOk(value)) this.known[fact] = value;
+      else this.unread(fact, value === undefined ? 'parse' : 'invalid');
     };
-    const model = text('model', fields.machine_name);
-    const chip = text('chip', fields.chip_type);
-    return { ...(model === undefined ? {} : { model }), ...(chip === undefined ? {} : { chip }) };
+    text('model', fields.machine_name);
+    text('chip', fields.chip_type);
   }
 
   /** R1: `gpu-core-count` of the one IOAccelerator entry. */

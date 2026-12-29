@@ -81,10 +81,11 @@ Company, and only if you turn them on:
   its model, chip, CPU and GPU core counts, total memory, the size of the disk asha runs from and its macOS version;
   the Company keeps it on that server's record, shows it only to the account it is bound to, and removes it when the
   server is unbound. Its serial number, hardware identifiers, user names and network addresses are never kept or
-  sent. A binding and a
+  sent. A server bound before the notice existed sends none until its owner has seen the notice and agreed, which
+  `asha --login` asks once and `asha --cloud hardware on` asks at any time. A binding and a
   check-in never send a prompt, a message, conversation content, a file or a file name, a model name, a channel name,
   a path or a user name; the live sessions below can carry some of these, only as they say, and file storage below
-  uploads returned files with their names and channel names. `asha --logout`, or
+  uploads returned files with their names and channel names. `asha --cloud hardware off`, `asha --logout`, or
   unbinding the machine on the website, turns it off. What the Company keeps, why and for how long is in the
   SimplyAutonomous.AI Privacy Policy.
 - **Live sessions and load figures.** Where the Company offers them, a bound server keeps one listening connection to

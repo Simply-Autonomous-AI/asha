@@ -214,7 +214,7 @@ describe('every question of a run is asked at the cases file’s one moment, nev
     const later = await on('2031-07-15T22:30:00.000Z');
     expect(first).toEqual(later);
     expect(present(first[0], 'the request').messages.at(-1)?.content).toBe(
-      asked({ text: caseOf('read-annual-glass').question, at: ASKED.at }, ASKED.timeZone),
+      asked({ text: caseOf('read-annual-glass').question, at: ASKED.at }, ASKED.timeZone, () => undefined),
     );
   });
 
@@ -366,7 +366,7 @@ describe('the runner builds the loop’s request, not its own', () => {
     expect(first?.messages[0]).toEqual({ role: 'system', content: recipe.prompt });
     expect(first?.messages.at(-1)).toEqual({
       role: 'user',
-      content: asked({ text: caseOf('decoy-stale-fee').question, at: ASKED.at }, ASKED.timeZone),
+      content: asked({ text: caseOf('decoy-stale-fee').question, at: ASKED.at }, ASKED.timeZone, () => undefined),
     });
     expect(first?.tools?.map((t) => t.function.name)).toEqual([SEARCH, READ]);
     expect(first?.maxTokens).toBe(recipe.maxTokens);

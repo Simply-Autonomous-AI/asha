@@ -497,6 +497,12 @@ export interface PostProps {
    * told: not the watchers, the transcript, the log or the message the post returns. Checked by the route that posts it.
    */
   readonly key?: string;
+  /**
+   * A user's input only (docs/plans/chat-vera.md R3): the person's IANA zone, already checked by the route, which the agent is
+   * given with the input as `key` is and nobody else: not the watchers, the transcript, the log, the pending record or the
+   * message the post returns.
+   */
+  readonly timeZone?: string;
 }
 
 /**
@@ -1001,7 +1007,7 @@ export class Channel {
     const conversation = props.conversation ?? id;
     const message = this.buildMessage(id, conversation, from, kind, recipient, text, props);
     // What the agent is given: the message with the key its sender gave it, which no other copy has (chat step 9, R17).
-    const given: ConversationMessage = props.key === undefined ? message : { ...message, key: props.key };
+    const given = this.givenTo(message, props);
     // A reply for the user goes to no agent; anything else goes to its addressee, or to every other agent — or, for a
     // topic, to every member subscribed to it, framed as a message to everyone (patterns-phase-3 R21).
     const topic = props.topic;
@@ -1039,6 +1045,16 @@ export class Channel {
       this.notify(message.conversation, { type: 'message', message, working: this.working(message.conversation) });
     }
     return message;
+  }
+
+  /** What the agent is given: the message with the `key` and the `timeZone` its sender gave it, which no other copy has. */
+  private givenTo(message: ConversationMessage, props: PostProps): ConversationMessage {
+    if (props.key === undefined && props.timeZone === undefined) return message;
+    return {
+      ...message,
+      ...(props.key === undefined ? {} : { key: props.key }),
+      ...(props.timeZone === undefined ? {} : { timeZone: props.timeZone }),
+    };
   }
 
   /** The recipient for a user's input: `to`, if given, else none — it always starts its own conversation. */
@@ -1124,6 +1140,7 @@ export class Channel {
     if (props.asks !== undefined && kind !== 'output') throw new Error("only an agent's output asks the user");
     if ((props.thread !== undefined || props.key !== undefined) && kind !== 'input')
       throw new Error("only a user's input carries a thread and a key");
+    if (props.timeZone !== undefined && kind !== 'input') throw new Error("only a user's input carries a time zone");
   }
 
   /**

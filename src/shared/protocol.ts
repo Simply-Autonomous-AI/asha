@@ -745,6 +745,12 @@ export interface ConversationMessage extends MessageBase {
    */
   readonly key?: string;
   /**
+   * On the user's input an agent is given, only (docs/plans/chat-vera.md R3): the IANA zone the person's page named, checked
+   * by the daemon (a zone it could not use is dropped, never refused). Given for a note of the time and nothing else: never
+   * on a message the watchers, the transcript or the relay are told, nor in a pending record, a store row or a log line.
+   */
+  readonly timeZone?: string;
+  /**
    * The user the conversation belongs to: the one who started it. The channel
    * sets it on the input and on every message after it — agents' messages to
    * each other, statuses, replies — and nobody else can. It is how an agent

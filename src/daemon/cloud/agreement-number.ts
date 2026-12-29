@@ -3,14 +3,16 @@
 //
 // `asha --login` and `asha --cloud channels` show a notice and store the number of its text with the yes. When the words
 // change the number rises, and a server whose stored number is an earlier one is not asked again so long as that number is
-// the oldest that still counts or later. Two constants hold the facts and one function the rule, and a file that decides
+// the oldest that still counts or later. Three constants hold the facts and one function the rule, and a file that decides
 // by the number — the relay's reading of channels.json, the load figures' consent, the commands that raise the mode,
 // `--cloud status` — asks the function: a stored number is a `StoredAgreement`, which the compiler lets nothing compare,
 // add to or switch on. The compiler does not stop everything (`Number(x)`, a `typeof` first, a presence check of the
 // record), so a test holds the rest: the settings' `agreement` is read only in the files that hold the readers and the
 // store points (tests/unit/agreement-number-types.test.ts, which lists what the compiler lets through). To raise the
-// number, change the two constants, the words and their pins in tests/unit/cloud-channel-settings.test.ts together,
-// with the words of the number before kept under tests/fixtures/agreement-texts.
+// number, change the constants, the words and their pins in tests/unit/cloud-channel-settings.test.ts together,
+// with the words of the number before kept under tests/fixtures/agreement-texts. `READABLE_AGREEMENT`, the newest
+// stored number a release accepts, moves ahead of the present number only to let a release read a text it does not yet
+// write (FM 0.2.16 reads 5 while storing 4), and never below it.
 
 /**
  * The number of the notice's text, stored with every yes given now (R36): raised whenever the words of `agreementText` or
@@ -26,11 +28,20 @@
 export const AGREEMENT_NUMBER = 4;
 
 /**
- * The oldest number whose yes still counts: a text from this one to {@link AGREEMENT_NUMBER} is agreed, and an
+ * The oldest number whose yes still counts: a text from this one to {@link READABLE_AGREEMENT} is agreed, and an
  * earlier one is asked again. Never above the present number; raised only when an earlier text's words are no longer
  * covered by what the owner agreed to leave in force.
  */
 export const OLDEST_ACCEPTED_AGREEMENT = 3;
+
+/**
+ * The newest number this build reads as agreed (FM-E02-S01-T02, docs/plans/server.md#fleet-readings, R1): a stored 5,
+ * written by a later build (0.2.17, text 5), counts as agreeing to everything texts 3 and 4 allow, so a server that goes
+ * back to this build keeps its channels and its load figures. It is the upper bound of {@link agreementAccepted} and
+ * nothing else: a login stores {@link AGREEMENT_NUMBER}, and there is no feature of text 5 here. Above it, a number is
+ * refused as an unknown text is. Never below {@link AGREEMENT_NUMBER}.
+ */
+export const READABLE_AGREEMENT = 5;
 
 /** The key no `number` has, which makes {@link StoredAgreement} a type of its own; there is no value behind it. */
 declare const storedNumber: unique symbol;
@@ -81,5 +92,5 @@ export function agreementAccepted(
   stored: StoredAgreement | null | undefined,
   oldest: number = OLDEST_ACCEPTED_AGREEMENT,
 ): boolean {
-  return agreementAcceptedBetween(stored, Math.max(oldest, OLDEST_ACCEPTED_AGREEMENT), AGREEMENT_NUMBER);
+  return agreementAcceptedBetween(stored, Math.max(oldest, OLDEST_ACCEPTED_AGREEMENT), READABLE_AGREEMENT);
 }

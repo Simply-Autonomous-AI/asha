@@ -39,7 +39,7 @@ import {
   type FilesAgreement,
 } from '../daemon/cloud/artifacts-settings.js';
 import { MS_PER_SECOND } from '../daemon/cloud/fields.js';
-import { HARDWARE_NOTICE, HARDWARE_NOTICE_NUMBER, HostFactsFile } from '../daemon/cloud/host-facts.js';
+import { HARDWARE_NOTICE, HARDWARE_NOTICE_NUMBER, HostFactsFile, type HostFacts } from '../daemon/cloud/host-facts.js';
 import { APPS_LOGIN_LINE, AppsFiles } from '../daemon/cloud/apps-settings.js';
 import {
   ALL_OFF_LINE,
@@ -52,6 +52,17 @@ import {
   type AllWords,
 } from './cloud-all.js';
 import { appLines, setApps } from './cloud-apps.js';
+import {
+  HARDWARE_INTERRUPTED_LINE,
+  HARDWARE_LOGIN_NO_LINE,
+  HARDWARE_LOGIN_QUESTION,
+  HARDWARE_NOT_ASKED_LINE,
+  hardwareLines,
+  hardwareOn,
+  hardwareWords,
+  sayTurnedOn,
+  setHardware,
+} from './cloud-hardware.js';
 import { bindingStore, hostPlatform } from '../daemon/cloud/index.js';
 import { NO_LONGER_BOUND, describe } from '../daemon/cloud/scheduler.js';
 import { relayTokenRequest, type RequestRelayToken } from '../daemon/cloud/relay-api.js';
@@ -179,10 +190,11 @@ export interface LoginIo {
    */
   readonly inference?: CloudInferenceIo;
   /**
-   * host-facts.json (docs/plans/archive/host-facts.md R8, R11): the texts this binding's owner was shown, by number, written at
-   * each bind and removed at `--logout`. Absent, neither happens.
+   * host-facts.json (docs/plans/archive/host-facts.md R8, R11): the texts this binding's owner was shown, by number,
+   * written at each bind, by `--cloud hardware` and by the question `--login` asks a bound server that was never asked,
+   * and removed at `--logout`. Absent, none of these happens and `--cloud` knows no `hardware` verb.
    */
-  readonly hostFacts?: Pick<HostFactsFile, 'write' | 'remove'>;
+  readonly hostFacts?: Pick<HostFactsFile, 'stored' | 'write' | 'recordNotice' | 'remove'>;
   /**
    * An application's launch switch (docs/plans/archive/applications.md R64): `ASHA_HOME/cloud/apps.json`. Absent, `--cloud`
    * knows no `apps` verb, `--cloud status` prints no `apps` line and `--login` neither says nor stores it.
@@ -213,7 +225,21 @@ function productionIo(ctx: Ctx): LoginIo {
 }
 
 /**
- * Which of the five features `asha --cloud all on` covers are off for this binding (cloud-connect-all R10), by the
+ * Whether this binding's check-ins carry the machine's description: the notice stored for it. A file that cannot be
+ * read is not a yes: nothing is sent while it is corrupt, and `asha --cloud status` says why.
+ */
+async function hardwareIsOn(io: LoginIo, hostId: string): Promise<boolean> {
+  if (io.hostFacts === undefined) return true;
+  try {
+    return hardwareOn(await io.hostFacts.stored(hostId));
+  } catch (error) {
+    if (error instanceof RelayFileCorrupt) return false;
+    throw error;
+  }
+}
+
+/**
+ * Which of the six features `asha --cloud all on` covers are off for this binding (cloud-connect-all R10), by the
  * names its last line uses. A settings file that cannot be read names nothing here: `asha --cloud status` says why.
  */
 async function offFeatures(io: LoginIo, hostId: string): Promise<string[]> {
@@ -231,6 +257,7 @@ async function offFeatures(io: LoginIo, hostId: string): Promise<string[]> {
       ['channels', channels],
       ['file storage', files],
       ['apps', apps],
+      ['hardware', await hardwareIsOn(io, hostId)],
     ];
     return each.filter(([, on]) => !on).map(([name]) => name);
   } catch (error) {
@@ -489,10 +516,54 @@ class LoginRun {
     this.out(
       `✓ already bound to ${visible(existing.binding.userName)}. To bind another account: asha --logout, then asha --login.`,
     );
+    // FM-E01-S01-T02: a server bound before the hardware notice existed is asked once; an answer is honoured after.
+    const asked = await this.askHardware(existing.binding.hostId);
+    if (asked !== undefined) return asked;
     // cloud-connect-all R10: the features that are off, and the one command that turns them on.
     const off = await offFeatures(this.io, existing.binding.hostId);
     if (off.length > 0) this.out(`Off for this server: ${off.join(', ')}. To turn them all on: ${ALL_ON_COMMAND}`);
     return EXIT.ok;
+  }
+
+  /**
+   * FM-E01-S01-T02: where `host-facts.json` holds no record for this binding (it was bound before the hardware notice
+   * existed, or never answered), the notice and one question at a terminal: a yes records the notice, a no records
+   * `null`, so a later login asks nothing and lists hardware as off. Without a terminal, at the input's end or at Ctrl-C
+   * nothing is asked of the file, or written to it, and the command that turns it on is said. A record of either kind is
+   * honoured silently. Undefined to go on, else the exit code that ends the login.
+   */
+  private async askHardware(hostId: string): Promise<number | undefined> {
+    const { hostFacts, store } = this.io;
+    if (hostFacts === undefined) return undefined;
+    let stored: HostFacts | undefined;
+    try {
+      stored = await hostFacts.stored(hostId);
+    } catch (error) {
+      if (!(error instanceof RelayFileCorrupt)) throw error;
+      this.ctx.stderr(`⚠ ${visible(error.message)}\n`);
+      return undefined;
+    }
+    if (stored !== undefined) return undefined;
+    if (!this.ctx.input.isTerminal) {
+      this.out(HARDWARE_NOT_ASKED_LINE);
+      return undefined;
+    }
+    this.out(HARDWARE_NOTICE);
+    this.out(HARDWARE_LOGIN_QUESTION);
+    const line = await this.answer();
+    if (line === INTERRUPTED) {
+      this.ctx.stdout(HARDWARE_INTERRUPTED_LINE);
+      return EXIT.interrupted;
+    }
+    if (line === undefined) {
+      this.out(HARDWARE_NOT_ASKED_LINE);
+      return undefined;
+    }
+    const yes = YES.has(line.trim().toLowerCase());
+    await hostFacts.recordNotice(hostId, yes);
+    if (yes) await sayTurnedOn(this.ctx, store, hostId);
+    else this.out(HARDWARE_LOGIN_NO_LINE);
+    return undefined;
   }
 
   /** One code: start, show, poll until bound, expired or refused. */
@@ -977,12 +1048,28 @@ export const SHARING_STATEMENTS: readonly string[] = [
 function cloudUsage(io: LoginIo): string {
   if (io.relay === undefined) return '--cloud takes one verb: status\n';
   const apps = io.apps === undefined ? '' : ', apps on|off';
-  const inference = apps + (io.inference === undefined ? '' : `, or ${INFERENCE_USAGE}`);
+  const hardware = io.hostFacts === undefined ? '' : ', hardware on [agree]|off';
+  const inference = apps + hardware + (io.inference === undefined ? '' : `, or ${INFERENCE_USAGE}`);
   if (io.channels === undefined)
     return `--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off${inference}\n`;
   return io.artifacts === undefined || io.thumbnailer === undefined
     ? `--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>${inference}\n`
     : `--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off${inference}\n`;
+}
+
+/**
+ * The verbs whose own module reads the words after them: `inference`, `apps` and `hardware`. Undefined where the verb is
+ * another or the harness does not offer it, or the words are not its own: the caller's usage error says so.
+ */
+function ownWordsVerb(ctx: Ctx, io: LoginIo, args: readonly string[]): Promise<number> | undefined {
+  const [verb, ...words] = args;
+  const { inference, apps, hostFacts, store } = io;
+  if (verb === 'inference' && inference !== undefined) return setInference(ctx, store, inference, words);
+  if (verb === 'apps' && apps !== undefined) return setApps(ctx, store, apps, words);
+  const hardware = verb === 'hardware' ? hardwareWords(words) : undefined;
+  return hostFacts !== undefined && hardware !== undefined
+    ? setHardware(ctx, { store, hostFacts }, hardware)
+    : undefined;
 }
 
 /**
@@ -996,10 +1083,8 @@ export async function cloud(ctx: Ctx, args: readonly string[], io: LoginIo): Pro
   if (relay !== undefined && verb === 'all') return setAll(ctx, io, relay, args.slice(1));
   if (relay !== undefined && which !== undefined && args.length === 2 && (value === 'on' || value === 'off'))
     return setSwitch(ctx, io, relay, which, value === 'on');
-  if (relay !== undefined && io.inference !== undefined && verb === 'inference')
-    return setInference(ctx, io.store, io.inference, args.slice(1));
-  if (relay !== undefined && io.apps !== undefined && verb === 'apps')
-    return setApps(ctx, io.store, io.apps, args.slice(1));
+  const own = relay === undefined ? undefined : ownWordsVerb(ctx, io, args);
+  if (own !== undefined) return own;
   const words = verb === 'channels' ? channelWords(args.slice(1)) : undefined;
   if (relay !== undefined && channels !== undefined && relayToken !== undefined && words !== undefined)
     return setChannels(ctx, { store: io.store, channels, relayToken }, words);
@@ -1028,7 +1113,7 @@ function allOnSteps(
   words: Extract<AllWords, { readonly on: true }>,
   hostId: string,
 ): AllStep[] {
-  const { store, channels, relayToken, artifacts, thumbnailer, apps, inference } = io;
+  const { store, channels, relayToken, artifacts, thumbnailer, apps, inference, hostFacts } = io;
   const { user, agree, account } = words;
   return [
     { name: 'live', run: () => setSwitch(ctx, io, relay, 'live', true) },
@@ -1051,6 +1136,11 @@ function allOnSteps(
           },
         ]),
     ...(apps === undefined ? [] : [{ name: 'apps', run: () => setApps(ctx, store, apps, ['on']) }]),
+    // FM-E01-S01-T01: the hardware notice, shown and agreed to as its own command takes it; the word `agree` given to
+    // `all on` is the one it takes.
+    ...(hostFacts === undefined
+      ? []
+      : [{ name: 'hardware', run: () => setHardware(ctx, { store, hostFacts }, { on: true, agree }) }]),
     // The owner's answer (b) to `cloud-all-includes-sharing`, 2026-12-05: "Yes, all means all". Last, its six
     // statements printed by its own command before it takes effect.
     { name: 'sharing', run: () => setSwitch(ctx, io, relay, 'sharing', true) },
@@ -1077,15 +1167,18 @@ async function telemetryOn(
   return EXIT.failed;
 }
 
-/** `all off`'s steps (cloud-connect-all R3): all seven switches, none of which asks anything. */
+/** `all off`'s steps (cloud-connect-all R3): all eight switches, none of which asks anything. */
 function allOffSteps(ctx: Ctx, io: LoginIo, relay: NonNullable<LoginIo['relay']>): AllStep[] {
-  const { store, channels, relayToken, artifacts, thumbnailer, apps, inference } = io;
+  const { store, channels, relayToken, artifacts, thumbnailer, apps, inference, hostFacts } = io;
   const off = { user: undefined, agree: false, account: undefined };
   return [
     ...(inference === undefined
       ? []
       : [{ name: 'inference', run: () => setInference(ctx, store, inference, ['off']) }]),
     { name: 'sharing', run: () => setSwitch(ctx, io, relay, 'sharing', false) },
+    ...(hostFacts === undefined
+      ? []
+      : [{ name: 'hardware', run: () => setHardware(ctx, { store, hostFacts }, { on: false, agree: false }) }]),
     ...(apps === undefined ? [] : [{ name: 'apps', run: () => setApps(ctx, store, apps, ['off']) }]),
     ...(artifacts === undefined || thumbnailer === undefined || relayToken === undefined
       ? []
@@ -1186,12 +1279,16 @@ async function setSwitch(
   return EXIT.ok;
 }
 
-/** The relay's lines of `--cloud status` (R21, R27, R49): the switches, and what the daemon last said of the relay. */
-function relayLines(settings: RelaySettings, status: RelayStatus | undefined): string[] {
+/**
+ * The relay's lines of `--cloud status` (R21, R27, R49): the switches, with the hardware line after them (FM-E01-S01-T01),
+ * and what the daemon last said of the relay.
+ */
+function relayLines(settings: RelaySettings, status: RelayStatus | undefined, hardware: readonly string[]): string[] {
   const lines = [
     `live:           ${settings.live ? 'on' : 'off (asha --cloud live on turns it on)'}`,
     `telemetry:      ${settings.telemetry ? 'on' : 'off (asha --cloud telemetry on turns it on)'}`,
     `sharing:        ${settings.sharing ? 'on' : 'off (asha --cloud sharing on turns it on)'}`,
+    ...hardware,
   ];
   const doorbell = status?.subscribedAt === undefined ? 'not subscribed' : `subscribed ${status.subscribedAt}`;
   if (status === undefined) return [...lines, 'relay:          not reported by the daemon yet'];
@@ -1220,15 +1317,16 @@ async function statusRelayLines(
   hostId: string,
 ): Promise<{ readonly lines: string[]; readonly ok: boolean }> {
   const status = await relay.status(hostId);
+  const hardware = io.hostFacts === undefined ? { lines: [], ok: true } : await hardwareLines(io.hostFacts, hostId);
   const lines = [
-    ...relayLines(await relay.settings(hostId), status),
+    ...relayLines(await relay.settings(hostId), status, hardware.lines),
     ...(io.inference === undefined ? [] : await inferenceLines(io.inference, hostId, status)),
     ...(io.apps === undefined ? [] : await appLines(io.apps, hostId)),
   ];
   const machine = io.host === undefined ? { lines: [], ok: true } : await hostLines(io.host);
   const channels = io.channels === undefined ? [] : await channelLines(ctx, io.channels, hostId);
   const files = io.artifacts === undefined ? [] : await artifactLines(io.artifacts, hostId);
-  return { lines: [...lines, ...machine.lines, ...channels, ...files], ok: machine.ok };
+  return { lines: [...lines, ...machine.lines, ...channels, ...files], ok: machine.ok && hardware.ok };
 }
 
 /**

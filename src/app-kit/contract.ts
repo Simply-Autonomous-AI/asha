@@ -1,4 +1,4 @@
-// The application contract, version 1.6 (docs/plans/archive/applications.md, Version 1, R61; Version 1.4, R114;
+// The application contract, version 1.7 (docs/plans/archive/applications.md, Version 1, R61; Version 1.4, R114;
 // docs/plans/chat.md, step 9): everything an application's
 // bundle may ask of a server, as the `host` object it is handed. Types and constants only: this file imports nothing,
 // so it is copied byte for byte into the website repository with each bundle import, and the two hosts (the daemon's
@@ -15,10 +15,15 @@
 // message and of the events of a conversation's calls, the optional `notSent` of a refusal of `say` and the optional
 // `prompts` of the run (docs/plans/chat.md step 10: a prompt that starts the team); 1.6 the capability `modules.setup`
 // and with it the host's optional `modules` (docs/plans/chat.md, "Capabilities": what the team's optional modules make
-// possible, described by the server, and the owner's settings and test of one).
+// possible, described by the server, and the owner's settings and test of one); 1.7 the optional `timeZone` of `say`'s options (docs/plans/chat-vera.md R3: the
+// person's IANA zone, for a note of the time; a host that states 1.7 passes it on, and a page sends it to no host that does not).
 
 /** The contract this build of the kit speaks. */
-export const CONTRACT = { major: 1, minor: 6 } as const;
+export const CONTRACT = { major: 1, minor: 7 } as const;
+
+/** The first minor of the contract that has `say`'s `timeZone` (1.7), and the longest zone name a host passes on. */
+export const TIME_ZONE_MINOR = 7;
+export const TIME_ZONE_MAX_CHARS = 64;
 
 /**
  * A send's `thread` and `key` (1.5): each 1 to 64 of `A-Z a-z 0-9 _ -`. The daemon holds the same rule (`SEND_LABEL` in
@@ -300,6 +305,12 @@ export interface SayOptions {
   readonly key?: string;
   readonly start?: true;
   readonly onStart?: (step: LaunchStep) => void;
+  /**
+   * 1.7: the person's IANA time zone, as the browser resolves it ("America/Chicago"), at most 64 characters, given only to a
+   * host that states contract 1.7 or later. A host passes it on unread and leaves out one that is longer or is not a string;
+   * the send goes on either way. It is used for the note of when the message was sent and is never stored or logged.
+   */
+  readonly timeZone?: string;
 }
 
 /** A step of a launch, for the page to show while it waits. */

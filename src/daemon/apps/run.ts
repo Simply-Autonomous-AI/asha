@@ -21,10 +21,10 @@ import { NO_MODEL } from '../definitions/index.js';
 import { appState, appSummary, type LoadedApp } from './index.js';
 
 /**
- * The contract the local host speaks, contract 1.6 of src/app-kit/contract.ts (`CONTRACT`), which this Node program
+ * The contract the local host speaks, contract 1.7 of src/app-kit/contract.ts (`CONTRACT`), which this Node program
  * cannot import (it names DOM types); tests/unit/app-shell-local-host.dom.test.ts holds the two equal.
  */
-export const APPS_CONTRACT = { major: 1, minor: 6 } as const;
+export const APPS_CONTRACT = { major: 1, minor: 7 } as const;
 
 /**
  * The local host's capabilities (R58): all of the contract's `CAPABILITIES`, sorted; held equal as APPS_CONTRACT is. The

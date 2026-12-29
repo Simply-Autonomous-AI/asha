@@ -26,15 +26,27 @@ function known(zone: string): boolean {
   }
 }
 
+/** Why a value is not a zone this runtime can use (`zoneProblem`); never the value itself. */
+type ZoneProblem = 'not-a-string' | 'too-long' | 'form' | 'unknown';
+
+/**
+ * Why `value` is not a usable zone name, or undefined when it is: not a string, over 64 characters, not of the zone form,
+ * `Etc/Unknown` (the name a runtime gives when it resolved none) or not known to this runtime's `Intl`. The one check
+ * the container's `TZ` and a person's `timeZone` (docs/plans/chat-vera.md R3) are both held to.
+ */
+export function zoneProblem(value: unknown): ZoneProblem | undefined {
+  if (typeof value !== 'string') return 'not-a-string';
+  if (value.length > MAX_ZONE_CHARS) return 'too-long';
+  if (!ZONE_NAME.test(value)) return 'form';
+  if (value === 'Etc/Unknown' || !known(value)) return 'unknown';
+  return undefined;
+}
+
 /** The zone a container is given for the host's resolved zone `resolved`, and whether it is the host's own. */
 export function containerTimeZone(resolved: string | undefined): { readonly zone: string; readonly host: boolean } {
-  const usable =
-    resolved !== undefined &&
-    resolved.length <= MAX_ZONE_CHARS &&
-    ZONE_NAME.test(resolved) &&
-    resolved !== 'Etc/Unknown' &&
-    known(resolved);
-  return usable ? { zone: resolved, host: true } : { zone: FALLBACK_TIME_ZONE, host: false };
+  return resolved !== undefined && zoneProblem(resolved) === undefined
+    ? { zone: resolved, host: true }
+    : { zone: FALLBACK_TIME_ZONE, host: false };
 }
 
 /** The zone this daemon's process resolves: the host's, or undefined when its runtime resolves none. */
