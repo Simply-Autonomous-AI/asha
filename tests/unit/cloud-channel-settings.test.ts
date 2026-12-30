@@ -1,11 +1,12 @@
 // The login notice's number and which stored numbers still count as agreed (docs/plans/chat.md, "Consent. Owner
 // (2026-12-15): being logged in is enough": a server that agreed to an earlier text is not asked again).
 //
-// `agreementAccepted` is the one place the rule is written, over two constants: the present number, and the oldest that
-// still counts. Here: the rule with the constants as they are (4 and 3: a server that agreed to text 3 is not asked
-// again, texts 1 and 2 stay refused), the rule over a range given to it, the oldest number as a parameter, and the pin
-// of the notice's words to their number, with the words of texts 3 and 4 kept as fixtures. The sites that use the rule
-// are in cloud-agreement-older-number.test.ts, and what holds them to it, the type of a stored number, in
+// `agreementAccepted` is the one place the rule is written, over three constants: the present number, the oldest that
+// still counts and the readable upper bound. Here: the rule with the constants as they are (5, 3 and 6: a server that
+// agreed to text 3 or 4 is not asked again, a stored 6 is read at text 5's scope, texts 1 and 2 and 7 stay refused), the
+// rule over a range given to it, the oldest number as a parameter, and the pin of the notice's words to their number,
+// with the words of texts 3, 4 and 5 kept as fixtures. The sites that use the rule are in
+// cloud-agreement-older-number.test.ts, and what holds them to it, the type of a stored number, in
 // agreement-number-types.test.ts.
 
 import { createHash } from 'node:crypto';
@@ -16,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { TELEMETRY_LINES } from '../../src/cli/login.js';
 import {
   AGREEMENT_NUMBER,
+  HELD_TEXT,
   OLDEST_ACCEPTED_AGREEMENT,
   READABLE_AGREEMENT,
   agreementAccepted,
@@ -33,6 +35,7 @@ const TEXT_3 = 3;
 const TEXT_4 = 4;
 const TEXT_5 = 5;
 const TEXT_6 = 6;
+const TEXT_7 = 7;
 const NO_TEXT = 0;
 const FRACTION = 3.5;
 /** Where a row of the pin table holds its pin, and where its rows after the first begin. */
@@ -76,7 +79,7 @@ describe('agreementAccepted, with the constants as they are', () => {
     expect(numbers.map((number) => agreementAccepted(stored(number)))).toEqual(numbers.map(() => true));
   });
 
-  it('refuses the number before the oldest, the one after the present, zero, a negative and the largest whole number', () => {
+  it('refuses the number before the oldest, the one after the readable, zero, a negative and the largest whole number', () => {
     expect(
       [
         OLDEST_ACCEPTED_AGREEMENT - TEXT_1,
@@ -93,20 +96,43 @@ describe('agreementAccepted, with the constants as they are', () => {
     expect([TEXT_3, TEXT_1, TEXT_2].map((number) => agreementAccepted(stored(number)))).toEqual([true, false, false]);
   });
 
-  // The owner's answer (2026-12-16, `chat-api-legal-sentences` (a)): text 4 is the present one and text 3 stays good.
-  it('accepts texts 3, 4 and 5, and refuses 1, 2, 6 and none', () => {
+  // The owner's answers (2026-12-16, `chat-api-legal-sentences` (a); 2026-12-20, D-0004 (a)) and FM-E06-S01-T07: text 5 is
+  // the present one and texts 3 and 4 stay good; a stored 6 is read at text 5's scope before a later release stores 6,
+  // and 7 is the first refused number above the readable bound.
+  it('accepts texts 3, 4, 5 and 6, and refuses 1, 2, 7 and none (FM-E06-S01-T07)', () => {
     expect(
-      [TEXT_3, TEXT_4, TEXT_5, TEXT_1, TEXT_2, TEXT_6, null, undefined].map((number) =>
+      [TEXT_3, TEXT_4, TEXT_5, TEXT_6, TEXT_1, TEXT_2, TEXT_7, null, undefined].map((number) =>
         agreementAccepted(stored(number)),
       ),
-    ).toEqual([true, true, true, false, false, false, false, false]);
+    ).toEqual([true, true, true, true, false, false, false, false, false]);
   });
 
-  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): 0.2.16 reads a stored 5 as covering texts 3 and 4,
-  // so a server that goes back from 0.2.17 keeps its channels and figures; a login still stores 4, and there is no
-  // text-5 feature, so a feature that asks for text 5 is refused a stored 4 and given a stored 5 only as its own line.
-  it('has the present number 4, the oldest that counts 3 and the readable upper bound 5', () => {
-    expect([AGREEMENT_NUMBER, OLDEST_ACCEPTED_AGREEMENT, READABLE_AGREEMENT]).toEqual([TEXT_4, TEXT_3, TEXT_5]);
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, R11, A10, A12) and FM-E06-S01-T07: 0.2.17 stores 5 with its
+  // login, a stored 3 or 4 stays good for channels and the figures as they were, and READABLE_AGREEMENT accepts a stored 6
+  // at text 5's scope before any release stores 6.
+  it('has the present number 5, the oldest that counts 3 and the readable upper bound 6 (FM-E06-S01-T07)', () => {
+    expect([AGREEMENT_NUMBER, OLDEST_ACCEPTED_AGREEMENT, READABLE_AGREEMENT]).toEqual([TEXT_5, TEXT_3, TEXT_6]);
+  });
+
+  // A12 (R11) and FM-E06-S01-T07: a stored 3, 4, 5 and 6 are agreed for channels; held history and program names need a
+  // stored 5 or a stored 6 read at text 5's scope.
+  it('accepts a stored 3, 4, 5 and 6 for channels, and for the held text only a stored 5 or 6 (FM-E06-S01-T07)', () => {
+    expect([TEXT_3, TEXT_4, TEXT_5, TEXT_6].map((number) => agreementAccepted(stored(number)))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect([TEXT_3, TEXT_4, TEXT_5, TEXT_6].map((number) => agreementAccepted(stored(number), HELD_TEXT))).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+    expect(agreementAccepted(stored(TEXT_5), TEXT_5)).toBe(true);
+    expect(agreementAccepted(stored(TEXT_6), TEXT_5)).toBe(true);
+    expect(agreementAccepted(stored(TEXT_4), TEXT_5)).toBe(false);
+    expect(agreementAccepted(stored(TEXT_3), TEXT_5)).toBe(false);
   });
 
   it('never lets the readable bound be below the present number', () => {
@@ -225,7 +251,38 @@ const PINNED: Readonly<Record<number, Pin>> = {
     notice: 'a8545bd724bff90d1e14d6dd5d97b280449b37188abac87b2cebc6970e23a01a',
     telemetry: '5c3fa44149f2a5e293d29a0d9e170d93da4bfd7c1a895d8f6854ea39bc9794cb',
   },
+  // 2026-12-21 (the owner's answers (a) to D-0004, D-0006 and D-0008, 2026-12-20; FM-E02-S01-T02): the `see` row says the
+  // server measures its load every 15 seconds while it runs, keeps the last 15 minutes in memory only, sends the
+  // minutes it holds, and shows the owner alone program names while memory is low; the telemetry lines say the same.
+  [TEXT_5]: {
+    notice: 'e3ff5468c10aa49509c1c07cac558812fcd06f422811ab2e2bf77e342dc93a58',
+    telemetry: '9fc020814a4f8f02231c0d0f1e92f5300206cfd9bc290fcf824c498f0f6ec5f9',
+  },
 };
+
+/** The lines of text 4's `see` row, which text 5's row replaces. */
+const TEXT_4_SEE_ROW_LINES = 3;
+
+/** D-0004's approved `see` row, word for word (queue.json, answered a, 2026-12-20; plan R11), as the lines it is shown in. */
+const D0004_SEE_ROW = [
+  "  see    this server's load: CPU use, GPU use, memory, free disk, the number of running",
+  '         agents, the ids of the loaded models, the names of installed applications and',
+  '         the progress of their jobs. The server measures its load every 15 seconds while',
+  '         it runs and keeps the last 15 minutes in memory only. Your browser receives them',
+  "         while this server's page is open, starting with the minutes it already holds.",
+  '         While memory is low, you alone also see the short names of the programs using',
+  '         the most memory and how much each uses, never their arguments, files or paths',
+];
+
+/** D-0008's telemetry lines under text 5, word for word (queue.json, answered a, 2026-12-20; plan R13), in lines. */
+const D0008_TELEMETRY_LINES = [
+  'This server measures its load every 15 seconds while it runs and keeps the last 15 minutes in memory only.',
+  "While this server's page is open, the account you bind can see it, starting with the minutes it holds:",
+  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models.',
+  'While memory is low, you alone also see the short names of the programs using the most memory.',
+  'It travels encrypted between your browser and your server and is stored nowhere.',
+  'Turn it off at any time on this machine:  asha --cloud telemetry off',
+];
 
 function sha256(text: string | Buffer): string {
   return createHash('sha256').update(text).digest('hex');
@@ -285,6 +342,34 @@ describe("the notice's words and their number", () => {
     expect(await keptWords(TEXT_4)).toEqual(PINNED[TEXT_4]);
   });
 
+  it("keeps text 5's words: the files under tests/fixtures/agreement-texts/5 are what its pin holds", async () => {
+    expect(await keptWords(TEXT_5)).toEqual(PINNED[TEXT_5]);
+  });
+
+  // A12 (R11): the row is D-0004's, line for line, in the place text 4's row was, and nothing else of text 4's notice moved.
+  it("says D-0004's approved row, line for line, as the notice's `see` row", () => {
+    const lines = agreementText('<id>').split('\n');
+    const first = lines.findIndex((line) => line.startsWith('  see '));
+    expect(lines.slice(first, first + D0004_SEE_ROW.length)).toEqual(D0004_SEE_ROW);
+    expect(lines[first + D0004_SEE_ROW.length]).toMatch(/^ {2}write /);
+  });
+
+  it("changes nothing of text 4's notice but its `see` row", async () => {
+    const four = (await readFile(new URL('../fixtures/agreement-texts/4/notice.txt', import.meta.url), 'utf8')).split(
+      '\n',
+    );
+    const five = agreementText('<id>').split('\n');
+    const rowOf = (lines: readonly string[]): number => lines.findIndex((line) => line.startsWith('  see '));
+    const after = (lines: readonly string[], row: number): string[] => lines.slice(rowOf(lines) + row);
+    expect(five.slice(0, rowOf(five))).toEqual(four.slice(0, rowOf(four)));
+    expect(after(five, D0004_SEE_ROW.length)).toEqual(after(four, TEXT_4_SEE_ROW_LINES));
+  });
+
+  // A12, A14 (R13): D-0008's lines word for word; the lines are text 5's, not text 4's.
+  it("says D-0008's telemetry lines word for word", () => {
+    expect(TELEMETRY_LINES.split('\n')).toEqual(D0008_TELEMETRY_LINES);
+  });
+
   it("gives text 4 words of its own: its notice is not text 3's, and the load figures' lines are", () => {
     expect(PINNED[TEXT_4]?.notice).not.toBe(PINNED[TEXT_3]?.notice);
     expect(PINNED[TEXT_4]?.telemetry).toBe(PINNED[TEXT_3]?.telemetry);
@@ -320,8 +405,9 @@ describe('a number is new only with new words', () => {
   });
 });
 
-// FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): the relay's reading of channels.json with the real
-// constants. A stored 5 keeps the mode the file holds, a stored 6 is read as not agreed, and what a login stores is 4.
+// FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10) and FM-E06-S01-T07: the relay's reading of channels.json
+// with the real constants. A stored 5 and a stored 6 keep the mode the file holds, a stored 7 is read as not agreed, and
+// what a login stores is 5.
 describe('the relay reads a stored 5 and a stored 6, with the constants as they are', () => {
   const settings = (mode: ChannelSettings['mode'], number: number): ChannelSettings => ({
     hostId: 'host-1',
@@ -330,18 +416,75 @@ describe('the relay reads a stored 5 and a stored 6, with the constants as they 
     user: 'olga',
   });
 
-  it('keeps on, watch and off under a stored 5', () => {
+  it('keeps on, watch and off under a stored 5 or 6 (FM-E06-S01-T07)', () => {
     expect([
       effectiveMode(settings('on', TEXT_5)),
       effectiveMode(settings('watch', TEXT_5)),
       effectiveMode(settings('off', TEXT_5)),
-    ]).toEqual([{ mode: 'on' }, { mode: 'watch' }, { mode: 'off', reason: 'off' }]);
+      effectiveMode(settings('on', TEXT_6)),
+      effectiveMode(settings('watch', TEXT_6)),
+      effectiveMode(settings('off', TEXT_6)),
+    ]).toEqual([
+      { mode: 'on' },
+      { mode: 'watch' },
+      { mode: 'off', reason: 'off' },
+      { mode: 'on' },
+      { mode: 'watch' },
+      { mode: 'off', reason: 'off' },
+    ]);
   });
 
-  it('turns on and watch off as not agreed under a stored 6', () => {
-    expect([effectiveMode(settings('on', TEXT_6)), effectiveMode(settings('watch', TEXT_6))]).toEqual([
+  it('turns on and watch off as not agreed under a stored 7', () => {
+    expect([effectiveMode(settings('on', TEXT_7)), effectiveMode(settings('watch', TEXT_7))]).toEqual([
       { mode: 'off', reason: 'not_agreed' },
       { mode: 'off', reason: 'not_agreed' },
     ]);
+  });
+});
+
+// A14 (R13) with D-0041 a and D-0042 a (2026-12-21): PRIVACY.md carries F10 with F19, only D-0004's two distinct
+// extra sentences (not the four F10 repeats), D-0006's fits and the approved In short clause, word for word, read with
+// its line breaks as one space.
+describe('PRIVACY.md holds F10, the two distinct D-0004 sentences (D-0041 a), D-0042 summary clause and D-0006 fits', () => {
+  const D0004_SENTENCES = [
+    'We never see a sample and store none.',
+    'A server whose owner agreed to an earlier text keeps to that text: it sends only measurements taken after the session opened, and no program names.',
+  ];
+  const D0041_REMOVED = [
+    'A server measures its own load every 15 seconds while it runs and keeps the last 15 minutes in its memory, never on disk.',
+    'Measurements leave the server only while a session is open, starting with those it already holds.',
+    "While a server's memory is low, its owner's own session also receives the short names of up to five programs using the most memory, with the memory each uses, read from the computer's list of running programs: never an argument, a file name, a path or a user name.",
+    'People the owner shares the server with never receive those names.',
+  ];
+  const D0042_CLAUSE =
+    "asha sends it the server's load figures, and to the owner's own page while memory is low the short names of up to five programs using the most memory, and,";
+  // The fits of the asha program's own text (F10, F11, F13 of D-0006); F12 is a check with no change.
+  const D0006_FITS = [
+    "asha measures its computer's load every 15 seconds while it runs and keeps the last 15 minutes in its memory, never on disk.",
+    'While a session is open, and only then, it sends that browser the load:',
+    'each by its catalogue id, starting with the measurements it already holds;',
+    "While the memory is low, the owner's own session also receives the short names of up to five programs using the most memory, with the memory each uses, never an argument, a file name, a path or a user name; a person the server is shared with never receives them.",
+    'A server whose owner agreed to an earlier text keeps to that text.',
+    'CPU load, memory used and total, free disk, the number of running agents and the models in use',
+    "never a channel name, a message, a prompt, a file name, a path, a user name or an agent's name",
+    "this server's load figures where telemetry is on (not the names of programs),",
+    'it has no usage tracking, measures its own load only in its memory, and sends nothing to the Company.',
+  ];
+  const read = async (): Promise<string> =>
+    (await readFile(new URL('../../PRIVACY.md', import.meta.url), 'utf8')).replaceAll(/\s+/g, ' ');
+
+  it.each([...D0004_SENTENCES, ...D0006_FITS, D0042_CLAUSE])('holds %s once', async (words) => {
+    expect((await read()).split(words).length - 1).toBe(1);
+  });
+
+  it.each(D0041_REMOVED)('no longer repeats the D-0004 sentence %s', async (words) => {
+    expect(await read()).not.toContain(words);
+  });
+
+  it('no longer says the sentences that D-0004 and D-0006 replaced', async () => {
+    const text = await read();
+    expect(text).not.toContain('it has no telemetry or usage tracking');
+    expect(text).not.toContain('asha sends that browser every 15 seconds its load');
+    expect(text).not.toContain("this server's load figures where telemetry is on, its channels' names");
   });
 });

@@ -233,6 +233,8 @@
     "tests/agents/patterns/building.ts",
     "tests/agents/patterns/demos.json",
     "tests/agents/suite-bounds.ts",
+    "tools/parked-apps.json",
+    "tools/parked-apps.mts",
     "vitest.agents.config.mts"
   ],
   "tests/unit/catalogue-window.test.ts": ["catalogue"],
@@ -345,19 +347,28 @@
   "tests/unit/cloud-channel-frames.test.ts": ["tests/fixtures/cloud/relay-channel-vectors.json"],
   "tests/unit/cloud-channel-relay.test.ts": ["src/daemon/cloud/artifacts.ts"],
   "tests/unit/cloud-channel-settings.test.ts": [
+    "PRIVACY.md",
     "tests/fixtures/agreement-texts/3/notice.txt",
     "tests/fixtures/agreement-texts/3/telemetry.txt",
     "tests/fixtures/agreement-texts/4/notice.txt",
-    "tests/fixtures/agreement-texts/4/telemetry.txt"
+    "tests/fixtures/agreement-texts/4/telemetry.txt",
+    "tests/fixtures/agreement-texts/5/notice.txt",
+    "tests/fixtures/agreement-texts/5/telemetry.txt"
   ],
   "tests/unit/cloud-channels-acceptance.test.ts": ["src/daemon/cloud"],
+  "tests/unit/cloud-checkin.test.ts": ["src/daemon/cloud/index.ts"],
   "tests/unit/cloud-client.test.ts": ["."],
+  "tests/unit/cloud-first-reading-fixture.test.ts": ["tests/unit/fixtures/fm-first-reading-v1.json"],
   "tests/unit/cloud-host-facts.test.ts": ["tests/fixtures/cloud/ioreg-accelerator.txt"],
   "tests/unit/cloud-host-usage.test.ts": ["tests/fixtures/cloud/ioreg-accelerator.txt"],
+  "tests/unit/cloud-memory-summary.test.ts": ["tests/unit/fixtures/fm-pressure-v1.md"],
   "tests/unit/cloud-qr.test.ts": ["tests/fixtures/cloud/qr-codes.json"],
+  "tests/unit/cloud-recent-points.test.ts": ["src/daemon/cloud/recent-points.ts"],
   "tests/unit/cloud-relay-addresses.test.ts": ["asha", "src"],
   "tests/unit/cloud-relay-crypto.test.ts": ["tests/fixtures/cloud/relay-vectors.json"],
+  "tests/unit/cloud-relay-first-reading.test.ts": ["tests/unit/fixtures/fm-first-reading-v1.json"],
   "tests/unit/cloud-relay-keys-memory.test.ts": ["src/daemon/cloud"],
+  "tests/unit/cloud-relay-programs.test.ts": ["src/daemon/cloud/client.ts", "src/daemon/cloud/scheduler.ts"],
   "tests/unit/cloud-relay-publish-bunching.test.ts": ["tests/fixtures/cloud/publish-bunching-vectors.json"],
   "tests/unit/cloud-relay-receive-bunching.test.ts": ["tests/fixtures/cloud/receive-bunching-vectors.json"],
   "tests/unit/cloud-relay-sessions.test.ts": ["tests/fixtures/cloud/receive-bunching-vectors.json"],
@@ -365,6 +376,11 @@
   "tests/unit/cloud-session-user.test.ts": ["src/daemon/cloud"],
   "tests/unit/cloud-signature.test.ts": ["tests/fixtures/cloud/host-signature.json"],
   "tests/unit/cloud-thumbnail.test.ts": ["src/daemon/cloud/thumbnail.ts"],
+  "tests/unit/cloud-usage-sampler.test.ts": [
+    "src/daemon/cloud/cpu-share.ts",
+    "src/daemon/cloud/usage-sampler.ts",
+    "tests/unit/fixtures/fm-first-reading-v1.json"
+  ],
   "tests/unit/coding-docs.test.ts": [
     "images/coding/Dockerfile",
     "images/coding/image.json",
@@ -909,6 +925,10 @@
     "modules/image_generation/module.json",
     "modules/video_generation/module.json"
   ],
+  "tests/unit/film-crew-snapshot.test.ts": [
+    "modules/image_generation/module.json",
+    "modules/video_generation/module.json"
+  ],
   "tests/unit/film-crew-status.test.ts": [
     "docs/film-crew/ladder.md",
     "docs/film-crew/status.md",
@@ -971,7 +991,12 @@
     "tests/agents/film-crew-fixture.test.ts",
     "tests/agents/video-generation-fixture.test.ts"
   ],
-  "tests/unit/gate.test.ts": ["package.json", "tests/agents/patterns/building.json", "tests/studio"],
+  "tests/unit/gate.test.ts": [
+    "package.json",
+    "tests/agents/patterns/building.json",
+    "tests/studio",
+    "tools/parked-apps.json"
+  ],
   "tests/unit/git-helper-bound.test.ts": ["package.json", "tests/helpers"],
   "tests/unit/held-back.test.ts": ["."],
   "tests/unit/hold-tool.test.ts": [
@@ -1369,6 +1394,7 @@
     "tests/agents/p20-b/recorded-run-1-resume-tasks.json",
     "tests/agents/p20-b/recorded-run-1.json"
   ],
+  "tests/unit/parked-apps.test.ts": ["."],
   "tests/unit/pattern-coverage-plan.test.ts": ["docs/plans/archive/orchestration-patterns.md", "docs/testing/index.md"],
   "tests/unit/pattern-coverage-tree.test.ts": [
     "docs/patterns",

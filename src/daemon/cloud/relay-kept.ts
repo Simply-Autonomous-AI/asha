@@ -61,7 +61,15 @@ export class KeptFrames {
    * review of 2026-11-30, M2), so none of it is kept to be sent again.
    */
   channelsOff(): void {
-    for (const [n, held] of this.frames) if (CHANNEL_FRAMES.has(held.kind)) this.drop(n, held);
+    this.letGo(CHANNEL_FRAMES);
+  }
+
+  /**
+   * Every kept frame of these kinds may no longer be sent (fleet-readings R23): each is let go at once, so an `again`
+   * naming one is refused as for any frame no longer kept.
+   */
+  letGo(kinds: ReadonlySet<string>): void {
+    for (const [n, held] of this.frames) if (kinds.has(held.kind)) this.drop(n, held);
   }
 
   /**

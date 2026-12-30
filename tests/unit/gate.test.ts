@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { configDefaults } from 'vitest/config';
 import {
   buildDigest,
@@ -44,9 +44,9 @@ import { QUICK_STEPS, STEPS, type GateStep } from '../../tools/gate/steps.mjs';
 import { FILM_CREW_TEAM_SUITES } from '../agents/film-crew-team-suites.js';
 import { buildingExcluded, readBuilding } from '../agents/patterns/building.js';
 import { HOOK_MS, TEST_MS } from '../agents/suite-bounds.js';
-import agentsConfig from '../../vitest.agents.config.mjs';
 import filmCrewTeamConfig from '../../vitest.film-crew-team.config.mjs';
 import { present } from '../../src/shared/assert-present.js';
+import { ALL_APPS_ENV, type ParkedApps } from '../../tools/parked-apps.mjs';
 import { byCodeUnit } from '../../src/shared/order.js';
 import studioConfig from '../../vitest.studio.config.mjs';
 
@@ -55,6 +55,18 @@ import studioConfig from '../../vitest.studio.config.mjs';
 
 const REPORTERS = '--reporter=default --reporter=./tools/gate/reporter.mts';
 const MINUTE = 60_000;
+
+/** The agent config as vitest loads it with ASHA_ALL_APPS unset, whatever the test runner's own environment has. */
+async function agentsConfigWithoutAllApps() {
+  vi.stubEnv(ALL_APPS_ENV, undefined);
+  vi.resetModules();
+  try {
+    return (await import('../../vitest.agents.config.mjs')).default;
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+}
 
 describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
   it('is the fourteen steps, in order, each with its exact command, vitest flag, group and bound', () => {
@@ -90,6 +102,7 @@ describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
         vitest: true,
         group: false,
         boundMs: 310 * MINUTE,
+        suites: ['tests/agents/film-crew-fixture.test.ts', 'tests/agents/video-generation-fixture.test.ts'],
       },
       {
         name: 'eval',
@@ -208,14 +221,14 @@ describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
     expect(studioConfig.test?.include).toContain('tests/studio/**/*.test.ts');
   });
 
-  it('runs the film crew team’s two suites in their own step and leaves them out of `test:agents` (gate-modes R7)', () => {
+  it('runs the film crew team’s two suites in their own step and leaves them out of `test:agents` (gate-modes R7)', async () => {
     expect(FILM_CREW_TEAM_SUITES).toEqual([
       'tests/agents/film-crew-fixture.test.ts',
       'tests/agents/video-generation-fixture.test.ts',
     ]);
     // That each suite file exists is tests/unit/gate-tree.test.ts's: both are the film crew's, which the public export
     // leaves out (docs/plans/archive/oss-release.md R12, the owner's answer to oss-0-2-8-film-crew).
-    const agents = agentsConfig.test;
+    const agents = (await agentsConfigWithoutAllApps()).test;
     const filmCrew = filmCrewTeamConfig.test;
     expect([agents?.include, agents?.exclude]).toEqual([
       ['tests/agents/**/*.test.ts'],
@@ -224,6 +237,11 @@ describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
         ...buildingExcluded(readBuilding(fileURLToPath(new URL('../..', import.meta.url))), process.env),
         'tests/agents/film-crew-fixture.test.ts',
         'tests/agents/video-generation-fixture.test.ts',
+        // The parked applications' suites (tools/parked-apps.json), the film crew's two above already left out.
+        'tests/agents/video-generation-workflow.test.ts',
+        'tests/agents/model-training-twin.test.ts',
+        'tests/agents/coding-team.test.ts',
+        'tests/agents/coding-team-images.test.ts',
         // A studio test outside tests/studio/ (the owner's answer (b) to resource-scheduler-sandbox-test-location):
         // vitest.studio.config.mts runs it, this step never.
         'tests/agents/**/*.studio.test.ts',
@@ -246,7 +264,12 @@ describe('the step list (gate-modes R1, R7, R8, R12; A1)', () => {
       testTimeout: TEST_MS,
       hookTimeout: HOOK_MS,
     };
-    expect(agents).toEqual({ include: agents?.include, exclude: agents?.exclude, ...shared });
+    expect(agents).toEqual({
+      include: agents?.include,
+      exclude: agents?.exclude,
+      ...shared,
+      globalSetup: [...shared.globalSetup, 'tools/parked-apps.mts'],
+    });
     expect(filmCrew).toEqual({ include: filmCrew?.include, ...shared });
   });
 });
@@ -288,6 +311,8 @@ interface WorldOptions {
   readonly gitFails?: boolean;
   readonly nodeVersion?: string;
   readonly nvmrc?: string | null;
+  readonly parked?: ParkedApps;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 // Microtasks the runner awaits between a process's end and the next step's start.
@@ -327,6 +352,8 @@ function world(options: WorldOptions = {}) {
     pid: 4242,
     root: '/repo',
     steps: options.steps ?? FAKE_STEPS,
+    parked: options.parked ?? { rulings: [], apps: [] },
+    env: options.env ?? {},
     now: () => clock,
     setTimeout: (fn, ms) => addTimer(fn, ms, null),
     clearTimeout: (handle) => timers.delete(handle as number),
@@ -966,6 +993,91 @@ describe('the runner (gate-modes R1–R4, R6, R7, R10, R12; A2)', () => {
         ],
       }),
     ]);
+  });
+
+  const PARKED_SAMPLE: ParkedApps = {
+    rulings: [
+      { ruling: 'R297', date: '2026-12-19', words: 'w1' },
+      { ruling: 'owner', date: '2026-12-29', words: 'w2' },
+    ],
+    apps: [{ name: 'film crew', returns: 'when live', files: ['tests/agents/film-crew-fixture.test.ts'] }],
+  };
+  const PARKED_LINE =
+    "parked by the owner's rulings R297 (2026-12-19) and the owner's ruling of 2026-12-29: 1 suite file left out (film crew: tests/agents/film-crew-fixture.test.ts); listed in tools/parked-apps.json; ASHA_ALL_APPS=1 runs everything";
+  const PARKED_STEP =
+    "⊘ crew parked by the owner's rulings R297 (2026-12-19) and the owner's ruling of 2026-12-29: all 1 of its suite files are listed in tools/parked-apps.json; ASHA_ALL_APPS=1 runs them";
+
+  it('shows a step whose every suite is parked as parked with the ruling, starts nothing for it, is not called passed, and runs on', async () => {
+    const steps = [step('a'), step('crew', { suites: ['tests/agents/film-crew-fixture.test.ts'] }), step('d')];
+    const w = world({ steps, parked: PARKED_SAMPLE });
+    const done = runGate(w.deps);
+    await settle();
+    // Only a started: the parked step starts no process.
+    expect(w.procs.map((p) => p.spec)).toEqual([{ file: 'run', args: ['a', '--flag'], progressPath: null }]);
+    expect(w.out()).toEqual([START_LINE, PARKED_LINE]);
+    await end(w, 0, 0, 1000);
+    expect(w.out()).toEqual([START_LINE, PARKED_LINE, '✓ a 1.0s', PARKED_STEP]);
+    expect(w.procs).toHaveLength(2);
+    expect(w.procs[1]?.spec).toEqual({ file: 'run', args: ['d', '--flag'], progressPath: null });
+    await end(w, 1, 0, 500);
+    expect(await done).toBe(0);
+    expect(w.out()).toEqual([START_LINE, PARKED_LINE, '✓ a 1.0s', PARKED_STEP, '✓ d 0.5s', 'gate: passed in 1.5s']);
+    expect(historyOf(w)).toEqual([
+      {
+        id: RUN_ID,
+        commit: 'abc123',
+        dirty: false,
+        mode: 'quiet',
+        result: 'passed',
+        ms: 1500,
+        steps: [
+          { name: 'a', outcome: 'passed', ms: 1000 },
+          { name: 'crew', outcome: 'parked', ms: null },
+          { name: 'd', outcome: 'passed', ms: 500 },
+        ],
+      },
+    ]);
+  });
+
+  it('runs the parked step when ASHA_ALL_APPS=1 and prints that every agent suite runs', async () => {
+    const steps = [step('a'), step('crew', { suites: ['tests/agents/film-crew-fixture.test.ts'] })];
+    const w = world({ steps, parked: PARKED_SAMPLE, env: { ASHA_ALL_APPS: '1' } });
+    const done = runGate(w.deps);
+    await settle();
+    expect(w.out()).toEqual([
+      START_LINE,
+      "every application's agent suites run (ASHA_ALL_APPS=1): the 1 suite file the owner's rulings R297 (2026-12-19) and the owner's ruling of 2026-12-29 park are in",
+    ]);
+    await end(w, 0, 0, 1000);
+    expect(w.procs).toHaveLength(2);
+    expect(w.procs[1]?.spec).toEqual({ file: 'run', args: ['crew', '--flag'], progressPath: null });
+    await end(w, 1, 0, 500);
+    expect(await done).toBe(0);
+    expect(w.out().slice(-2)).toEqual(['✓ crew 0.5s', 'gate: passed in 1.5s']);
+    expect(historyOf(w)).toEqual([
+      expect.objectContaining({
+        result: 'passed',
+        steps: [
+          { name: 'a', outcome: 'passed', ms: 1000 },
+          { name: 'crew', outcome: 'passed', ms: 500 },
+        ],
+      }),
+    ]);
+  });
+
+  it('runs a step with any suite not parked, and a composed record of no parked files adds no line', async () => {
+    const steps = [
+      step('crew', {
+        suites: ['tests/agents/film-crew-fixture.test.ts', 'tests/agents/coding-isolation.test.ts'],
+      }),
+    ];
+    const w = world({ steps, parked: PARKED_SAMPLE });
+    const done = runGate(w.deps);
+    await settle();
+    expect(w.procs).toHaveLength(1);
+    await end(w, 0, 0, 100);
+    expect(await done).toBe(0);
+    expect(w.out()).toEqual([START_LINE, PARKED_LINE, '✓ crew 0.1s', 'gate: passed in 0.1s']);
   });
 
   it('ends before any step, naming the call, when a git call fails', async () => {

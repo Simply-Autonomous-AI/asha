@@ -1255,6 +1255,7 @@ async function laneWorld(publishMs: number, told = true): Promise<{ w: World; la
     cal: 'cal-s1',
     role: 'owner',
     waiting: (kind) => waiting.filter((each) => each.kind === kind).length,
+    reads: () => new Set(),
     send: (frame: Exclude<HostFrame, { readonly kind: 'host_bye' }>) => {
       if (!('body' in frame)) throw new Error('not a frame of these kinds');
       const body = { k: frame.kind, ...frame.body };

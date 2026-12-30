@@ -3,8 +3,8 @@
 // `npm ci` or during a gate run. Each browser's executable is checked before it is launched, and a missing one fails
 // naming that step (Playwright's own error names another package's command).
 
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -72,5 +72,16 @@ const TYPES: Readonly<Record<BrowserName, BrowserType>> = { chromium, firefox };
  * tests/unit/portal-guards.test.ts requires.
  */
 export async function launchBrowser(name: BrowserName): Promise<Browser> {
-  return TYPES[name].launch({ headless: true, executablePath: requireBrowser(name) });
+  return TYPES[name].launch({ headless: true, executablePath: requireBrowser(name), env: browserEnv(name) });
+}
+
+/**
+ * The environment a browser starts with: Firefox's app-data folder on macOS 27 (`~/Library/Application Support/Firefox`)
+ * is protected from a browser launched by a terminal or agent host, and Firefox refuses to start there with "Could not
+ * find profile folder." even with `-profile` (playwright #42768, Mozilla 2060476). `MOZ_APP_DATA` moves it to a folder of
+ * this run's own, removed with the run's temporary folder (tests/helpers/run-temp.ts).
+ */
+function browserEnv(name: BrowserName): NodeJS.ProcessEnv {
+  if (name !== 'firefox' || process.platform !== 'darwin') return { ...process.env };
+  return { ...process.env, MOZ_APP_DATA: mkdtempSync(join(tmpdir(), 'asha-firefox-appdata-')) };
 }

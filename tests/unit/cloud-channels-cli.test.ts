@@ -69,7 +69,7 @@ const MODE_ON = "Channels are on for this server: its account's browser can read
 const MODE_WATCH = "Channels are watch-only for this server: its account's browser can read them, not write to them.";
 const OFFERED = { kind: 'ok', value: { ...STARTED, relay: true, channels: true } } as const;
 const CLOUD_USAGE =
-  '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>, hardware on [agree]|off\n';
+  '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>, hardware on [agree]|off\n';
 /** The question raising the mode asks at a terminal (the security review of 2026-11-30, M1). */
 const RAISE_ON =
   "This server is bound to testuser2. If this is your own account, press Enter to let its browser read and write this server's channels; Ctrl-C changes nothing.";
@@ -136,9 +136,11 @@ interface AgreedCall {
   readonly how: AgreementHow;
 }
 
-// The texts the 0.2.16 line reads, as numbers of their own: a stored 5 is read, a stored 6 is not.
+// The texts this line reads, as numbers of their own: a stored 5 and a stored 6 are read (6 at text 5's scope,
+// FM-E06-S01-T07), and a stored 7 is not.
 const TEXT_5 = 5;
 const TEXT_6 = 6;
+const TEXT_7 = 7;
 
 async function world(options: WorldOptions = {}) {
   const home = await mkdtemp(join(tmpdir(), 'asha-cloud-channels-cli-'));
@@ -493,7 +495,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
   });
 
   // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): reading a 5 changes what is read, never what is stored.
-  it('stores the number 4 at a login, in channels.json and in host-facts.json, though a stored 5 is read', async () => {
+  it('stores the number 5 at a login (text 5, FM-E02-S01-T02 R11), in channels.json and in host-facts.json', async () => {
     const w = await world({ typed: [''] });
     w.fake.starts.push(OFFERED);
     w.fake.polls.push({ kind: 'ok', value: BOUND });
@@ -505,7 +507,7 @@ describe("--login's agreement where bind/start offers channels (R1)", () => {
       usageText: number;
     };
     const stored = [channels.agreement.number, facts.usageText];
-    expect(stored).toEqual([4, 4]);
+    expect(stored).toEqual([5, 5]);
   });
 
   it("refuses a user=<id> of another account's form before anything is started", async () => {
@@ -704,7 +706,7 @@ describe('--cloud channels off|watch|on (R36)', () => {
   it.each([
     ['text 1, the earlier one', 1],
     ['text 2, before CPU use and GPU use were named', 2],
-    ['a later number', TEXT_6],
+    ['a later number', TEXT_7],
   ])('asked for on where it is stored under %s, asks for the current text again (R36)', async (_name, number) => {
     const w = await world({ typed: ['', ''] });
     await bindFirst(w);
@@ -1029,13 +1031,15 @@ describe("--cloud status's channel lines (R36)", () => {
     );
   });
 
-  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): a server that went back from 0.2.17 holds a stored 5.
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10) and FM-E06-S01-T07: a stored 5 and a stored 6 are
+  // accepted (6 at text 5's scope), and only a number above the readable bound, such as 7, is called older.
   it.each([
     [TEXT_5, "on: this account's browser can read and write them", `text ${String(TEXT_5)}, at the terminal`],
+    [TEXT_6, "on: this account's browser can read and write them", `text ${String(TEXT_6)}, at the terminal`],
     [
-      TEXT_6,
+      TEXT_7,
       `off until agreed: on is stored without the current agreement (asha --cloud channels on shows it)`,
-      `text ${String(TEXT_6)}, at the terminal; not the current text ${String(AGREEMENT_NUMBER)}, so channels stay off`,
+      `text ${String(TEXT_7)}, at the terminal; not the current text ${String(AGREEMENT_NUMBER)}, so channels stay off`,
     ],
   ])('says a stored %s by its own number, older only when it is refused', async (number, mode, words) => {
     const w = await world();
@@ -1233,7 +1237,7 @@ describe('--cloud artifacts on|off (files plan R3)', () => {
     await bindFirst(w);
     await expect(cloud(w.ctx, ['artifacts', 'maybe'], w.io)).resolves.toBe(2);
     expect(w.errors()).toBe(
-      '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, hardware on [agree]|off\n',
+      '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, hardware on [agree]|off\n',
     );
   });
 });
@@ -1506,7 +1510,7 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
   const NO_TERMINAL_HARDWARE =
     'Hardware stays off: the notice above cannot be agreed to without a terminal. To agree without one: asha --cloud hardware on agree\n';
   const USAGE =
-    '--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, apps on|off, hardware on [agree]|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n';
+    '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off, apps on|off, hardware on [agree]|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n';
 
   /** A bound home with live on and everything else as a binding that agreed to nothing leaves it. */
   async function boundOff(options: WorldOptions = {}): Promise<World> {
@@ -1625,28 +1629,32 @@ describe('--cloud all on|off (cloud-connect-all R1 to R5)', () => {
     });
   });
 
-  // FM-E02-S01-T02 (R1, A10): telemetryOn reads the stored number through agreementAccepted, so 0.2.16 counts a 5 as agreed.
-  it('on, under a stored text 5 for channels: telemetry turns on with no text shown, no mint and no line read', async () => {
-    const w = await boundOff({ typed: ['unread'], files: false });
-    const held = { number: storedAgreement(TEXT_5), at: '2026-12-20T10:00:00.000Z', how: 'terminal' } as const;
-    await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: held, user: 'olga' });
-    await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
-    expect(w.errors()).toBe('');
-    expect(w.text()).toContain('Telemetry is on for this server.');
-    expect(w.text()).not.toContain(agreementText('olga'));
-    expect({ minted: w.minted, typedLeft: w.typedLeft() }).toEqual({ minted: [], typedLeft: 1 });
-    await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ telemetry: true });
-    await expect(w.channels.stored(HOST_ID)).resolves.toEqual({
-      hostId: HOST_ID,
-      mode: 'on',
-      agreement: held,
-      user: 'olga',
-    });
-  });
+  // FM-E02-S01-T02 (R1, A10) and FM-E06-S01-T07: telemetryOn reads the stored number through agreementAccepted, so a
+  // stored 5 or 6 counts as agreed at text 5's scope.
+  it.each([TEXT_5, TEXT_6])(
+    'on, under a stored text %s for channels: telemetry turns on with no text shown, no mint and no line read',
+    async (number) => {
+      const w = await boundOff({ typed: ['unread'], files: false });
+      const held = { number: storedAgreement(number), at: '2026-12-20T10:00:00.000Z', how: 'terminal' } as const;
+      await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: held, user: 'olga' });
+      await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.ok);
+      expect(w.errors()).toBe('');
+      expect(w.text()).toContain('Telemetry is on for this server.');
+      expect(w.text()).not.toContain(agreementText('olga'));
+      expect({ minted: w.minted, typedLeft: w.typedLeft() }).toEqual({ minted: [], typedLeft: 1 });
+      await expect(w.relay.settings(HOST_ID)).resolves.toMatchObject({ telemetry: true });
+      await expect(w.channels.stored(HOST_ID)).resolves.toEqual({
+        hostId: HOST_ID,
+        mode: 'on',
+        agreement: held,
+        user: 'olga',
+      });
+    },
+  );
 
-  it('on, under a stored text 6 for channels: the text is asked for again, and where the stage refuses telemetry stays off, exit 1', async () => {
+  it('on, under a stored text 7 for channels: the text is asked for again, and where the stage refuses telemetry stays off, exit 1', async () => {
     const w = await boundOff({ typed: ['unread'], files: false });
-    const held = { number: storedAgreement(TEXT_6), at: '2026-12-20T10:00:00.000Z', how: 'terminal' } as const;
+    const held = { number: storedAgreement(TEXT_7), at: '2026-12-20T10:00:00.000Z', how: 'terminal' } as const;
     await w.channels.write({ hostId: HOST_ID, mode: 'on', agreement: held, user: 'olga' });
     w.mint.push({ kind: 'ok', grant: grant(false) }, { kind: 'ok', grant: grant(false) });
     await expect(cloud(w.ctx, ['all', 'on'], w.io)).resolves.toBe(EXIT.failed);

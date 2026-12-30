@@ -78,6 +78,7 @@ import type { Ctx } from './commands.js';
 import { artifactLines, artifactWords, setArtifacts } from './cloud-artifacts.js';
 import { agreeToThumbnailer, thumbnailerLicence, type ThumbnailerLicence } from './thumbnailer-licence.js';
 import { agreeWord, channelLines, channelWords, setChannels } from './cloud-channels.js';
+import { renewText5, renewalOffer, renewalQuestion, type UsageIo } from './cloud-usage.js';
 import {
   INFERENCE_USAGE,
   cloudInferenceIo,
@@ -194,7 +195,7 @@ export interface LoginIo {
    * written at each bind, by `--cloud hardware` and by the question `--login` asks a bound server that was never asked,
    * and removed at `--logout`. Absent, none of these happens and `--cloud` knows no `hardware` verb.
    */
-  readonly hostFacts?: Pick<HostFactsFile, 'stored' | 'write' | 'recordNotice' | 'remove'>;
+  readonly hostFacts?: Pick<HostFactsFile, 'stored' | 'write' | 'recordNotice' | 'recordOffer' | 'remove'>;
   /**
    * An application's launch switch (docs/plans/archive/applications.md R64): `ASHA_HOME/cloud/apps.json`. Absent, `--cloud`
    * knows no `apps` verb, `--cloud status` prints no `apps` line and `--login` neither says nor stores it.
@@ -358,14 +359,25 @@ function loginWords(ctx: Ctx, args: readonly string[]): LoginWords | undefined {
 /**
  * Cloud Connect 2's telemetry lines (the web plan's Telemetry, R27), printed before the code where `relay` is true; its
  * second line names CPU use and GPU use since 2026-12-02 (docs/plans/archive/host-facts.md R10), with text 3; text 4 (since
- * 2026-12-16) leaves them as they were.
+ * 2026-12-16) leaves them as they were. Text 5 (FM-E02-S01-T02, docs/plans/server.md#fleet-readings, R13) says the
+ * words of the owner's answer (a) to D-0008, 2026-12-20, "Telemetry lines shown under text 5", word for word.
  */
 export const TELEMETRY_LINES = [
-  "While you have this server's page open, the account you bind can also see its load:",
-  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models,',
-  'every 15 seconds, encrypted between your browser and your server and stored nowhere.',
+  'This server measures its load every 15 seconds while it runs and keeps the last 15 minutes in memory only.',
+  "While this server's page is open, the account you bind can see it, starting with the minutes it holds:",
+  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models.',
+  'While memory is low, you alone also see the short names of the programs using the most memory.',
+  'It travels encrypted between your browser and your server and is stored nowhere.',
   'Turn it off at any time on this machine:  asha --cloud telemetry off',
 ].join('\n');
+
+/** What the renewal reaches, where this harness stores each of its files; undefined where one is not stored. */
+function usageIoOf(io: LoginIo): UsageIo | undefined {
+  const { store, channels, relay, hostFacts } = io;
+  return channels === undefined || relay === undefined || hostFacts === undefined
+    ? undefined
+    : { store, channels, hostFacts, relay, telemetryLines: TELEMETRY_LINES };
+}
 
 /** `asha --login` (R17, R18, R44, R53, R54; Cloud Connect 2's R27; Cloud Connect 3's R1). */
 export async function login(ctx: Ctx, args: readonly string[], io: LoginIo): Promise<number> {
@@ -519,6 +531,9 @@ class LoginRun {
     // FM-E01-S01-T02: a server bound before the hardware notice existed is asked once; an answer is honoured after.
     const asked = await this.askHardware(existing.binding.hostId);
     if (asked !== undefined) return asked;
+    // FM-E02-S01-T02, D-0008 (a): a server held at text 3 or 4 is offered text 5 once, at a terminal.
+    const offered = await this.offerText5(existing.binding.hostId);
+    if (offered !== undefined) return offered;
     // cloud-connect-all R10: the features that are off, and the one command that turns them on.
     const off = await offFeatures(this.io, existing.binding.hostId);
     if (off.length > 0) this.out(`Off for this server: ${off.join(', ')}. To turn them all on: ${ALL_ON_COMMAND}`);
@@ -564,6 +579,28 @@ class LoginRun {
     if (yes) await sayTurnedOn(this.ctx, store, hostId);
     else this.out(HARDWARE_LOGIN_NO_LINE);
     return undefined;
+  }
+
+  /**
+   * FM-E02-S01-T02, R12, D-0008 (a): where this binding's governing text is 3 or 4 and telemetry is on, at a terminal,
+   * asks once per binding `Your approval is for text <n>. Show text 5 now? [Y/n]` and records the answer (`offered` in
+   * host-facts.json) whatever it was; an empty line, `y` or `yes` goes on as `asha --cloud telemetry on` does, and any
+   * other line renews nothing. Ctrl-C, the input's end and no terminal record nothing, so the offer stays. Undefined to go on, else the exit code that ends the login (Ctrl-C).
+   */
+  private async offerText5(hostId: string): Promise<number | undefined> {
+    const usage = usageIoOf(this.io);
+    if (usage === undefined || !this.ctx.input.isTerminal) return undefined;
+    const held = await renewalOffer(this.ctx, usage, hostId);
+    if (held === undefined) return undefined;
+    this.out(renewalQuestion(held));
+    const line = await this.answer();
+    if (line === INTERRUPTED) return EXIT.interrupted;
+    if (line === undefined) return undefined;
+    // D-0008 (a): any line answers, so no later login asks; Ctrl-C and the input's end are not answers.
+    await usage.hostFacts.recordOffer(hostId, AGREEMENT_NUMBER);
+    if (!YES.has(line.trim().toLowerCase())) return undefined;
+    const done = await renewText5(this.ctx, usage, { agree: false });
+    return done === EXIT.interrupted ? done : undefined;
   }
 
   /** One code: start, show, poll until bound, expired or refused. */
@@ -1051,10 +1088,10 @@ function cloudUsage(io: LoginIo): string {
   const hardware = io.hostFacts === undefined ? '' : ', hardware on [agree]|off';
   const inference = apps + hardware + (io.inference === undefined ? '' : `, or ${INFERENCE_USAGE}`);
   if (io.channels === undefined)
-    return `--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off${inference}\n`;
+    return `--cloud takes status, all on|off, live on|off, telemetry on [agree]|off or sharing on|off${inference}\n`;
   return io.artifacts === undefined || io.thumbnailer === undefined
-    ? `--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>${inference}\n`
-    : `--cloud takes status, all on|off, live on|off, telemetry on|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off${inference}\n`;
+    ? `--cloud takes status, all on|off, live on|off, telemetry on [agree]|off, sharing on|off or channels off|watch|on with user=<id> and agree or agree=<user name>${inference}\n`
+    : `--cloud takes status, all on|off, live on|off, telemetry on [agree]|off, sharing on|off, channels off|watch|on with user=<id> and agree or agree=<user name>, or artifacts on [agree]|off${inference}\n`;
 }
 
 /**
@@ -1081,6 +1118,7 @@ export async function cloud(ctx: Ctx, args: readonly string[], io: LoginIo): Pro
   const { relay, channels, relayToken } = io;
   const which = SWITCHES.find((each) => each === verb);
   if (relay !== undefined && verb === 'all') return setAll(ctx, io, relay, args.slice(1));
+  if (relay !== undefined && isTelemetryOn(args)) return telemetryOnWords(ctx, io, relay, args[2] === 'agree');
   if (relay !== undefined && which !== undefined && args.length === 2 && (value === 'on' || value === 'off'))
     return setSwitch(ctx, io, relay, which, value === 'on');
   const own = relay === undefined ? undefined : ownWordsVerb(ctx, io, args);
@@ -1103,6 +1141,28 @@ export async function cloud(ctx: Ctx, args: readonly string[], io: LoginIo): Pro
     return EXIT.usage;
   }
   return cloudStatus(ctx, io);
+}
+
+/** The words `telemetry on` and `telemetry on agree`. */
+function isTelemetryOn(args: readonly string[]): boolean {
+  return (
+    args[0] === 'telemetry' && args[1] === 'on' && (args.length === 2 || (args.length === 3 && args[2] === 'agree'))
+  );
+}
+
+/**
+ * `asha --cloud telemetry on [agree]` (FM-E02-S01-T02, R12): a server held at text 3 or 4 is shown text 5 first and
+ * renewed; any other goes on as the switch's command did.
+ */
+async function telemetryOnWords(
+  ctx: Ctx,
+  io: LoginIo,
+  relay: NonNullable<LoginIo['relay']>,
+  agree: boolean,
+): Promise<number> {
+  const usage = usageIoOf(io);
+  const renewed = usage === undefined ? undefined : await renewText5(ctx, usage, { agree });
+  return renewed ?? setSwitch(ctx, io, relay, 'telemetry', true);
 }
 
 /** `all on`'s steps (cloud-connect-all R1), in its order: each the function the switch's own command runs. */

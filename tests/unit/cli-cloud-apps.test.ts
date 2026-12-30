@@ -143,7 +143,7 @@ describe('asha --cloud apps on|off (R64; A46)', () => {
     const w = await world();
     await expect(cloud(w.ctx, ['ring'], w.io)).resolves.toBe(2);
     expect(w.err.join('')).toBe(
-      '--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off, apps on|off\n',
+      '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off or sharing on|off, apps on|off\n',
     );
   });
 });

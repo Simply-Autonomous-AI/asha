@@ -1,8 +1,8 @@
 // The stop point on `main` (docs/plans/archive/patterns-phase-3.md R5, A20): a suite file listed in
 // tests/agents/patterns/building.json is left out of the agent suite, unless ASHA_RECORDED_RUN names it. Proven on
 // the real config file with vitest's own file listing, in a scratch folder holding a byte-identical copy of the config
-// and of its helpers (building.ts, film-crew-team-suites.ts, suite-bounds.ts and timing.ts), two trivial suite files, and a no-op in place of the
-// machine-wide agent-suite lock.
+// and of its helpers (building.ts, film-crew-team-suites.ts, suite-bounds.ts, timing.ts, parked-apps.mts and
+// parked-apps.json), two trivial suite files, and a no-op in place of the machine-wide agent-suite lock.
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -28,6 +28,10 @@ function scratch(listed: readonly string[]): string {
     join(ROOT, 'tests/agents/film-crew-team-suites.ts'),
     join(root, 'tests/agents/film-crew-team-suites.ts'),
   );
+  // The parked applications' record, which the config reads to leave their suites out.
+  mkdirSync(join(root, 'tools'), { recursive: true });
+  for (const file of ['tools/parked-apps.mts', 'tools/parked-apps.json'])
+    copyFileSync(join(ROOT, file), join(root, file));
   // The config's bounds (tests/agents/suite-bounds.ts) and the stop they derive from.
   mkdirSync(join(root, 'src/shared'), { recursive: true });
   for (const file of ['tests/agents/suite-bounds.ts', 'src/shared/timing.ts'])

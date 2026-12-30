@@ -84,8 +84,8 @@ describe('asha --resources (R33, A22)', () => {
     const logger = new RecordingLogger();
     const runner = new FakeRunner().on('lsof -a -p 4242', ok('p4242\nftxt\nn/opt/ds/bin/llama-server\n'));
     const scheduler = new Scheduler({
-      reader: { read: () => Promise.resolve(fixture()) },
-      vmProcesses: { pids: () => Promise.resolve(new Set()) },
+      reader: { read: () => Promise.resolve(fixture()), readManaged: () => Promise.resolve(fixture()) },
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
       vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
       tenants: () => Promise.resolve([{ name: 'owner-deepseek', path: '/opt/ds/bin/llama-server', claimGiB: 25 }]),
       tenantMatcher: new TenantMatcher(runner, logger),
@@ -198,7 +198,7 @@ describe("a foreign process's title and arguments (R33, R34; A22's canary)", () 
     const runner = new TitledPs();
     const scheduler = new Scheduler({
       reader: new SystemMemoryReader({ runner, hwMemsizeBytes: () => 512 * 1_073_741_824, now: () => 0, logger }),
-      vmProcesses: { pids: () => Promise.resolve(new Set()) },
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
       vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
       tenants: () => Promise.resolve([{ name: 'sleeper', path: '/bin/sleep', claimGiB: 1 }]),
       tenantMatcher: new TenantMatcher(new FakeRunner().on('lsof', ok('p4242\nftxt\nn/usr/bin/sleep\n')), logger),

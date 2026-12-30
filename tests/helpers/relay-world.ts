@@ -40,6 +40,7 @@ import {
   transcript,
   type DirectionKeys,
 } from '../../src/daemon/cloud/relay-crypto.js';
+import { HostFactsFile } from '../../src/daemon/cloud/host-facts.js';
 import { RelayFiles } from '../../src/daemon/cloud/relay-settings.js';
 import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import { isAlive } from '../../src/daemon/process/index.js';
@@ -770,6 +771,26 @@ export class RelayWorld {
         user: STORED_USER,
       });
     if (switches.apps !== undefined) await new AppsFiles(cloudDir).write({ hostId: HOST_ID, on: switches.apps });
+  }
+
+  /** Telemetry turned on or off at the machine, as `asha --cloud telemetry on|off` writes it; live and sharing stay on. */
+  async setTelemetry(on: boolean): Promise<void> {
+    await new RelayFiles(this.world.paths.cloudDir).writeSettings({
+      hostId: HOST_ID,
+      live: true,
+      telemetry: on,
+      sharing: true,
+    });
+  }
+
+  /** The hardware notice agreed (or not) for this binding, as `host-facts.json` holds it after `--login`. */
+  async agreeHardware(agreed: boolean): Promise<void> {
+    await new HostFactsFile(this.world.paths.cloudDir).recordNotice(HOST_ID, agreed);
+  }
+
+  /** `host-facts.json` damaged: a file no command writes. */
+  async damageHostFacts(): Promise<void> {
+    await writeFile(join(this.world.paths.cloudDir, 'host-facts.json'), '{"hostId": ');
   }
 
   /** `channels.json` damaged: a file no command writes. */

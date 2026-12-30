@@ -20,12 +20,13 @@
 // the director's shown notes.
 
 import { createHash } from 'node:crypto';
-import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 
+import { copyAsNewFile } from '../helpers/new-file-copy.js';
 import { REPO, agentSuite, daemonAddress, type AgentSuite } from './support.js';
 import {
   assertBuild,
@@ -115,7 +116,7 @@ const builds: Build[] = [];
 beforeAll(async () => {
   ({ suite, sent } = keepingSent(await agentSuite('image-generation-fixture', 'main')));
   work = await mkdtemp(join(tmpdir(), 'asha-t2i-'));
-  await copyFile(JPEG_SOURCE, join(work, JPEG));
+  await copyAsNewFile(JPEG_SOURCE, join(work, JPEG));
   fixtureSha256 = createHash('sha256')
     .update(await readFile(join(REPO, 'modules', TEAM, 'checks', 'fixture.png')))
     .digest('hex');

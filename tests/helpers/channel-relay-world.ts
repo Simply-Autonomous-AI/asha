@@ -317,6 +317,7 @@ export function world(): World {
         cal: who?.cal ?? `cal-${sid}`,
         role: who?.role ?? 'owner',
         waiting: () => w.waiting,
+        reads: () => new Set(),
         send: (frame: HostFrame) => {
           if (!('body' in frame)) throw new Error('not a channel frame');
           sent.get(sid)?.push({ k: frame.kind, ...frame.body });

@@ -1,0 +1,78 @@
+{
+  "schema": "fm-first-reading-fixture/1",
+  "id": "fm-first-reading-v1",
+  "source": "FM-E02-S02-T02 A1; references/FM/trace.md limits; harness 0b9fc8818 and web d2db58cf inputs",
+  "date": "2026-12-23",
+  "clock": {
+    "wallMs": 1700000000000,
+    "windowMs": 15000,
+    "windows": [
+      { "startMs": 0, "endMs": 15000 },
+      { "startMs": 15000, "endMs": 30000 },
+      { "startMs": 30000, "endMs": 45000 }
+    ],
+    "acceptedWindowMs": [14000, 30000],
+    "rejectedWindowMs": [13999, 30001]
+  },
+  "stable": {
+    "busyTicks": 25,
+    "totalTicks": 100,
+    "gpuPolls": [20, 40, 20, 40, 20, 40, 20, 40, 20, 40],
+    "gpuFailures": 5,
+    "memoryUsedBytes": 6442450944,
+    "memoryTotalBytes": 8589934592,
+    "expected": { "cpuPercent": 25, "gpuPercent": 30, "memoryPercent": 75 }
+  },
+  "step": {
+    "windowIndex": 2,
+    "busyTicks": 75,
+    "totalTicks": 100,
+    "gpuPolls": [80, 80, 80, 80, 80, 80, 80, 80, 80, 80],
+    "gpuFailures": 0,
+    "memoryUsedBytes": 4294967296,
+    "memoryTotalBytes": 8589934592,
+    "expected": { "cpuPercent": 75, "gpuPercent": 80, "memoryPercent": 50 }
+  },
+  "ninePolls": {
+    "validPolls": 9,
+    "expectedGpuPercent": "absent",
+    "reject": 0
+  },
+  "handshake": {
+    "openMs": 20000,
+    "readsAfterOpenMs": 0,
+    "firstFrame": {
+      "windowEndMs": 15000,
+      "at": 1700000015000,
+      "ageMs": 5000,
+      "nextMs": 10000,
+      "expected": { "cpuPercent": 25, "gpuPercent": 30, "memUsed": 6442450944, "memTotal": 8589934592 }
+    },
+    "forcedRepeat": {
+      "readsAfterOpenMs": 1000,
+      "sameAt": 1700000015000,
+      "extraFramesForWindow": 1,
+      "expected": { "cpuPercent": 25, "gpuPercent": 30, "memUsed": 6442450944, "memTotal": 8589934592 }
+    },
+    "nextClose": {
+      "windowEndMs": 30000,
+      "at": 1700000030000,
+      "expected": { "cpuPercent": 25, "gpuPercent": 30, "memUsed": 6442450944, "memTotal": 8589934592 }
+    },
+    "stepClose": {
+      "windowEndMs": 45000,
+      "at": 1700000045000,
+      "expected": { "cpuPercent": 75, "gpuPercent": 80, "memUsed": 4294967296, "memTotal": 8589934592 }
+    }
+  },
+  "history": { "handshakeMedianMs": 570, "repeatWindowMs": 700, "repeatCount": 12 },
+  "controls": [
+    { "name": "fabricated-zero", "mutation": "nine valid polls yield gpuPercent 0", "mustFail": true },
+    { "name": "arrival-time-substitution", "mutation": "a trail point keyed by arrival time replaces observation time", "mustFail": true },
+    { "name": "suppressed-load-step", "mutation": "the step close repeats stable 25/30/75 values", "mustFail": true }
+  ],
+  "commands": {
+    "harness": "npx vitest run tests/unit/cloud-usage-sampler.test.ts tests/unit/cloud-relay-first-reading.test.ts",
+    "web": "npx vitest run tests/unit/live-trail.test.ts tests/unit/console-countdown.test.ts"
+  }
+}

@@ -48,6 +48,7 @@
 // operator's `app_req` may ask is channel-relay.ts's to say.
 
 import { byCodeUnit } from '../../shared/order.js';
+import { READABLE_AGREEMENT } from './agreement-number.js';
 import { APP_JOB_BYTES, APPS_BYTES } from './app-frames.js';
 import { readFileRead, type FileRead } from './app-reads.js';
 import { APP_REQ_BYTES, APP_RES_BYTES, readAppRequest, type AppRequest } from './app-requests.js';
@@ -109,6 +110,8 @@ const ALL_ROLES: readonly SessionRole[] = ['owner', 'operator'];
 
 /** The group of the tab's `ch_action` with `api_req` and `api_cancel`: a burst of 2, then one every 0.5 s, for all three. */
 const ACT_GROUP = 'act';
+/** The group of the host's `telemetry` with `recent`: a burst of 3, then one every 10 s, for both (fleet-readings, Requirements). */
+const SAMPLE_GROUP = 'sample';
 /** The group of the host's `ch_event` with `api_res` and `api_end`: a burst of 4, then one every 0.25 s, for all three. */
 const EVENT_GROUP = 'ev';
 
@@ -470,6 +473,24 @@ const AGAIN_KINDS: readonly FrameKind[] = [
 ];
 
 /**
+ * The recent minutes (plan fleet-readings, Requirements, `recent`): `recent` from the host to an owner's page that named
+ * it, `{k, at, age, memTotal, points}`, once a session, in the group `sample` with `telemetry`, so the host's kinds stay at
+ * 11.9917 frames a second. A website before it drops the kind as unknown and goes on.
+ */
+const RECENT_KINDS: readonly FrameKind[] = [
+  {
+    kind: 'recent',
+    direction: 'host>tab',
+    group: SAMPLE_GROUP,
+    burst: HEARTBEAT_BURST,
+    everySeconds: SAMPLE_SECONDS,
+    maxBytes: SAMPLE_BYTES,
+    whenFull: 'drop-oldest',
+    roles: null,
+  },
+];
+
+/**
  * Every kind a session carries, as the website registers them: this project's six (R20: the three a tab sends and the
  * three a host sends), then Cloud Connect 3's, an application's own API's four, Cloud Connect 4's, Cloud Connect 5's, the
  * console's two, the applications' two and the upload's two. The API's four come after the channel kinds so that every
@@ -524,6 +545,7 @@ export const FRAME_KINDS: readonly FrameKind[] = [
   {
     kind: 'telemetry',
     direction: 'host>tab',
+    group: SAMPLE_GROUP,
     burst: HEARTBEAT_BURST,
     everySeconds: SAMPLE_SECONDS,
     maxBytes: SAMPLE_BYTES,
@@ -541,6 +563,7 @@ export const FRAME_KINDS: readonly FrameKind[] = [
   ...READS_KINDS,
   ...TRACE_KINDS,
   ...AGAIN_KINDS,
+  ...RECENT_KINDS,
 ];
 
 /** The most frames a second a session's kinds may add up to in one direction (R41). */
@@ -681,6 +704,14 @@ export interface Switches {
   readonly reuse: true;
   /** The channels' mode in force. */
   readonly channels: 'off' | 'watch' | 'on';
+  /**
+   * The three keys an owner's page that named `settings` is sent, all or none (plan fleet-readings R15): whether the
+   * hardware notice is agreed, the whole agreement text in force for the usage figures (0 for none) and a bitmask of the
+   * sources that could not be read.
+   */
+  readonly hardware?: boolean;
+  readonly usage?: number;
+  readonly unread?: number;
 }
 
 const SWITCH_FLAGS = [
@@ -696,15 +727,30 @@ const SWITCH_FLAGS = [
   'reuse',
 ] as const;
 const SWITCHES_KEYS = [...SWITCH_FLAGS, 'channels', 'k'].sort(byCodeUnit).join(',');
+/** R15's three keys, all or none. */
+const SETTINGS_KEYS = ['hardware', 'usage', 'unread'] as const;
+const SETTINGS_KEYS_ALL = [...SWITCH_FLAGS, 'channels', 'k', ...SETTINGS_KEYS].sort(byCodeUnit).join(',');
+/** `unread`'s bits: the eleven sources, so 0 to 2,047 (R14). */
+export const UNREAD_MOST = 2_047;
 const CHANNEL_MODES: ReadonlySet<unknown> = new Set(['off', 'watch', 'on']);
 
-/** Whether a `switches` frame's body is of its form: `k`, the ten flags and `channels`, and nothing else. */
+/**
+ * Whether a `switches` frame's body is of its form: `k`, the ten flags and `channels`, and either nothing else or also
+ * all of `hardware` (a boolean), `usage` (a whole number, 0 for none, up to {@link READABLE_AGREEMENT}) and `unread` (a whole bitmask, 0 to
+ * 2,047); two of the three is not of its form (R15).
+ */
 export function switchesBodyOk(body: Readonly<Record<string, unknown>>): boolean {
+  const keys = Object.keys(body).sort(byCodeUnit).join(',');
+  const extended = keys === SETTINGS_KEYS_ALL;
   return (
     body['k'] === 'switches' &&
-    Object.keys(body).sort(byCodeUnit).join(',') === SWITCHES_KEYS &&
+    (keys === SWITCHES_KEYS || extended) &&
     SWITCH_FLAGS.every((flag) => typeof body[flag] === 'boolean') &&
-    CHANNEL_MODES.has(body['channels'])
+    CHANNEL_MODES.has(body['channels']) &&
+    (!extended ||
+      (typeof body['hardware'] === 'boolean' &&
+        isWhole(body['usage'], 0, READABLE_AGREEMENT) &&
+        isWhole(body['unread'], 0, UNREAD_MOST)))
   );
 }
 
@@ -745,10 +791,63 @@ export interface Sample extends UsageFigures {
    * only in an older harness's sample.
    */
   readonly others?: readonly OtherModel[];
+  /**
+   * The observation's time, whole Unix ms (plan fleet-readings, the wire contract; `window`): strictly increasing for a
+   * host, from {@link AT_LEAST} to {@link AT_MOST}. Only to a page that named `window`.
+   */
+  readonly at?: number;
+  /** Whole ms from `at` to the frame's sealing, 0 to {@link AGE_MOST} (`window`). */
+  readonly age?: number;
+  /** Whole ms to the next window's close, 0 to {@link NEXT_MOST} (`window`). */
+  readonly next?: number;
+  /** `true` where the binding may report and no window qualifies yet (R7; `window`). Never false. */
+  readonly pending?: true;
+  /** The kernel's memory pressure, absent where unread (`pressure`). */
+  readonly memPressure?: MemPressure;
+  /** While pressured, asha's own resident bytes by consumer (`pressure`). */
+  readonly ashaMem?: AshaMem;
+  /** While pressured and eligible, the largest other programs' short names and resident bytes (`programs`). */
+  readonly programs?: readonly ProgramUse[];
 }
+
+/** `memPressure`'s words. */
+export const MEM_PRESSURES = ['normal', 'warning', 'critical'] as const;
+type MemPressure = (typeof MEM_PRESSURES)[number];
+/** `ashaMem`'s one to three consumers, each whole bytes from 0 to `memTotal`. */
+export const ASHA_MEM_KEYS = ['models', 'vm', 'server'] as const;
+type AshaMem = { readonly [K in (typeof ASHA_MEM_KEYS)[number]]?: number };
+/** A program's short name and its resident bytes (R21). */
+type ProgramUse = readonly [name: string, bytes: number];
+/** The most programs a frame names. */
+export const PROGRAMS_MOST = 5;
+
+/** `at`'s bounds, whole Unix ms: from 2020-09-13 to 2100-01-01 (the wire contract). */
+export const AT_LEAST = 1_600_000_000_000;
+export const AT_MOST = 4_102_444_800_000;
+/** `age`'s largest, and the sampler's window (`next`'s largest), in ms. */
+export const AGE_MOST = 20_000;
+export const NEXT_MOST = 15_000;
+/**
+ * A program's name as a frame carries it: an ASCII letter or digit, then up to fifteen of letters, digits, space and
+ * `. _ + ( ) -`. Matches "Code Helper (Ren" (16 characters) and "node"; rejects 17 characters ("Code Helper (Rend"), "a/b", "(x" and "-x".
+ * https://regex101.com/?regex=%5E%5BA-Za-z0-9%5D%5BA-Za-z0-9%20._%2B()-%5D%7B0%2C15%7D%24&testString=Code%20Helper%20(Ren%0Anode%0Aa%2Fb%0A-x
+ */
+export const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,15}$/;
 
 /** The usage figures at their widest: what a session adds to a sample after the sampler took it (host-facts R13). */
 const WIDEST_USAGE: Required<UsageFigures> = { cpuCores: 1_024, cpuPercent: 100, gpuPercent: 100 };
+
+/**
+ * What a session adds besides the usage figures, at its widest, and that must always fit (R26): the four `window`
+ * keys and `memPressure`. `programs` and `ashaMem` are left out before they push the frame over its size.
+ */
+const WIDEST_ADDED: Pick<Sample, 'at' | 'age' | 'next' | 'pending' | 'memPressure'> = {
+  at: AT_MOST,
+  age: AGE_MOST,
+  next: NEXT_MOST,
+  pending: true,
+  memPressure: 'critical',
+};
 
 /** The most bytes a `telemetry` frame's plaintext has. */
 export const TELEMETRY_BYTES = SAMPLE_BYTES;
@@ -758,7 +857,7 @@ export const TELEMETRY_BYTES = SAMPLE_BYTES;
  * {@link TELEMETRY_BYTES}: the sampler drops `loaded` entries until it is (review L1 of 00b42c194).
  */
 export function sampleFits(sample: Sample): boolean {
-  const body = { k: 'telemetry', ...sample, ...WIDEST_USAGE };
+  const body = { k: 'telemetry', ...sample, ...WIDEST_USAGE, ...WIDEST_ADDED };
   return Buffer.byteLength(JSON.stringify(body), 'utf8') <= SAMPLE_BYTES;
 }
 
@@ -771,12 +870,71 @@ const USAGE_BOUNDS: Readonly<Record<keyof UsageFigures, readonly [number, number
   gpuPercent: [0, 100],
 };
 
+/** The keys a session adds when its page named the names that bring them (fleet-readings, the wire contract). */
+const ADDED_KEYS = ['at', 'age', 'next', 'pending', 'memPressure', 'ashaMem', 'programs'] as const;
+
+/** Whether `value` is a whole number from `low` to `high`. */
+function isWhole(value: unknown, low: number, high: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high;
+}
+
+/** Whether `value` is an `ashaMem`: one to three of `models`, `vm`, `server`, each whole bytes from 0 to `memTotal`. */
+function ashaMemOk(value: unknown, memTotal: unknown): boolean {
+  if (!isRecord(value) || typeof memTotal !== 'number') return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length >= 1 &&
+    keys.every((key) => ASHA_MEM_KEYS.some((each) => each === key) && isWhole(value[key], 0, memTotal))
+  );
+}
+
+/**
+ * Whether `value` is a `programs`: 0 to {@link PROGRAMS_MOST} `[name, bytes]` pairs, the names distinct and of
+ * {@link PROGRAM_NAME}'s form, the bytes whole, above 0 and never rising.
+ */
+function programsOk(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > PROGRAMS_MOST) return false;
+  const pairs: unknown[] = value;
+  const named = pairs.every(
+    (pair) =>
+      Array.isArray(pair) &&
+      pair.length === 2 &&
+      typeof pair[0] === 'string' &&
+      PROGRAM_NAME.test(pair[0]) &&
+      isWhole(pair[1], 1, Number.MAX_SAFE_INTEGER),
+  );
+  if (!named) return false;
+  const rows = pairs as readonly (readonly [string, number])[];
+  const distinct = new Set(rows.map(([name]) => name)).size === rows.length;
+  let previous = Number.POSITIVE_INFINITY;
+  for (const [, bytes] of rows) {
+    if (bytes > previous) return false;
+    previous = bytes;
+  }
+  return distinct;
+}
+
+/** Whether the keys a session adds, where present, are each of their form. */
+function addedOk(body: Readonly<Record<string, unknown>>): boolean {
+  const memPressure = body['memPressure'];
+  return (
+    (!('at' in body) || isWhole(body['at'], AT_LEAST, AT_MOST)) &&
+    (!('age' in body) || isWhole(body['age'], 0, AGE_MOST)) &&
+    (!('next' in body) || isWhole(body['next'], 0, NEXT_MOST)) &&
+    (!('pending' in body) || body['pending'] === true) &&
+    (!('memPressure' in body) || MEM_PRESSURES.some((each) => each === memPressure)) &&
+    (!('ashaMem' in body) || ashaMemOk(body['ashaMem'], body['memTotal'])) &&
+    (!('programs' in body) || programsOk(body['programs']))
+  );
+}
+
 /**
  * Whether a `telemetry` frame's body is of its form: `k`, the six, any of the three usage figures, `loaded` and
- * `others`, and nothing else; the six finite numbers from 0 (`agents` whole) and `models` a list of strings, each usage
- * figure a whole number in its bounds, `loaded`, when present, a list `loadedListOk` takes, and `others` one
- * `othersListOk` takes. The writer holds every sample to it, and the shared vectors test it as the website's reader
- * does.
+ * `others`, any of the seven keys a page that named `window`, `pressure` or `programs` is sent (`at`, `age`, `next`,
+ * `pending`, `memPressure`, `ashaMem`, `programs`), and nothing else; the six finite numbers from 0 (`agents` whole) and
+ * `models` a list of strings, each usage figure a whole number in its bounds, `loaded`, when present, a list
+ * `loadedListOk` takes, and `others` one `othersListOk` takes. The writer holds every sample to it, and the shared
+ * vectors test it as the website's reader does.
  */
 export function telemetryBodyOk(body: Readonly<Record<string, unknown>>): boolean {
   const usage = Object.keys(USAGE_BOUNDS);
@@ -789,10 +947,12 @@ export function telemetryBodyOk(body: Readonly<Record<string, unknown>>): boolea
         key === 'loaded' ||
         key === 'others' ||
         SAMPLE_KEYS.some((each) => each === key) ||
+        ADDED_KEYS.some((each) => each === key) ||
         usage.includes(key),
     )
   )
     return false;
+  if (!addedOk(body)) return false;
   if ('loaded' in body && !loadedListOk(body['loaded'])) return false;
   if ('others' in body && !othersListOk(body['others'])) return false;
   const counts = SAMPLE_KEYS.filter((key) => key !== 'models').map((key) => body[key]);
@@ -806,12 +966,74 @@ export function telemetryBodyOk(body: Readonly<Record<string, unknown>>): boolea
   });
 }
 
+/** The most points a `recent` frame carries, and how far back the oldest may be (the wire contract). */
+export const RECENT_POINTS_MOST = 60;
+export const RECENT_BACK_MOST_MS = 900_000;
+
+/** One `recent` point: ms before `at`, the CPU and GPU whole percents, the memory bytes; each figure `null` where unread. */
+export type RecentPoint = readonly [
+  back: number,
+  cpuPercent: number | null,
+  gpuPercent: number | null,
+  memUsed: number | null,
+];
+
+/** The recent minutes a page that named `recent` is sent once. */
+export interface RecentFrame {
+  /** The newest point's observation time and age, in `window`'s bounds. */
+  readonly at: number;
+  readonly age: number;
+  readonly memTotal: number;
+  /** One to 60 points, oldest first, `back` strictly falling to 0. */
+  readonly points: readonly RecentPoint[];
+}
+
+const RECENT_KEYS = ['k', 'at', 'age', 'memTotal', 'points'].sort(byCodeUnit).join(',');
+
+/** Whether `value` is a whole percent from 0 to 100, or `null`. */
+function percentOrNull(value: unknown): boolean {
+  return value === null || isWhole(value, 0, 100);
+}
+
+/** Whether `point` is one `recent` point, with `back` below `above`. */
+function recentPointOk(point: unknown, above: number, memTotal: number): point is RecentPoint {
+  if (!Array.isArray(point) || point.length !== 4) return false;
+  const [back, cpu, gpu, memUsed] = point as unknown[];
+  return (
+    isWhole(back, 0, Math.min(RECENT_BACK_MOST_MS, above - 1)) &&
+    percentOrNull(cpu) &&
+    percentOrNull(gpu) &&
+    (memUsed === null || isWhole(memUsed, 0, memTotal))
+  );
+}
+
+/**
+ * Whether a `recent` frame's body is of its form: `k`, `at` and `age` in `window`'s bounds, `memTotal` whole bytes and
+ * one to 60 `[back, cpuPercent, gpuPercent, memUsed]` points, oldest first, `back` strictly falling from at most
+ * 900,000 ms to 0 at the last, each figure a whole percent or `null` and `memUsed` bytes from 0 to `memTotal` or `null`.
+ */
+export function recentBodyOk(body: Readonly<Record<string, unknown>>): boolean {
+  const points = body['points'];
+  const memTotal = body['memTotal'];
+  if (body['k'] !== 'recent' || Object.keys(body).sort(byCodeUnit).join(',') !== RECENT_KEYS) return false;
+  if (!isWhole(body['at'], AT_LEAST, AT_MOST) || !isWhole(body['age'], 0, AGE_MOST)) return false;
+  if (!isWhole(memTotal, 0, Number.MAX_SAFE_INTEGER)) return false;
+  if (!Array.isArray(points) || points.length < 1 || points.length > RECENT_POINTS_MOST) return false;
+  let above = Number.POSITIVE_INFINITY;
+  for (const point of points as unknown[]) {
+    if (!recentPointOk(point, above, memTotal)) return false;
+    above = point[0];
+  }
+  return above === 0;
+}
+
 /** A frame the host sends; a Cloud Connect 3 kind's body is its fields but `k`, checked as it is written. */
 export type HostFrame =
   | { readonly kind: 'caps'; readonly caps: Caps }
   | { readonly kind: 'heartbeat_ack' }
   | { readonly kind: 'telemetry'; readonly sample: Sample }
   | { readonly kind: 'switches'; readonly switches: Switches }
+  | { readonly kind: 'recent'; readonly recent: RecentFrame }
   | { readonly kind: 'host_bye'; readonly why: HostByeReason }
   | { readonly kind: HostChannelKind; readonly body: Readonly<Record<string, unknown>> }
   | { readonly kind: 'api_res' | 'api_end'; readonly body: Readonly<Record<string, unknown>> }
@@ -1009,19 +1231,31 @@ function bodyOk(kind: HostChannelKind | 'api_res' | 'api_end', body: Readonly<Re
   return kind === 'api_end' ? apiEndOk(body) : hostBodyOk(kind, body);
 }
 
+/** The body of a `telemetry`, `recent` or `switches` frame: one that is not of its kind's form is a defect and throws. */
+function checkedBody(
+  frame: Extract<HostFrame, { readonly kind: 'telemetry' | 'recent' | 'switches' }>,
+): Readonly<Record<string, unknown>> {
+  if (frame.kind === 'telemetry') {
+    const body = { k: 'telemetry', ...frame.sample };
+    if (!telemetryBodyOk(body)) throw new Error('a telemetry frame is not of its form');
+    return body;
+  }
+  if (frame.kind === 'recent') {
+    const body = { k: 'recent', ...frame.recent };
+    if (!recentBodyOk(body)) throw new Error('a recent frame is not of its form');
+    return body;
+  }
+  const body = { k: 'switches', ...frame.switches };
+  if (!switchesBodyOk(body)) throw new Error('a switches frame is not of its form');
+  return body;
+}
+
 /** A host frame's plaintext, held to its kind's size: a frame over it is a defect and throws. */
 export function writeHostFrame(frame: HostFrame): Buffer {
   let body: Readonly<Record<string, unknown>> = { k: 'heartbeat_ack' };
   if (frame.kind === 'host_bye') body = hostByeBody(frame.why);
   if (frame.kind === 'caps') body = { k: 'caps', ...frame.caps };
-  if (frame.kind === 'telemetry') {
-    body = { k: 'telemetry', ...frame.sample };
-    if (!telemetryBodyOk(body)) throw new Error('a telemetry frame is not of its form');
-  }
-  if (frame.kind === 'switches') {
-    body = { k: 'switches', ...frame.switches };
-    if (!switchesBodyOk(body)) throw new Error('a switches frame is not of its form');
-  }
+  if (frame.kind === 'telemetry' || frame.kind === 'recent' || frame.kind === 'switches') body = checkedBody(frame);
   if (isInferenceHostFrame(frame)) body = writeInferenceFrame(frame);
   if ('body' in frame) {
     body = { k: frame.kind, ...frame.body };

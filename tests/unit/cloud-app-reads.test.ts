@@ -44,6 +44,7 @@ import { sessionTag } from '../../src/daemon/cloud/relay-sessions.js';
 import {
   FRAME_KINDS,
   bucketOf,
+  kindOf,
   readTabFrame,
   registryProblems,
   writeHostFrame,
@@ -270,8 +271,11 @@ describe('the registry with a picture read to the website (R92)', () => {
   it('adds no kind: the tab sends at most 4.63 frames a second with up_s3 (direct-uploads R3), reads (cloud-relay.md, Telemetry) trace (upload-10mb-failure) and again (live-resilience R18) added since and up_part retired (amend-sdk), and the host, with the switches kind added since (cloud-connect-all R12), 11.99, inside 12', () => {
     // 24 kinds, and the four of an application's own API after the channel kinds (the Part 2 list S1): grouped with
     // ch_action and ch_event, they add nothing to the rates below.
-    expect(FRAME_KINDS).toHaveLength(28);
-    expect(FRAME_KINDS.slice(-5).map((each) => each.kind)).toEqual(['up_s3', 'switches', 'reads', 'trace', 'again']);
+    expect(FRAME_KINDS).toHaveLength(29);
+    // Each of the newest kinds is registered; `recent` (fleet-readings) joins `telemetry`'s group, so the host's total is as it was.
+    expect(
+      ['up_s3', 'switches', 'reads', 'trace', 'again', 'recent'].filter((name) => kindOf(name) === undefined),
+    ).toEqual([]);
     expect(rate('host>tab')).toBeCloseTo(11.9916666667, 9);
     expect(rate('tab>host')).toBeCloseTo(4.6333333333, 9);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);

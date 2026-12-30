@@ -1,6 +1,8 @@
 // The gate's steps (docs/plans/archive/gate-modes.md R1, R7, R8): listed once, here; `npm run check` runs them through the runner
 // (gate.mts), and tests/unit/gate.test.ts asserts this list exactly.
 
+import { FILM_CREW_TEAM_SUITES } from '../../tests/agents/film-crew-team-suites.js';
+
 export interface GateStep {
   readonly name: string;
   // The exact command, from the repository root, split on single spaces to run it without a shell.
@@ -10,6 +12,9 @@ export interface GateStep {
   // The first five steps run at once, as one group (R10).
   readonly group: boolean;
   readonly boundMs: number;
+  // The suite files a step runs, when it names them (the film crew team's step); a step whose every suite is parked
+  // (tools/parked-apps.json) is shown parked by the gate and starts nothing.
+  readonly suites?: readonly string[];
 }
 
 const MINUTE = 60_000;
@@ -40,7 +45,10 @@ export const STEPS: readonly GateStep[] = [
   vitestStep('test:agents', 'node_modules/.bin/vitest run --config vitest.agents.config.mts', 120),
   // The film crew team's two suites, out of `test:agents`: three times their 103 min in studio run 24 (the owner's
   // answer to `crew-suites-gate-bound`, 2026-11-26; R7).
-  vitestStep('test:film-crew-team', 'node_modules/.bin/vitest run --config vitest.film-crew-team.config.mts', 310),
+  {
+    ...vitestStep('test:film-crew-team', 'node_modules/.bin/vitest run --config vitest.film-crew-team.config.mts', 310),
+    suites: FILM_CREW_TEAM_SUITES,
+  },
   vitestStep('eval', 'node_modules/.bin/vitest run --config vitest.eval.config.mts', 45),
   plain('eval:routing:gate', 30, false),
 ];

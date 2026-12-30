@@ -296,6 +296,8 @@ describe("the relay's source (R13; A7)", () => {
       'relay-sessions.ts cloud.publish_failed {accepted, attempt, cal, code, dropped, kinds, ms, session}',
       'relay-sessions.ts cloud.repeat_refused {cal, newest, oldest, refused, session}',
       // Review L1 of 00b42c194: a sample the frame writer refuses, its error alone.
+      // Fleet-readings step 7's review, M3: one session's window frame refused, with its session's tag.
+      'relay-sessions.ts cloud.sample_send_failed {error, session}',
       'relay-sessions.ts cloud.sample_send_failed {error}',
       // upload-10mb-failure instrumentation: the close with the session's age, time open, last frame and frames read, and
       // for a close `replaced` the session that replaced it.
@@ -303,8 +305,9 @@ describe("the relay's source (R13; A7)", () => {
       'relay-sessions.ts cloud.session_opened {cal, purpose, replaces, ringToOpenMs, role, session}',
       'relay-sessions.ts cloud.session_publish_stopped {cal, code, session}',
       'relay-sessions.ts cloud.session_published {accepted, cal, lastAcceptedAgoMs, lost, refused, requests, sealed, session, slowestMs, unanswered}',
-      // The optional sample fields a page reads (cloud-relay.md, Telemetry): names, never a key.
-      'relay-sessions.ts cloud.session_reads {cal, sample, session}',
+      // The optional sample fields a page reads (cloud-relay.md, Telemetry): names, never a key; and the ms from its open
+      // (fleet-readings R8's afterOpenMs).
+      'relay-sessions.ts cloud.session_reads {afterOpenMs, cal, sample, session}',
       // A proof in an open or a heartbeat refused (the same run): why, the exp it claims (read unchecked) and the exp the
       // session is held to, and how long since one was accepted; never the proof. A line a second at most, with
       // `skipped` (the review of relay-log, M4).

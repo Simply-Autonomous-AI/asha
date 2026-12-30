@@ -9,10 +9,13 @@ import type { Logger } from '../log.js';
 import { SYSTEM_MEMORY_GIB } from '../modules/ladder.js';
 import {
   COLIMA_LIST,
+  BYTES_PER_GIB,
   measuredFreeGiB,
+  type ManagedMemoryReading,
+  type ManagedProcessSample,
   type MemoryReader,
   type MemoryReading,
-  type ProcessSample,
+  ReadFailed,
   type VmProcesses,
 } from './reader.js';
 import { processKey, type Tenant, type TenantMatcher, TenantsUnreadable } from './tenants.js';
@@ -161,6 +164,15 @@ export interface ResourceSchedulerProps {
   /** The monotonic clock, in ms. */
   readonly now: () => number;
   readonly logger: Logger;
+}
+
+/** A process's resident bytes: its `ps` KiB, whole. */
+function bytesOf(process: ManagedProcessSample): number {
+  return Math.round(process.rssGiB * BYTES_PER_GIB);
+}
+
+function use(process: ManagedProcessSample): ProcessUse {
+  return { pid: process.pid, bytes: bytesOf(process) };
 }
 
 /** `n` GiB rounded down to one decimal, KiB and float noise fixed away first. */
@@ -370,8 +382,43 @@ interface ResourceScheduler {
   freeBeside(): Promise<BesideFree | Refusal>;
   /** The last reading's view; takes none. */
   snapshot(): ResourcesView;
+  /** One reading of who holds the memory, managed-only unless `programs` asks for external rows (R19, R21, R22). */
+  memoryParts(wanted?: MemoryPartsWanted): Promise<MemoryParts>;
   /** Ends the sampling loop. */
   stop(): Promise<void>;
+}
+
+/** A process's resident bytes in a reading, by its pid (fleet-readings R19). */
+export interface ProcessUse {
+  readonly pid: number;
+  readonly bytes: number;
+}
+
+/** An external process's executable's base name and resident bytes (fleet-readings R21); `name` is a process's own text. */
+interface ProgramProcess {
+  readonly name: string;
+  readonly bytes: number;
+}
+
+/** What a `Scheduler.memoryParts` reading needs (R19, R21, R22): external program rows and their name probe only for `programs`. */
+export interface MemoryPartsWanted {
+  readonly programs: boolean;
+}
+
+/**
+ * One reading of who holds the memory, as {@link Scheduler.memoryParts} takes it. A part that could not be read is
+ * absent, never zero and never a promise standing in for a resident figure (R19). `others` is absent on a managed-only
+ * reading (R22).
+ */
+export interface MemoryParts {
+  /** What each model holder's process holds: a pid two holders name is listed twice, for the reader to count once. */
+  readonly models?: readonly ProcessUse[];
+  /** The processes of asha's own colima profile's VM, containers included. */
+  readonly vm?: readonly ProcessUse[];
+  /** The daemon and its other descendants: not a model holder's process, not the VM's. */
+  readonly server?: readonly ProcessUse[];
+  /** Every process that is not the daemon, a descendant, a model holder's or asha's VM, in the reading's order. */
+  readonly others?: readonly ProgramProcess[];
 }
 
 /** The refusal of R7's form, and of R1's, R4's and R6's. */
@@ -786,6 +833,58 @@ export class Scheduler implements ResourceScheduler {
     return { ok: true, free };
   }
 
+  /**
+   * One `ps` reading classified (fleet-readings R19, R21, R22): the model holders' processes, asha's own VM's, the
+   * daemon's other descendants and, only when `wanted.programs` is true, every other process with its name. A managed-only
+   * reading (`programs: false`) uses the name-free probe and constructs no external program rows. It admits nothing and
+   * holds no queue place. A failed reading is logged where it failed (the reader, the VM finder); `ps` failing leaves
+   * every part absent, the VM finder failing leaves `vm`, `server` and `others` absent, since a descendant or an external
+   * process cannot then be told from a VM's.
+   */
+  async memoryParts(wanted: MemoryPartsWanted = { programs: true }): Promise<MemoryParts> {
+    let reading: ManagedMemoryReading;
+    let full: MemoryReading | undefined;
+    try {
+      if (wanted.programs) {
+        full = await this.props.reader.read();
+        reading = full;
+      } else {
+        reading = await this.props.reader.readManaged();
+      }
+    } catch (error) {
+      if (error instanceof ReadFailed) return {};
+      throw error;
+    }
+    const byKey = new Map(reading.processes.map((p) => [processKey(p), p]));
+    const models = this.holders.flatMap((h) => {
+      if (h.kind !== 'model' || h.pid === undefined || h.startedAt === undefined) return [];
+      const process = byKey.get(processKey({ pid: h.pid, startedAt: h.startedAt }));
+      return process === undefined ? [] : [use(process)];
+    });
+    let own: ReadonlySet<number> | undefined;
+    try {
+      own = await this.props.vmProcesses.ownPids(reading);
+    } catch (error) {
+      if (!(error instanceof ReadFailed)) throw error;
+    }
+    if (own === undefined) return { models };
+    const vm = reading.processes.filter((p) => own.has(p.pid));
+    const ours = this.descendants(reading.processes);
+    const modelPids = new Set(models.map((m) => m.pid));
+    const managed: MemoryParts = {
+      models,
+      vm: vm.map(use),
+      server: reading.processes.filter((p) => ours.has(p.pid) && !own.has(p.pid) && !modelPids.has(p.pid)).map(use),
+    };
+    if (full === undefined) return managed;
+    return {
+      ...managed,
+      others: full.processes
+        .filter((p) => !ours.has(p.pid) && !own.has(p.pid) && !modelPids.has(p.pid))
+        .map((p) => ({ name: p.ucomm, bytes: bytesOf(p) })),
+    };
+  }
+
   /** A reading, the tenants, the VMs' allocations and processes, the holders observed in it; or why not. */
   private async read(): Promise<({ readonly ok: true } & ReadParts) | Refusal> {
     let reading: MemoryReading;
@@ -866,7 +965,7 @@ export class Scheduler implements ResourceScheduler {
   }
 
   /** The daemon's pid and every process descended from it by parent pid. */
-  private descendants(processes: readonly ProcessSample[]): ReadonlySet<number> {
+  private descendants(processes: readonly ManagedProcessSample[]): ReadonlySet<number> {
     const ours = new Set([this.props.daemonPid]);
     let grew = true;
     while (grew) {

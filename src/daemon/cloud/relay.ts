@@ -25,6 +25,7 @@ import { MS_PER_SECOND } from './fields.js';
 import type { ApiSink } from './api-frames.js';
 import type { Grant, RelayGrant, RelayTokenAnswer, RequestRelayToken } from './relay-api.js';
 import { newHostSessionKey } from './relay-crypto.js';
+import type { UsageLifecycle } from './host-usage.js';
 import type { Sample } from './relay-frames.js';
 import { checkNotice, type Own, type RelayKeys } from './relay-notice.js';
 import {
@@ -81,7 +82,7 @@ export interface RelayDeps {
   readonly caps: () => { readonly memory: 'vm_stat' | 'os'; readonly unified: boolean };
   readonly sample: () => Promise<Sample | undefined>;
   /** host-facts R13 to R18: the usage figures each console session's samples add. */
-  readonly usage?: UsageHook;
+  readonly usage?: UsageHook & UsageLifecycle;
   /** Cloud Connect 3's channel relay, told of each session and handed its channel frames. */
   readonly channels?: ChannelHook;
   /** Cloud Connect 6's remote inference: its relay, and the switch at the machine it reads. */
@@ -238,6 +239,8 @@ export class Relay {
     this.signer = new HostSigner(host.key.privateKey, () => this.deps.clock.now());
     this.settings = await this.deps.files.settings(host.binding.hostId);
     await this.deps.inference?.refresh(host.binding.hostId);
+    // Fleet-readings R2: the daemon already started the one sampler; this start is the same sampler for a relay on its own.
+    await this.deps.usage?.start();
     this.state = this.settings.live ? 'standing_by' : 'off';
     if (this.lastReported !== undefined && this.lastReported !== this.stateToReport()) this.deps.checkinNow();
     this.every('settings', SETTINGS_POLL_MS, () => this.poll());
@@ -251,6 +254,7 @@ export class Relay {
       cancel();
     });
     this.timers.clear();
+    this.deps.usage?.stop();
     // Each open page is told, so it does not go on showing a server that has gone (the web plan live-resilience R25).
     this.closeAll('stopping');
     await this.sessions?.byesSaid();
@@ -303,6 +307,8 @@ export class Relay {
     if (!settings.sharing) this.sessions?.closeShared();
     if (before !== undefined && before.sharing !== settings.sharing) this.deps.checkinNow();
     await this.pollInference(host.binding.hostId);
+    // Fleet-readings R5: the grant event, raised within this poll of a change of the switch, the binding or its agreement.
+    await this.deps.usage?.grantChanged();
     if (before?.live === settings.live) return;
     this.apply(settings.live ? 'live_on' : 'live_off');
   }

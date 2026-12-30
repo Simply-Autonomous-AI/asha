@@ -26,13 +26,22 @@ export const BYTES_PER_GIB = 1_073_741_824;
 
 /** The `ps` arguments of R1: every process, no width limit, five columns, and never `comm`, `command` or `args`. */
 export const PS_ARGS = ['-axww', '-o', 'pid=,ppid=,rss=,lstart=,ucomm='] as const;
+/**
+ * The managed-only `ps` arguments (fleet-readings R19, R22; FM-E05-S01-T02 A3): every process's identity and resident
+ * bytes, with no name column at all — never `ucomm`, `comm`, `command` or `args`.
+ */
+export const PS_MANAGED_ARGS = ['-axww', '-o', 'pid=,ppid=,rss=,lstart='] as const;
 
-export interface ProcessSample {
+/** A process's identity and resident bytes, without its name (fleet-readings R19, R22). */
+export interface ManagedProcessSample {
   readonly pid: number;
   readonly ppid: number;
   readonly rssGiB: number;
   /** ps's lstart, verbatim: "Wed Nov 25 17:06:02 2026". */
   readonly startedAt: string;
+}
+
+export interface ProcessSample extends ManagedProcessSample {
   /** The executable's base name, at most 16 characters; may hold spaces. */
   readonly ucomm: string;
 }
@@ -48,6 +57,20 @@ export interface MemoryReading {
   /** Pages occupied by the compressor. */
   readonly compressorGiB: number;
   readonly processes: readonly ProcessSample[];
+}
+
+/** A managed-only reading: {@link MemoryReading} whose `ps` asked for no name column. */
+export interface ManagedMemoryReading {
+  /** The monotonic clock's ms when the reading was taken. */
+  readonly at: number;
+  /** hw.memsize, in GiB. */
+  readonly totalGiB: number;
+  readonly pageBytes: number;
+  readonly wiredGiB: number;
+  readonly anonymousGiB: number;
+  /** Pages occupied by the compressor. */
+  readonly compressorGiB: number;
+  readonly processes: readonly ManagedProcessSample[];
 }
 
 /**
@@ -74,8 +97,19 @@ export class ReadFailed extends Error {
 }
 
 export interface MemoryReader {
-  /** One reading; throws ReadFailed. Bounded at 5,000 ms. */
+  /** One full reading, names included; throws ReadFailed. Bounded at 5,000 ms. */
   read(): Promise<MemoryReading>;
+  /** One managed-only reading, with no name column asked for (R19, R22); throws ReadFailed. Bounded at 5,000 ms. */
+  readManaged(): Promise<ManagedMemoryReading>;
+}
+
+/** A reading of the pages alone: {@link MemoryReading} without the process list. */
+export type PagesReading = Omit<MemoryReading, 'processes'>;
+
+/** A reader that takes the pages without listing processes (`vm_stat` alone). */
+export interface PagesReader {
+  /** One reading of the pages; throws ReadFailed. Bounded at 5,000 ms. */
+  readPages(): Promise<PagesReading>;
 }
 
 /** The page counts `vm_stat` prints, as R1 names them. */
@@ -142,23 +176,66 @@ const PS_STARTED = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}
 /** The length of ps's lstart (the probe record, section 1). */
 const LSTART_LENGTH = 24;
 
-/** One line of `ps`: pid, ppid, RSS, the start time, and the rest of the line, the base name. */
-function psLine(line: string): ProcessSample {
+/**
+ * The column of a `ps` line that does not read, by name, never the line itself: `ps`'s fields are a process's own, and
+ * an error that quotes them carries a program's name into the log (fleet-readings R24).
+ */
+function failedColumn(line: string, withName = true): string {
+  let rest = line;
+  for (const column of ['pid', 'ppid', 'rss']) {
+    // One number and the spaces after it: matches " 1936   " and "59824 ", rejects "x1" and "".
+    const number = /^\s*\d+(?:\s+|$)/.exec(rest);
+    if (number === null) return column;
+    rest = rest.slice(number[0].length);
+  }
+  if (!PS_STARTED.test(rest.slice(0, LSTART_LENGTH))) return 'lstart';
+  return withName ? 'ucomm' : 'extra';
+}
+
+/** One line of `ps`: pid, ppid, RSS, the start time, and the rest of the line, the base name; `number` is its 1-based line. */
+function psLine(line: string, number: number): ProcessSample {
   const m = PS_NUMBERS.exec(line);
   const rest = m?.[4] ?? '';
   const startedAt = rest.slice(0, LSTART_LENGTH);
   const ucomm = rest.slice(LSTART_LENGTH).trim();
   if (m === null || !PS_STARTED.test(startedAt) || ucomm === '')
-    throw new Error(`a line does not read as pid, ppid, rss, lstart, ucomm: ${JSON.stringify(line)}`);
+    throw new Error(
+      `line ${String(number)} does not read as pid, ppid, rss, lstart, ucomm: its ${failedColumn(line)} column`,
+    );
   return { pid: Number(m[1]), ppid: Number(m[2]), rssGiB: Number(m[3]) / KIB_PER_GIB, startedAt, ucomm };
 }
 
-/** `ps -axww -o pid=,ppid=,rss=,lstart=,ucomm=`'s text; throws an Error naming a line that does not parse. */
+/** One managed-only `ps` line: pid, ppid, RSS and the start time, with no name column; `number` is its 1-based line. */
+function managedLine(line: string, number: number): ManagedProcessSample {
+  const m = PS_NUMBERS.exec(line);
+  const rest = m?.[4] ?? '';
+  const startedAt = rest.slice(0, LSTART_LENGTH);
+  const extra = rest.slice(LSTART_LENGTH).trim();
+  if (m === null || !PS_STARTED.test(startedAt) || extra !== '')
+    throw new Error(
+      `line ${String(number)} does not read as pid, ppid, rss, lstart: its ${failedColumn(line, false)} column`,
+    );
+  return { pid: Number(m[1]), ppid: Number(m[2]), rssGiB: Number(m[3]) / KIB_PER_GIB, startedAt };
+}
+
+/**
+ * `ps -axww -o pid=,ppid=,rss=,lstart=,ucomm=`'s text; throws an Error naming the number of a line that does not parse
+ * and its column, and never the line (R24).
+ */
 export function parsePs(text: string): ProcessSample[] {
+  const processes = text.split('\n').flatMap((line, index) => (line.trim() === '' ? [] : [psLine(line, index + 1)]));
+  if (processes.length === 0) throw new Error('it listed no process');
+  return processes;
+}
+
+/**
+ * `ps -axww -o pid=,ppid=,rss=,lstart=`'s text (R19, R22); throws an Error naming the number of a line that does not
+ * parse and its column, and never the line (R24).
+ */
+export function parsePsManaged(text: string): ManagedProcessSample[] {
   const processes = text
     .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map(psLine);
+    .flatMap((line, index) => (line.trim() === '' ? [] : [managedLine(line, index + 1)]));
   if (processes.length === 0) throw new Error('it listed no process');
   return processes;
 }
@@ -202,13 +279,26 @@ export interface SystemMemoryReaderProps {
 }
 
 /** R1's reader: `vm_stat` and `ps` together, each bounded at 5,000 ms; a failure of either is logged and thrown. */
-export class SystemMemoryReader implements MemoryReader {
+export class SystemMemoryReader implements MemoryReader, PagesReader {
   constructor(private readonly props: SystemMemoryReaderProps) {}
 
   async read(): Promise<MemoryReading> {
+    return this.together(PS_ARGS, parsePs);
+  }
+
+  /** R19, R22: the managed-only reading; no `ps` name column is asked for. */
+  async readManaged(): Promise<ManagedMemoryReading> {
+    return this.together(PS_MANAGED_ARGS, parsePsManaged);
+  }
+
+  /** `vm_stat` and `ps` together, each bounded at 5,000 ms; a failure of either is logged and thrown. */
+  private async together<P>(
+    psArgs: readonly string[],
+    parse: (text: string) => P[],
+  ): Promise<PagesReading & { readonly processes: readonly P[] }> {
     const [vmStat, ps] = await Promise.allSettled([
       this.command('vm_stat', [], parseVmStat),
-      this.command('ps', PS_ARGS, parsePs),
+      this.command('ps', psArgs, parse, false),
     ]);
     [vmStat, ps]
       .flatMap((settled) => (settled.status === 'rejected' ? [settled.reason as ReadFailed] : []))
@@ -217,7 +307,24 @@ export class SystemMemoryReader implements MemoryReader {
       });
     if (vmStat.status === 'rejected') throw vmStat.reason;
     if (ps.status === 'rejected') throw ps.reason;
-    const pages = vmStat.value;
+    return { ...this.reading(vmStat.value), processes: ps.value };
+  }
+
+  /**
+   * The pages alone, from `vm_stat` and never `ps` (fleet-readings R3: the sampler starts no process listing); a failure
+   * is logged as `read` logs it and thrown.
+   */
+  async readPages(): Promise<PagesReading> {
+    try {
+      return this.reading(await this.command('vm_stat', [], parseVmStat));
+    } catch (error) {
+      if (error instanceof ReadFailed)
+        this.props.logger.error('resources.read_failed', { command: error.command, error });
+      throw error;
+    }
+  }
+
+  private reading(pages: VmStatPages): PagesReading {
     const gib = (count: number): number => (count * pages.pageBytes) / BYTES_PER_GIB;
     return {
       at: this.props.now(),
@@ -226,16 +333,28 @@ export class SystemMemoryReader implements MemoryReader {
       wiredGiB: gib(pages.wired),
       anonymousGiB: gib(pages.anonymous),
       compressorGiB: gib(pages.compressor),
-      processes: ps.value,
     };
   }
 
-  /** One command, bounded, its exit checked and its text parsed; any failure ReadFailed naming the command. */
-  private async command<T>(command: string, args: readonly string[], parse: (text: string) => T): Promise<T> {
+  /**
+   * One command, bounded, its exit checked and its text parsed; any failure ReadFailed naming the command. A failed
+   * exit quotes the command's stderr only where `quoteStderr`: `ps`'s may hold a process's text (R24).
+   */
+  private async command<T>(
+    command: string,
+    args: readonly string[],
+    parse: (text: string) => T,
+    quoteStderr = true,
+  ): Promise<T> {
     const line = [command, ...args].join(' ');
     const result = await boundedRun(this.props.runner, command, args, READ_TIMEOUT_MS);
     if (result.code !== 0)
-      throw new ReadFailed(line, `exited ${String(result.code)}: ${result.stderr.trim().slice(0, STDERR_QUOTED)}`);
+      throw new ReadFailed(
+        line,
+        quoteStderr
+          ? `exited ${String(result.code)}: ${result.stderr.trim().slice(0, STDERR_QUOTED)}`
+          : `exited ${String(result.code)}`,
+      );
     try {
       return parse(result.stdout);
     } catch (error) {
@@ -246,14 +365,16 @@ export class SystemMemoryReader implements MemoryReader {
 
 export interface VmProcesses {
   /** The pids of the running colima VMs' processes, found again when one it gave is not in `reading`. */
-  pids(reading: MemoryReading): Promise<ReadonlySet<number>>;
+  pids(reading: ManagedMemoryReading): Promise<ReadonlySet<number>>;
+  /** The pids of asha's own profile's VM alone, its containers included (fleet-readings R19). */
+  ownPids(reading: ManagedMemoryReading): Promise<ReadonlySet<number>>;
 }
 
 export interface LsofVmProcessesProps {
   readonly runner: CommandRunner;
   /** colima's home folder: `<colima home>/_lima/<instance>/disk` is each VM's disk. */
   readonly colimaHome: string;
-  /** asha's own profile and every other profile colima's listing shows `Running`. */
+  /** asha's own profile, first, and every other profile colima's listing shows `Running`. */
   readonly runningProfiles: () => Promise<readonly string[]>;
   readonly logger: Logger;
 }
@@ -263,13 +384,28 @@ export interface LsofVmProcessesProps {
  * scan of processes and never `lsof` by pid. Run once, and again when a pid it gave is gone from a reading.
  */
 export class LsofVmProcesses implements VmProcesses {
-  private found: ReadonlySet<number> | undefined;
+  /** Each running profile's pids, asha's own first; undefined before the first find. */
+  private found: ReadonlyMap<string, ReadonlySet<number>> | undefined;
 
   constructor(private readonly props: LsofVmProcessesProps) {}
 
-  async pids(reading: MemoryReading): Promise<ReadonlySet<number>> {
+  async pids(reading: ManagedMemoryReading): Promise<ReadonlySet<number>> {
+    const byProfile = await this.byProfile(reading);
+    return new Set([...byProfile.values()].flatMap((pids) => [...pids]));
+  }
+
+  /** The pids of asha's own profile, the first one `runningProfiles` names; none when it names none. */
+  async ownPids(reading: ManagedMemoryReading): Promise<ReadonlySet<number>> {
+    const byProfile = await this.byProfile(reading);
+    const own = byProfile.values().next();
+    return own.done === true ? new Set() : own.value;
+  }
+
+  /** Each running profile's holders of its disk, asha's own first, found again when a pid it gave is gone from `reading`. */
+  private async byProfile(reading: ManagedMemoryReading): Promise<ReadonlyMap<string, ReadonlySet<number>>> {
     const live = new Set(reading.processes.map((p) => p.pid));
-    if (this.found !== undefined && [...this.found].every((pid) => live.has(pid))) return this.found;
+    if (this.found !== undefined && [...this.found.values()].every((pids) => [...pids].every((pid) => live.has(pid))))
+      return this.found;
     let profiles: readonly string[];
     try {
       profiles = await this.props.runningProfiles();
@@ -280,7 +416,7 @@ export class LsofVmProcesses implements VmProcesses {
     const held = await Promise.all(
       profiles.map((profile) => this.holders(join(this.props.colimaHome, '_lima', limaInstance(profile), 'disk'))),
     );
-    const found = new Set(held.flat());
+    const found = new Map(profiles.map((profile, i): [string, ReadonlySet<number>] => [profile, new Set(held[i])]));
     this.found = found;
     return found;
   }

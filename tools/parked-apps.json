@@ -1,0 +1,40 @@
+{
+  "note": "The parked applications' agent suites (tools/parked-apps.mts). Each file listed is left out of the agent suite, vitest.agents.config.mts, and a gate step whose every suite is listed is shown as parked with the ruling, starts nothing for it, and is not called passed. Every agent-suite and gate run prints the line below; ASHA_ALL_APPS=1 runs everything. Nothing listed is deleted, and the unit and integration tests of these applications stay in. tests/unit/parked-apps.test.ts asserts this list exactly, that every listed file exists, that no file of the core, Chat or Image Generation is on it, that the agent config leaves out exactly those files, and that ASHA_ALL_APPS=1 brings them back.",
+  "rulings": [
+    {
+      "ruling": "R297",
+      "date": "2026-12-19",
+      "words": "The only application tests we should be running now are for Image Generation and Chat applications, because those are the only live applications. We will pick up the other application work much later."
+    },
+    {
+      "ruling": "owner",
+      "date": "2026-12-29",
+      "words": "Model training, coding team, and video generation applications are all NOT yet active in production. We should exclude those from deployment gates, for now."
+    }
+  ],
+  "apps": [
+    {
+      "name": "film crew",
+      "returns": "when the film crew is live in production",
+      "files": ["tests/agents/film-crew-fixture.test.ts"]
+    },
+    {
+      "name": "video generation",
+      "returns": "when video generation is live in production",
+      "files": [
+        "tests/agents/video-generation-fixture.test.ts",
+        "tests/agents/video-generation-workflow.test.ts"
+      ]
+    },
+    {
+      "name": "model training",
+      "returns": "when model training is live in production",
+      "files": ["tests/agents/model-training-twin.test.ts"]
+    },
+    {
+      "name": "coding team",
+      "returns": "when the coding team is live in production",
+      "files": ["tests/agents/coding-team.test.ts", "tests/agents/coding-team-images.test.ts"]
+    }
+  ]
+}

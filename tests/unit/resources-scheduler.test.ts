@@ -79,6 +79,9 @@ class ScriptedReader {
     if (next === undefined) throw new Error('no reading scripted');
     return typeof next === 'function' ? next() : Promise.resolve(next);
   }
+  readManaged(): Promise<MemoryReading> {
+    return this.read();
+  }
 }
 
 /** An evictor that records each name and answers `answer`. */
@@ -124,7 +127,10 @@ function build(
   const tenants = options.tenants ?? [];
   const scheduler = new Scheduler({
     reader,
-    vmProcesses: options.vmProcesses ?? { pids: () => Promise.resolve(new Set(options.vmPids ?? [])) },
+    vmProcesses: options.vmProcesses ?? {
+      pids: () => Promise.resolve(new Set(options.vmPids ?? [])),
+      ownPids: () => Promise.resolve(new Set(options.vmPids ?? [])),
+    },
     vmAllocations: () =>
       Promise.resolve({ allocatedGiB: options.allocatedGiB ?? 64, otherVmsGiB: options.otherVmsGiB ?? 0 }),
     tenants: typeof tenants === 'function' ? tenants : () => Promise.resolve(tenants),
@@ -148,6 +154,11 @@ async function idleHolder(
   if (!admitted.ok) throw new Error(admitted.detail);
   admitted.holder.inUse(false);
   return admitted.holder;
+}
+
+/** Whether `text` names a source R2 forbids for free memory: the `memory_pressure` tool or `kern.memorystatus_level`. */
+function namesForbiddenFreeMemorySource(text: string): boolean {
+  return text.includes(['memory', 'pressure'].join('_')) || text.includes(['kern.memory', 'status_level'].join(''));
 }
 
 /** Every file under `dir`, recursively. */
@@ -221,11 +232,23 @@ describe('free memory (R2, A2)', () => {
     expect([floorTenth(-3.25)]).toEqual([-3.3]);
   });
 
+  it.each([
+    ['the pressure tool', 'exec("memory_pressure")', true],
+    ['the free-level sysctl', 'sysctl -n kern.memorystatus_level', true],
+    ['both', 'memory_pressure kern.memorystatus_level', true],
+    ['the pressure-level sysctl, another reading', 'sysctl -n kern.memorystatus_vm_pressure_level', false],
+    ['neither', 'free memory from vm_stat', false],
+  ])('judges a source naming %s: %s is %s', (_what, text, forbidden) => {
+    expect(namesForbiddenFreeMemorySource(text)).toBe(forbidden);
+  });
+
   it('is read from neither the pressure tool nor the kernel’s free level: no file under src/ names either', () => {
-    const named = filesUnder(join(ROOT, 'src')).filter((file) => {
-      const text = readFileSync(file, 'utf8');
-      return text.includes(['memory', 'pressure'].join('_')) || text.includes(['memory', 'status'].join(''));
-    });
+    // R2 forbids `memory_pressure` and `kern.memorystatus_level`, by name. The kernel's pressure level,
+    // `kern.memorystatus_vm_pressure_level`, is another sysctl, read for the fleet's pressure state
+    // (docs/plans/server.md R17), never for free memory.
+    const named = filesUnder(join(ROOT, 'src')).filter((file) =>
+      namesForbiddenFreeMemorySource(readFileSync(file, 'utf8')),
+    );
     expect(named).toEqual([]);
   });
 });
@@ -659,7 +682,7 @@ describe("decisions, one at a time in arrival order (R6, the scheduler's half of
     const logger = new RecordingLogger();
     const scheduler = new Scheduler({
       reader: new ScriptedReader([reading([])]),
-      vmProcesses: { pids: () => Promise.resolve(new Set()) },
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
       vmAllocations: () => (fail ? Promise.reject(failure) : Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 })),
       tenants: () => Promise.resolve([]),
       tenantMatcher: new TenantMatcher(new FakeRunner(), logger),

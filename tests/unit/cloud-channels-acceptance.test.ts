@@ -89,8 +89,8 @@ describe('the agreement text names what the plan says it names (A1, R1)', () => 
     ['the reply and its thinking, as written', "each model's reply\n         and its thinking as they are written"],
     ['each tool call with its arguments', 'each tool call with its arguments'],
     [
-      'the telemetry row: CPU use, GPU use, memory, disk, agents, model ids, applications and their jobs',
-      "see    this server's load while its page is open: CPU use, GPU use, memory, free disk,\n         the number of running agents, the ids of the loaded models, the names of\n         installed applications and the progress of their jobs",
+      'the telemetry row: CPU use, GPU use, memory, disk, agents, model ids, applications and their jobs, the 15 seconds, the 15 minutes in memory, and the program names for the owner while memory is low',
+      "see    this server's load: CPU use, GPU use, memory, free disk, the number of running\n         agents, the ids of the loaded models, the names of installed applications and\n         the progress of their jobs. The server measures its load every 15 seconds while\n         it runs and keeps the last 15 minutes in memory only. Your browser receives them\n         while this server's page is open, starting with the minutes it already holds.\n         While memory is low, you alone also see the short names of the programs using\n         the most memory and how much each uses, never their arguments, files or paths",
     ],
     [
       'writing: a message, an answer, a stop',

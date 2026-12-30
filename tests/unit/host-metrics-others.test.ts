@@ -86,16 +86,16 @@ describe("the sample's other model servers (R28 as amended 2026-12-07)", () => {
     const others = [0, 1, 2, 3].map(wideOther);
     const { metrics, logger } = sampler(loaded, () => Promise.resolve(others));
     const sample = await metrics.take();
-    expect(sample).toEqual({ ...FIGURES, models: loaded.map((each) => each.id), loaded, others: others.slice(0, 2) });
+    expect(sample).toEqual({ ...FIGURES, models: loaded.map((each) => each.id), loaded, others: others.slice(0, 1) });
     const why = 'the sample would be over its 3000 bytes';
-    const dropped = [3, 2].map((at) => [
+    const dropped = [3, 2, 1].map((at) => [
       'warn',
       'cloud.others_dropped',
       { program: 'llama-server', name: others[at]?.name, why },
     ]);
     expect(logger.entries.map((each) => [each.level, each.event, each.fields])).toEqual(dropped);
     await metrics.take();
-    expect(logger.entries).toHaveLength(2);
+    expect(logger.entries).toHaveLength(3);
   });
 
   it('leaves out all of them, then its own last model, when its own alone are over', async () => {

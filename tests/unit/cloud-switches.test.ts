@@ -27,6 +27,27 @@ import {
   switchesReader,
   type SwitchSources,
 } from '../../src/daemon/cloud/switches.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { storedAgreement } from '../../src/daemon/cloud/agreement-number.js';
+import { ChannelFiles } from '../../src/daemon/cloud/channel-settings.js';
+import {
+  HARDWARE_NOTICE_NUMBER,
+  HostFactsFile,
+  UsageAgreement,
+  type HostFacts,
+} from '../../src/daemon/cloud/host-facts.js';
+import {
+  hardwareAgreed,
+  settingsSources,
+  shapeSwitches,
+  UNREAD_ORDER,
+  unreadMask,
+  usageInForce,
+} from '../../src/daemon/cloud/settings-state.js';
+import { readsOf } from '../../src/daemon/cloud/session-telemetry.js';
 import { thumbnailsReady, type ThumbnailHooks } from '../../src/daemon/cloud/thumbnail-wiring.js';
 import { RecordingLogger } from '../helpers/fakes.js';
 
@@ -59,8 +80,8 @@ const ALL_OFF: Switches = {
 };
 
 describe('the switches kind (R12, R13)', () => {
-  it("is the last registered kind but the page's reads, trace and again: from the host, 256 bytes, a burst of 4 then one every 120 s, the newest kept", () => {
-    expect(FRAME_KINDS.at(-4)).toEqual({
+  it("is the last registered kind but the page's reads, trace and again and the recent minutes: from the host, 256 bytes, a burst of 4 then one every 120 s, the newest kept", () => {
+    expect(kindOf('switches')).toEqual({
       kind: 'switches',
       direction: 'host>tab',
       burst: 4,
@@ -69,7 +90,7 @@ describe('the switches kind (R12, R13)', () => {
       whenFull: 'drop-oldest',
       roles: null,
     });
-    expect(kindOf('switches')).toBe(FRAME_KINDS.at(-4));
+    expect(kindOf('switches')).toBe(FRAME_KINDS.find((each) => each.kind === 'switches'));
   });
 
   it("brings the host's kinds to 11.99 frames a second, inside the registry's 12, with no problem found", () => {
@@ -152,6 +173,12 @@ describe('the switches kind (R12, R13)', () => {
   });
 });
 
+/** What the default sources add to every reading: hardware agreed, usage text 4, nothing unread. */
+const EXTRA = { hardware: true, usage: 4, unread: 0 };
+function full(switches: Switches, extra: { readonly unread?: number } = {}): Switches {
+  return { ...switches, ...EXTRA, ...extra };
+}
+
 function sources(over: Partial<SwitchSources> = {}): SwitchSources {
   return {
     telemetry: () => true,
@@ -163,6 +190,8 @@ function sources(over: Partial<SwitchSources> = {}): SwitchSources {
     thumbs: () => Promise.resolve(true),
     manage: () => true,
     s3put: () => true,
+    hardware: () => Promise.resolve(true),
+    usage: () => Promise.resolve(4),
     ...over,
   };
 }
@@ -180,13 +209,13 @@ function hooksWith(image: () => Promise<string | null>): ThumbnailHooks {
 describe('the reader (R12, R14)', () => {
   it('reads each switch from its source, live always true', async () => {
     const logger = new RecordingLogger();
-    await expect(switchesReader(sources(), logger)()).resolves.toEqual({ ...ALL_ON, channels: 'watch' });
+    await expect(switchesReader(sources(), logger)()).resolves.toEqual(full({ ...ALL_ON, channels: 'watch' }));
     await expect(
       switchesReader(
         sources({ telemetry: () => false, files: () => Promise.resolve(false), channels: () => 'off' }),
         logger,
       )(),
-    ).resolves.toEqual({ ...ALL_ON, telemetry: false, files: false, channels: 'off' });
+    ).resolves.toEqual(full({ ...ALL_ON, telemetry: false, files: false, channels: 'off' }));
     expect(logger.entries).toEqual([]);
   });
 
@@ -219,7 +248,7 @@ describe('the reader (R12, R14)', () => {
         }),
         logger,
       )(),
-    ).resolves.toEqual({ ...ALL_ON, channels: 'watch', s3put: false });
+    ).resolves.toEqual(full({ ...ALL_ON, channels: 'watch', s3put: false }));
     expect(logger.entries).toEqual([]);
   });
 
@@ -228,15 +257,19 @@ describe('the reader (R12, R14)', () => {
     const hook = { returned: () => Promise.resolve(), recall: () => Promise.resolve() } as unknown as FilesHook;
     expect(manageReady(hook)()).toBe(true);
     expect(manageReady(undefined)()).toBe(false);
-    await expect(switchesReader(sources({ manage: manageReady(hook) }), logger)()).resolves.toEqual({
-      ...ALL_ON,
-      channels: 'watch',
-    });
-    await expect(switchesReader(sources({ manage: manageReady(undefined) }), logger)()).resolves.toEqual({
-      ...ALL_ON,
-      channels: 'watch',
-      manage: false,
-    });
+    await expect(switchesReader(sources({ manage: manageReady(hook) }), logger)()).resolves.toEqual(
+      full({
+        ...ALL_ON,
+        channels: 'watch',
+      }),
+    );
+    await expect(switchesReader(sources({ manage: manageReady(undefined) }), logger)()).resolves.toEqual(
+      full({
+        ...ALL_ON,
+        channels: 'watch',
+        manage: false,
+      }),
+    );
     expect(logger.entries).toEqual([]);
   });
 
@@ -248,9 +281,9 @@ describe('the reader (R12, R14)', () => {
       sources({ thumbs: thumbnailsReady(hooksWith(() => Promise.resolve(state.image))) }),
       logger,
     );
-    await expect(read()).resolves.toEqual({ ...ALL_ON, channels: 'watch', thumbs: true });
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, channels: 'watch', thumbs: true }));
     state.image = null;
-    await expect(read()).resolves.toEqual({ ...ALL_ON, channels: 'watch', thumbs: false });
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, channels: 'watch', thumbs: false }));
     expect(logger.entries).toEqual([]);
   });
 
@@ -258,7 +291,7 @@ describe('the reader (R12, R14)', () => {
     const logger = new RecordingLogger();
     const broken = new Error('the licence agreement does not parse');
     const read = switchesReader(sources({ thumbs: thumbnailsReady(hooksWith(() => Promise.reject(broken))) }), logger);
-    await expect(read()).resolves.toEqual({ ...ALL_ON, channels: 'watch', thumbs: false });
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, channels: 'watch', thumbs: false }, { unread: 64 }));
     expect(logger.entries).toEqual([
       { level: 'error', event: 'cloud.switches_unreadable', fields: { error: broken, switches: 'thumbs' } },
     ]);
@@ -275,24 +308,24 @@ describe('the reader (R12, R14)', () => {
       }),
       logger,
     );
-    await expect(read()).resolves.toEqual({ ...ALL_ON, apps: false });
-    await expect(read()).resolves.toEqual({ ...ALL_ON, apps: false });
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, apps: false }, { unread: 16 }));
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, apps: false }, { unread: 16 }));
     expect(logger.entries).toEqual([
       { level: 'error', event: 'cloud.switches_unreadable', fields: { error: corrupt, switches: 'apps' } },
     ]);
     state.channels = 'bad';
-    await expect(read()).resolves.toEqual({ ...ALL_ON, apps: false, channels: 'off' });
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, apps: false, channels: 'off' }, { unread: 20 }));
     state.apps = 'ok';
     state.channels = 'ok';
-    await expect(read()).resolves.toEqual(ALL_ON);
+    await expect(read()).resolves.toEqual(full(ALL_ON));
     state.apps = 'bad';
-    await expect(read()).resolves.toEqual({ ...ALL_ON, apps: false });
+    await expect(read()).resolves.toEqual(full({ ...ALL_ON, apps: false }, { unread: 16 }));
     expect(logger.entries.map((each) => each.fields['switches'])).toEqual(['apps', 'channels,apps', 'apps']);
   });
 });
 
 /** A hook around a recording inner one, read from `now`, on a schedule the test fires. */
-function hooked() {
+function hooked(readWith?: () => Promise<Switches>) {
   const calls: string[] = [];
   const inner: ChannelHook = {
     opened: (session) => calls.push(`opened ${session.sid}`),
@@ -307,6 +340,7 @@ function hooked() {
     inner,
     read: () => {
       world.reads += 1;
+      if (readWith !== undefined) return readWith();
       return world.fail === undefined ? Promise.resolve(world.now) : Promise.reject(world.fail);
     },
     schedule: (run, ms) => {
@@ -325,6 +359,7 @@ function hooked() {
       cal: 'c'.repeat(40),
       role,
       waiting: () => 0,
+      reads: () => new Set(),
       send: (frame) => {
         if (open.value) sent.push(frame);
         return open.value;
@@ -436,5 +471,400 @@ describe('the hook (R12)', () => {
       { level: 'error', event: 'cloud.switches_send_failed', fields: { error: w.world.fail } },
     ]);
     expect(w.timers.filter((each) => !each.cancelled)).toHaveLength(1);
+  });
+});
+
+const BOUND = 'host-aaaa';
+
+/** host-facts.json as it answers `stored`: only a file written for the host id asked about is returned; the ids asked are kept. */
+function factsFor(notice: number | null) {
+  const ids: string[] = [];
+  return {
+    ids,
+    stored: (id: string): Promise<HostFacts | undefined> => {
+      ids.push(id);
+      return Promise.resolve(id === BOUND ? { hostId: id, notice, usageText: null } : undefined);
+    },
+  };
+}
+
+/** A usage source over `text`, keeping the host ids the text was read for. */
+function usageOf(telemetry: boolean, text: () => Promise<ReturnType<typeof storedAgreement> | null>) {
+  const ids: string[] = [];
+  const usage = usageInForce({
+    telemetryOn: () => telemetry,
+    hostId: () => Promise.resolve(BOUND),
+    text: (id) => {
+      ids.push(id);
+      return text();
+    },
+  });
+  return { ids, usage };
+}
+
+describe('hardware and usage (fleet-readings R14, A15)', () => {
+  it.each([
+    ['the current notice is stored for the bound host', BOUND, HARDWARE_NOTICE_NUMBER, true],
+    ['no notice is stored (hardware off)', BOUND, null, false],
+    ['another number is stored', BOUND, HARDWARE_NOTICE_NUMBER + 1, false],
+    ['the file was written for another host id', 'host-bbbb', HARDWARE_NOTICE_NUMBER, false],
+  ])('reads hardware as %s: %s', async (_, id, notice, expected) => {
+    const files = factsFor(notice);
+    await expect(hardwareAgreed(() => Promise.resolve(id), files)()).resolves.toBe(expected);
+    expect(files.ids).toEqual([id]);
+  });
+
+  it('reads hardware off for an unbound server without reading the file, and lets a corrupt file reject', async () => {
+    const files = factsFor(1);
+    await expect(hardwareAgreed(() => Promise.resolve(undefined), files)()).resolves.toBe(false);
+    expect(files.ids).toEqual([]);
+    const corrupt = new Error('host-facts.json is corrupt');
+    await expect(
+      hardwareAgreed(() => Promise.resolve(BOUND), { stored: () => Promise.reject(corrupt) })(),
+    ).rejects.toBe(corrupt);
+  });
+
+  it.each([
+    [0, storedAgreement(2), true, 0],
+    [3, storedAgreement(3), true, 3],
+    [4, storedAgreement(4), true, 4],
+    [5, storedAgreement(5), true, 5],
+    [6, storedAgreement(6), true, 6],
+    [0, null, true, 0],
+  ])(
+    'reads usage %s from a stored text %s with telemetry %s as the whole text in force, 0 for none, for the bound host id alone',
+    async (_, text, on, expected) => {
+      const read = usageOf(on, () => Promise.resolve(text));
+      await expect(read.usage()).resolves.toBe(expected);
+      expect(read.ids).toEqual([BOUND]);
+    },
+  );
+
+  it('checks telemetry first: off, usage is 0, the text is not read, and a rejecting text sets no bit (R14, decided 2026-12-21)', async () => {
+    const read = usageOf(false, () => Promise.reject(new Error('the text cannot be read')));
+    await expect(read.usage()).resolves.toBe(0);
+    expect(read.ids).toEqual([]);
+    const logger = new RecordingLogger();
+    await expect(switchesReader(sources({ usage: read.usage }), logger)()).resolves.toEqual({
+      ...ALL_ON,
+      channels: 'watch',
+      hardware: true,
+      usage: 0,
+      unread: 0,
+    });
+    expect(logger.entries).toEqual([]);
+    expect(read.ids).toEqual([]);
+  });
+
+  it('reads usage 0 with its bit set and logged where telemetry is on and the text cannot be read', async () => {
+    const corrupt = new Error('channels.json is corrupt');
+    const read = usageOf(true, () => Promise.reject(corrupt));
+    const logger = new RecordingLogger();
+    await expect(switchesReader(sources({ usage: read.usage }), logger)()).resolves.toEqual({
+      ...ALL_ON,
+      channels: 'watch',
+      hardware: true,
+      usage: 0,
+      unread: 1024,
+    });
+    expect(read.ids).toEqual([BOUND]);
+    expect(logger.entries).toEqual([
+      { level: 'error', event: 'cloud.switches_unreadable', fields: { error: corrupt, switches: 'usage' } },
+    ]);
+  });
+
+  it('reads usage 0 for an unbound server without reading a text', async () => {
+    const asked: string[] = [];
+    const usage = usageInForce({
+      telemetryOn: () => true,
+      hostId: () => Promise.resolve(undefined),
+      text: (id) => {
+        asked.push(id);
+        return Promise.resolve(storedAgreement(5));
+      },
+    });
+    await expect(usage()).resolves.toBe(0);
+    expect(asked).toEqual([]);
+  });
+
+  it('numbers the eleven sources in the contract order, so a mask is 0 to 2,047', () => {
+    expect(UNREAD_ORDER).toEqual([
+      'telemetry',
+      'sharing',
+      'channels',
+      'files',
+      'apps',
+      'inference',
+      'thumbs',
+      'manage',
+      's3put',
+      'hardware',
+      'usage',
+    ]);
+    expect(unreadMask([])).toBe(0);
+    expect(unreadMask(['telemetry'])).toBe(1);
+    expect(unreadMask(['usage'])).toBe(1024);
+    expect(unreadMask([...UNREAD_ORDER])).toBe(2047);
+  });
+
+  it.each(UNREAD_ORDER.map((name, bit) => [name, 2 ** bit] as const))(
+    'a rejected %s sets exactly bit value %s, is logged, and leaves its legacy value false',
+    async (name, bit) => {
+      const logger = new RecordingLogger();
+      const broken = new Error(`${name} cannot be read`);
+      const read = await switchesReader(sources({ [name]: () => Promise.reject(broken) }), logger)();
+      const off: Record<string, unknown> = { channels: 'off', usage: 0 };
+      const legacy = { [name]: off[name] ?? false };
+      expect(read).toEqual({ ...ALL_ON, channels: 'watch', hardware: true, usage: 4, ...legacy, unread: bit });
+      expect(logger.entries).toEqual([
+        { level: 'error', event: 'cloud.switches_unreadable', fields: { error: broken, switches: name } },
+      ]);
+    },
+  );
+
+  it('sets the bit of every source that rejects together, and logs them all by name', async () => {
+    const logger = new RecordingLogger();
+    const no = (): Promise<never> => Promise.reject(new Error('no'));
+    const read = await switchesReader(sources({ hardware: no, usage: no, telemetry: no }), logger)();
+    expect(read).toEqual({
+      ...ALL_ON,
+      channels: 'watch',
+      telemetry: false,
+      hardware: false,
+      usage: 0,
+      unread: 1 + 512 + 1024,
+    });
+    expect(logger.entries.map((each) => each.fields['switches'])).toEqual(['telemetry,hardware,usage']);
+  });
+
+  it.each<
+    [
+      boolean,
+      'agreed' | 'none' | 'reject',
+      'off' | 'watch' | 'on' | 'reject',
+      { telemetry: boolean; hardware: boolean; usage: number; channels: 'off' | 'watch' | 'on'; unread: number },
+    ]
+  >([
+    [true, 'agreed', 'off', { telemetry: true, hardware: true, usage: 4, channels: 'off', unread: 0 }],
+    [true, 'agreed', 'watch', { telemetry: true, hardware: true, usage: 4, channels: 'watch', unread: 0 }],
+    [true, 'agreed', 'on', { telemetry: true, hardware: true, usage: 4, channels: 'on', unread: 0 }],
+    [true, 'none', 'off', { telemetry: true, hardware: false, usage: 4, channels: 'off', unread: 0 }],
+    [true, 'none', 'watch', { telemetry: true, hardware: false, usage: 4, channels: 'watch', unread: 0 }],
+    [true, 'none', 'on', { telemetry: true, hardware: false, usage: 4, channels: 'on', unread: 0 }],
+    [false, 'agreed', 'off', { telemetry: false, hardware: true, usage: 0, channels: 'off', unread: 0 }],
+    [false, 'agreed', 'watch', { telemetry: false, hardware: true, usage: 0, channels: 'watch', unread: 0 }],
+    [false, 'agreed', 'on', { telemetry: false, hardware: true, usage: 0, channels: 'on', unread: 0 }],
+    [false, 'none', 'off', { telemetry: false, hardware: false, usage: 0, channels: 'off', unread: 0 }],
+    [false, 'none', 'watch', { telemetry: false, hardware: false, usage: 0, channels: 'watch', unread: 0 }],
+    [false, 'none', 'on', { telemetry: false, hardware: false, usage: 0, channels: 'on', unread: 0 }],
+    [true, 'reject', 'watch', { telemetry: true, hardware: false, usage: 4, channels: 'watch', unread: 512 }],
+    [false, 'reject', 'on', { telemetry: false, hardware: false, usage: 0, channels: 'on', unread: 512 }],
+    [true, 'agreed', 'reject', { telemetry: true, hardware: true, usage: 4, channels: 'off', unread: 4 }],
+    [false, 'none', 'reject', { telemetry: false, hardware: false, usage: 0, channels: 'off', unread: 4 }],
+    [true, 'reject', 'reject', { telemetry: true, hardware: false, usage: 4, channels: 'off', unread: 516 }],
+  ])(
+    'reads telemetry %s, hardware %s and channels %s independently of each other, as %j',
+    async (telemetry, hardware, channels, expected) => {
+      const broken = (what: string) => (): Promise<never> => Promise.reject(new Error(`${what} is corrupt`));
+      const facts = factsFor(hardware === 'agreed' ? HARDWARE_NOTICE_NUMBER : null);
+      const read = await switchesReader(
+        sources({
+          telemetry: () => telemetry,
+          hardware:
+            hardware === 'reject' ? broken('host-facts.json') : hardwareAgreed(() => Promise.resolve(BOUND), facts),
+          usage: usageOf(telemetry, () => Promise.resolve(storedAgreement(4))).usage,
+          channels: channels === 'reject' ? broken('channels.json') : () => Promise.resolve(channels),
+        }),
+        new RecordingLogger(),
+      )();
+      expect(read).toEqual({ ...ALL_ON, ...expected });
+    },
+  );
+});
+
+describe('the two sources as the composition root makes them (settingsSources, fleet-readings R14, A15)', () => {
+  /** A home with the files the commands write: host-facts.json with the notice and `usageText`, and no channels.json. */
+  async function home(usageText: number) {
+    const dir = await mkdtemp(join(tmpdir(), 'asha-settings-'));
+    const files = new HostFactsFile(dir);
+    await files.write({ hostId: BOUND, notice: HARDWARE_NOTICE_NUMBER, usageText: storedAgreement(usageText) });
+    const state = { telemetry: true };
+    const logger = new RecordingLogger();
+    const agreement = new UsageAgreement(files, new ChannelFiles(dir), logger, { elapsed: () => 0 });
+    const made = settingsSources({
+      telemetryOn: () => state.telemetry,
+      hostId: () => Promise.resolve(BOUND),
+      facts: files,
+      texts: agreement,
+    });
+    return { dir, state, logger, made };
+  }
+
+  it('reads hardware true and usage 5 from the stored files with telemetry on, and usage 0 with it off', async () => {
+    const w = await home(5);
+    try {
+      const read = switchesReader(sources(w.made), w.logger);
+      await expect(read()).resolves.toEqual({ ...ALL_ON, channels: 'watch', hardware: true, usage: 5, unread: 0 });
+      w.state.telemetry = false;
+      await expect(read()).resolves.toEqual({ ...ALL_ON, channels: 'watch', hardware: true, usage: 0, unread: 0 });
+      expect(w.logger.entries).toEqual([]);
+    } finally {
+      await rm(w.dir, { recursive: true });
+    }
+  });
+
+  it('reads a corrupt host-facts.json as hardware and usage unread with telemetry on, and usage 0 without a bit with it off', async () => {
+    const w = await home(5);
+    try {
+      await writeFile(join(w.dir, 'host-facts.json'), '{"hostId": ');
+      const read = switchesReader(sources(w.made), w.logger);
+      await expect(read()).resolves.toMatchObject({ hardware: false, usage: 0, unread: 512 + 1024 });
+      w.state.telemetry = false;
+      await expect(read()).resolves.toMatchObject({ hardware: false, usage: 0, unread: 512 });
+    } finally {
+      await rm(w.dir, { recursive: true });
+    }
+  });
+});
+
+describe('settings (fleet-readings R15, R16, A16)', () => {
+  /** The eight flags false, `channels` watch, `hardware` false and `unread` 2043: the longest the frame is written. */
+  const WIDEST: Switches = { ...ALL_OFF, channels: 'watch', hardware: false, usage: 0, unread: 2043 };
+  const EXTENDED =
+    '{"k":"switches","live":true,"telemetry":false,"sharing":false,"files":false,"apps":false,"inference":false,"thumbs":false,"manage":false,"s3put":false,"reuse":true,"channels":"watch","hardware":false,"usage":0,"unread":2043}';
+  const TODAYS =
+    '{"k":"switches","live":true,"telemetry":false,"sharing":false,"files":false,"apps":false,"inference":false,"thumbs":false,"manage":false,"s3put":false,"reuse":true,"channels":"watch"}';
+  const bytes = (frame: HostFrame): string => writeHostFrame(frame).toString('utf8');
+
+  it('is at most 224 bytes at its widest, which is 224, the limit of the contract table, inside the 256 of the kind', () => {
+    const written = writeHostFrame({ kind: 'switches', switches: WIDEST });
+    expect(written.toString('utf8')).toBe(EXTENDED);
+    expect(written.length).toBeLessThanOrEqual(224);
+    expect(written).toHaveLength(224);
+    expect(kindOf('switches')?.maxBytes).toBe(256);
+  });
+
+  it('shapes the frame for a session that named settings with all three keys, and for any other with none', () => {
+    const named = readsOf(['settings'], 'owner');
+    expect(Object.keys(shapeSwitches(WIDEST, named))).toEqual(Object.keys(WIDEST));
+    expect(shapeSwitches(WIDEST, named)).toBe(WIDEST);
+    const plain = shapeSwitches(WIDEST, readsOf(['others', 'window', 'recent'], 'owner'));
+    expect(Object.keys(plain)).toEqual([
+      'live',
+      'telemetry',
+      'sharing',
+      'files',
+      'apps',
+      'inference',
+      'thumbs',
+      'manage',
+      's3put',
+      'reuse',
+      'channels',
+    ]);
+    expect(bytes({ kind: 'switches', switches: plain })).toBe(TODAYS);
+  });
+
+  it("sends an owner's session that named settings the three keys together, and one that did not today's frame byte for byte", async () => {
+    const w = hooked();
+    w.world.now = WIDEST;
+    const named = w.session('s1', 'owner');
+    const plain = w.session('s2', 'owner');
+    named.told.reads = () => readsOf(['settings'], 'owner');
+    w.hook.opened(named.told);
+    w.hook.opened(plain.told);
+    await w.settle();
+    expect(named.sent.map(bytes)).toEqual([EXTENDED]);
+    expect(plain.sent.map(bytes)).toEqual([TODAYS]);
+    expect(w.world.reads).toBe(2);
+    await w.tick();
+    expect(named.sent).toHaveLength(1);
+    expect(plain.sent.map(bytes)).toEqual([TODAYS]);
+    expect(w.world.reads).toBe(3);
+  });
+
+  it('sends an operator beside an owner no frame at all, whatever it names and however often the settings change', async () => {
+    const w = hooked();
+    w.world.now = WIDEST;
+    const owner = w.session('s1', 'owner');
+    const operator = w.session('s2', 'operator');
+    owner.told.reads = () => readsOf(['settings'], 'owner');
+    operator.told.reads = () => readsOf(['settings'], 'operator');
+    expect([...operator.told.reads()]).toEqual([]);
+    w.hook.opened(owner.told);
+    w.hook.opened(operator.told);
+    await w.settle();
+    w.world.now = { ...WIDEST, usage: 5, unread: 0 };
+    await w.tick();
+    w.world.now = { ...WIDEST, usage: 4, unread: 1024, hardware: true };
+    await w.tick();
+    expect(operator.sent).toEqual([]);
+    expect(owner.sent).toEqual([
+      { kind: 'switches', switches: WIDEST },
+      { kind: 'switches', switches: { ...WIDEST, usage: 5, unread: 0 } },
+      { kind: 'switches', switches: { ...WIDEST, usage: 4, unread: 1024, hardware: true } },
+    ]);
+    expect(w.calls).toEqual(['opened s1', 'opened s2']);
+  });
+
+  it('sends the extended frame at the next reading to a session that names settings after its first frame, and no more after', async () => {
+    const w = hooked();
+    w.world.now = WIDEST;
+    const owner = w.session('s1', 'owner');
+    const names: { value: readonly string[] } = { value: [] };
+    owner.told.reads = () => readsOf(names.value, 'owner');
+    w.hook.opened(owner.told);
+    await w.settle();
+    expect(owner.sent.map(bytes)).toEqual([TODAYS]);
+    await w.tick();
+    expect(owner.sent).toHaveLength(1);
+    names.value = ['settings'];
+    await w.tick();
+    expect(owner.sent.map(bytes)).toEqual([TODAYS, EXTENDED]);
+    await w.tick();
+    expect(owner.sent).toHaveLength(2);
+    names.value = [];
+    await w.tick();
+    expect(owner.sent.map(bytes)).toEqual([TODAYS, EXTENDED, TODAYS]);
+  });
+
+  it('sends a session that named settings a change of one of the three alone, and one that did not nothing', async () => {
+    const w = hooked();
+    w.world.now = WIDEST;
+    const named = w.session('s1', 'owner');
+    const plain = w.session('s2', 'owner');
+    named.told.reads = () => readsOf(['settings'], 'owner');
+    w.hook.opened(named.told);
+    w.hook.opened(plain.told);
+    await w.settle();
+    w.world.now = { ...WIDEST, unread: 0, usage: 5 };
+    await w.tick();
+    expect(named.sent).toEqual([
+      { kind: 'switches', switches: WIDEST },
+      { kind: 'switches', switches: { ...WIDEST, unread: 0, usage: 5 } },
+    ]);
+    expect(plain.sent.map(bytes)).toEqual([TODAYS]);
+  });
+
+  it("sends a read error's unread bit to a session that named settings and to no other, the reader and the hook composed", async () => {
+    const logger = new RecordingLogger();
+    const read = switchesReader(
+      sources({ hardware: () => Promise.reject(new Error('host-facts.json is corrupt')) }),
+      logger,
+    );
+    const w = hooked(read);
+    const named = w.session('s1', 'owner');
+    const plain = w.session('s2', 'owner');
+    named.told.reads = () => readsOf(['settings'], 'owner');
+    w.hook.opened(named.told);
+    w.hook.opened(plain.told);
+    await w.settle();
+    expect(named.sent).toEqual([
+      { kind: 'switches', switches: { ...ALL_ON, channels: 'watch', hardware: false, usage: 4, unread: 512 } },
+    ]);
+    expect(plain.sent.map(bytes)).toEqual([
+      '{"k":"switches","live":true,"telemetry":true,"sharing":true,"files":true,"apps":true,"inference":true,"thumbs":true,"manage":true,"s3put":true,"reuse":true,"channels":"watch"}',
+    ]);
+    expect(logger.entries).toHaveLength(1);
   });
 });

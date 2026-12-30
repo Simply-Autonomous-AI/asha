@@ -1115,7 +1115,7 @@ describe('the sample (R28, R29, A11)', () => {
 
   it("reads macOS memory from the harness's reader: wired, anonymous and compressed as used", async () => {
     const memory = readerMemory({
-      read: () =>
+      readPages: () =>
         Promise.resolve({
           at: 0,
           totalGiB: 64,
@@ -1123,7 +1123,6 @@ describe('the sample (R28, R29, A11)', () => {
           wiredGiB: 4,
           anonymousGiB: 10,
           compressorGiB: 2,
-          processes: [],
         }),
     });
     await expect(memory()).resolves.toEqual({ usedBytes: 16 * 1_073_741_824, totalBytes: 64 * 1_073_741_824 });
@@ -1132,7 +1131,7 @@ describe('the sample (R28, R29, A11)', () => {
   // host-facts A12 (R19, R20): used is the total less the reader's one free memory, and a gigabyte is declared once.
   it("computes used memory from the reader's measuredFreeGiB: 256 GiB less 97 free is 170724950016 bytes", async () => {
     const memory = readerMemory({
-      read: () =>
+      readPages: () =>
         Promise.resolve({
           at: 0,
           totalGiB: 256,
@@ -1140,7 +1139,6 @@ describe('the sample (R28, R29, A11)', () => {
           wiredGiB: 40,
           anonymousGiB: 110,
           compressorGiB: 9,
-          processes: [],
         }),
     });
     await expect(memory()).resolves.toEqual({ usedBytes: 170_724_950_016, totalBytes: 274_877_906_944 });

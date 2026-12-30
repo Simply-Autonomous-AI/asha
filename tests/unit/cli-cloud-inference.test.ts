@@ -165,7 +165,7 @@ describe('asha --cloud inference on|off (R38; A20)', () => {
     const w = await world();
     await expect(cloud(w.ctx, ['ring'], w.io)).resolves.toBe(2);
     expect(w.err.join('')).toBe(
-      '--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n',
+      '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off or sharing on|off, or inference on models=<id>[,<id>…] [max=<1-4>]|off\n',
     );
   });
 });

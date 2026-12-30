@@ -19,8 +19,9 @@
 //
 // Nothing more is published until `open` decrypts and its token passes R19's checks; without it the session is dropped
 // 15 s after the `hello` (R12). Then `caps`, a `heartbeat_ack` for each accepted heartbeat and, with telemetry on, a
-// sample at once and every 15 s after (R28; the first at least 1 s after the `hello`, so the CPU share has a window: the
-// owner's request of 2026-12-02 that the console's dials show at once, not 15 to 30 s after the page opens). A session closes on `bye`, 150 s after its last accepted heartbeat, at the expiry of the
+// `telemetry` frame at the first of its page's `reads`, FIRST_FRAME_WAIT_MS after its `open` or the one sampler's next
+// window close, then one each window, built from one sample taken for the window (fleet-readings R7 to R10, below).
+// A session closes on `bye`, 150 s after its last accepted heartbeat, at the expiry of the
 // latest-expiring token accepted in it (one that comes after a later one never moves it earlier, and a refused one
 // never moves it: R19's "the last token accepted" read since 2026-12-18 as the newest token the tab holds; before, the
 // token accepted last, which a late older one could cut short), at the third frame that fails authentication, on an
@@ -75,7 +76,8 @@ import {
   type SessionPurpose,
   type TabFrame,
   type TabFrameProblem,
-  type UsageFigures,
+  AGE_MOST,
+  type RecentFrame,
 } from './relay-frames.js';
 import type { InferenceHostFrame, InferenceTabFrame } from './inference-frames.js';
 import { RateHold } from './relay-hold.js';
@@ -85,19 +87,67 @@ import { checkTabToken, claimedExp, noticeIat, type Own, type RelayKeys, type Ri
 import type { Lane, LaneHandle, Outcome, PublishReport, RefusalCode, RelayClock } from './relay-socket.js';
 import type { Grant } from './relay-api.js';
 import type { Role } from './channel-content.js';
+import {
+  POINT_FRESH_MS,
+  type MemoryView,
+  type MemoryWanted,
+  type ReleaseCause,
+  type UsageReading,
+  type UsageRole,
+} from './host-usage.js';
+import type { Grant as UsageGrant, Point } from './recent-points.js';
+import { mayShareTake, Observations, readsOf, sessionSample, type Reads } from './session-telemetry.js';
+import { WINDOW_MS, type ClosedWindow } from './usage-sampler.js';
 
 /**
  * The kinds whose every frame a session is sent is logged `cloud.frame_sent` with its fields, so a test that drives
  * the website compares what the page shows with what the host sent (the web plan stage-e2e.md, R25). None of them
- * carries a key, a token or a file's content: `telemetry`'s figures, `ch_list`'s channels, `apps`' entries,
- * `app_job`'s counts and `switches`' settings.
+ * carries a key, a token or a file's content: `telemetry`'s figures, `recent`'s time and count, `ch_list`'s channels,
+ * `apps`' entries, `app_job`'s counts and `switches`' settings.
  */
-const LOGGED_FRAME_KINDS: ReadonlySet<string> = new Set(['telemetry', 'ch_list', 'apps', 'app_job', 'switches']);
+const LOGGED_FRAME_KINDS: ReadonlySet<string> = new Set([
+  'telemetry',
+  'recent',
+  'ch_list',
+  'apps',
+  'app_job',
+  'switches',
+]);
+
+/** The `telemetry` keys logged as they are sent (fleet-readings R27): every one but `programs`, logged as its count. */
+const LOGGED_SAMPLE_KEYS: readonly (keyof Sample)[] = [
+  'cpuLoad',
+  'memUsed',
+  'memTotal',
+  'diskFree',
+  'agents',
+  'models',
+  'loaded',
+  'others',
+  'cpuCores',
+  'cpuPercent',
+  'gpuPercent',
+  'at',
+  'age',
+  'next',
+  'pending',
+  'memPressure',
+  'ashaMem',
+];
 
 /** A frame's plaintext fields but `k`, for a kind of {@link LOGGED_FRAME_KINDS}; undefined for every other kind. */
-function loggedFields(frame: HostFrame): Readonly<Record<string, unknown>> | undefined {
+export function loggedFields(frame: HostFrame): Readonly<Record<string, unknown>> | undefined {
   if (!LOGGED_FRAME_KINDS.has(frame.kind)) return undefined;
-  if (frame.kind === 'telemetry') return { ...frame.sample };
+  // An allow-list, with `programs` as its count alone (R27): a program's name never reaches a log line.
+  if (frame.kind === 'telemetry') {
+    const { sample } = frame;
+    const logged = Object.fromEntries(
+      LOGGED_SAMPLE_KEYS.filter((key) => key in sample).map((key) => [key, sample[key]]),
+    );
+    return { ...logged, ...(sample.programs === undefined ? {} : { programs: sample.programs.length }) };
+  }
+  // The recent minutes as their newest time and their count (R27).
+  if (frame.kind === 'recent') return { at: frame.recent.at, points: frame.recent.points.length };
   if (frame.kind === 'switches') return { ...frame.switches };
   return 'body' in frame ? { ...frame.body } : undefined;
 }
@@ -119,13 +169,17 @@ export const HELLO_AGAIN_MS = 1_500;
 const HELLO_REPEATS = 2;
 /** A session with no accepted heartbeat this long is closed (R19). */
 export const HEARTBEAT_SILENCE_MS = 150_000;
-/** A sample this often while telemetry is on (Telemetry). */
-export const SAMPLE_EVERY_MS = 15_000;
 /**
- * A console session's first sample is sent when its `open` is accepted, but never sooner than this after its `hello`,
- * when its CPU baseline was taken (host-facts R15 as amended 2026-12-02): about 1 s of ticks for the first share.
+ * Fleet-readings R8: a console session's first `telemetry` frame waits this long after its `open` for its page's `reads`,
+ * unless a window closes sooner, so the first frame carries what the page reads (A29 confirms it against `afterOpenMs`).
  */
-export const FIRST_SAMPLE_AFTER_HELLO_MS = 1_000;
+export const FIRST_FRAME_WAIT_MS = 1_500;
+/** R8's one exception: a late `reads` newly naming one of these is sent one more frame of the same window. */
+const NAMES_AGAIN: readonly string[] = ['others', 'pressure', 'programs'];
+/** R23: the kept frames that may carry what a grant, telemetry or the pressure state allows: a session's readings. */
+const READING_FRAMES: ReadonlySet<string> = new Set(['telemetry', 'recent']);
+/** The figures a frame carries with no usage hook, or a frame that may not carry the window it was built for. */
+const NO_USAGE: UsageReading = { figures: {}, pending: false };
 /**
  * How long a `bye` waits for the frames sealed under lower counters that have not arrived (the stage run
  * stg-mxstckac-a6c4c4, S21: AppSync brought a page's bye before the unsubscribe it had published in the same request, and
@@ -213,7 +267,11 @@ export interface SessionsDeps {
   readonly caps: () => { readonly memory: 'vm_stat' | 'os'; readonly unified: boolean };
   /** One sample, bounded at 5 s; undefined when it failed (R29). */
   readonly sample: () => Promise<Sample | undefined>;
-  /** host-facts R13 to R18: each console session's usage figures, added to its samples where there are any. */
+  /**
+   * Fleet-readings R2 to R10: the one sampler's façade (host-usage.ts). Each console session's frame goes at its windows'
+   * closes and carries the figures and points its grant and role allow. With none, a session is sent its first frame
+   * alone, with no usage figure, no `window` key and no `recent`: there is no window to send.
+   */
   readonly usage?: UsageHook;
   /** The number of open sessions changed: the relay's state and the daemon's lifetime follow it (R17). */
   readonly changed: (count: number) => void;
@@ -228,13 +286,27 @@ export interface SessionsDeps {
   readonly api?: ApiSink;
 }
 
-/** What the sessions tell the usage figures' reader (host-facts R13 to R18): each console session's life and samples. */
+/** What the sessions ask of the one sampler's façade (fleet-readings R2 to R10; host-usage.ts `HostUsage`). */
 export interface UsageHook {
-  /** A console session's `hello` was published: its window starts, before its `open` (R15, R18 as amended 2026-12-02). */
-  held(sid: string): void;
-  /** The figures for this session's sample now, never a rejection: an unread figure is absent. */
-  take(sid: string): Promise<UsageFigures>;
-  /** The session closed, whatever closed it, its `open` accepted or not. */
+  /** A console session's `open` was accepted: what it may be sent counts from now (R7). */
+  opened(sid: string, role: UsageRole): void;
+  /** The grant read again, then what this session's frame may carry now; never a rejection. */
+  reading(sid: string): Promise<UsageReading>;
+  /** The grant as last read: `held` decides R7's take rule and R10's `recent`. */
+  lastGrant(): UsageGrant | null;
+  /** The kept points, oldest first (R4). */
+  recent(): readonly Point[];
+  /** Ms to the next window's close (R9's `next`). */
+  nextCloseIn(): number;
+  /** The newest window's memory view, the summary taken once for it where `wanted` needs one (R17 to R22); never rejects. */
+  memory(wanted: MemoryWanted): Promise<MemoryView>;
+  /** The newest memory view as it stands, for a frame sent between two closes. */
+  lastMemory(): MemoryView;
+  /** Calls `listener` at each grant read applied and when the state leaves pressured (R23); returns what removes it. */
+  onRelease(listener: (cause: ReleaseCause) => void): () => void;
+  /** Calls `listener` at each window's close; returns what removes it. */
+  onWindow(listener: (closed: ClosedWindow) => void): () => void;
+  /** A session told `opened` closed, whatever closed it. */
   closed(sid: string): void;
 }
 
@@ -278,6 +350,8 @@ export interface ChannelSession {
   send(frame: Exclude<HostFrame, { readonly kind: 'host_bye' }>): boolean;
   /** The frames of `kind` sent here and still waiting to be published, so a sender of many keeps to what AppSync takes. */
   waiting(kind: HostFrame['kind']): number;
+  /** What its page's newest `reads` named that its role may have (fleet-readings R15, R16: the `switches` it is sent). */
+  reads(): Reads;
 }
 
 /** Cloud Connect 3's relay, told by the sessions (the web plan cloud-connect-live-channels.md R5, R6, R33, R35). */
@@ -521,13 +595,18 @@ interface Session {
   readonly purpose: SessionPurpose;
   /** Whether the inference hook was told of this session's opening, so must be told of its close. */
   hooked: boolean;
-  /** When its `hello` was queued (the clock's `elapsed`), where the usage hook was told of it, so must be of its close. */
-  heldAt: number | undefined;
   /**
-   * Whether its page named `others` in a `reads` (cloud-relay.md, Telemetry): only then do its samples carry them, as
-   * a website before that refuses a sample with a key it does not know whole.
+   * What its page's newest `reads` named that this host knows and its role may have (fleet-readings R29): only these
+   * add to its frames, as a website before them refuses a sample with a key it does not know whole.
    */
-  readsOthers: boolean;
+  reads: Reads;
+  /** Whether its first `telemetry` frame is under way or sent (R8): then it is sent one a window. */
+  framed: boolean;
+  /** Its last `telemetry` frame, for R8's one more of the same window and its never twice. */
+  last: LastFrame | undefined;
+  /** Whether R8's one more frame was sent, and its `recent` (R10): each at most once a session. */
+  againSent: boolean;
+  recentSent: boolean;
   /**
    * The session's step log (upload-10mb-failure instrumentation, 2026-12-09), by the clock's `elapsed`: its ring
    * accepted, its `open` accepted, and its last authentic frame from the tab; and the frames read. Logged at its close,
@@ -547,6 +626,39 @@ interface Session {
   helloRepeats: number;
   /** How AppSync answered what this session published, logged at its close (cloud-relay.md, Files and log events). */
   readonly told: PublishTotals;
+}
+
+/** What a session's last `telemetry` frame was built from: its observation's key and time, its take and its point. */
+interface LastFrame {
+  readonly key: string;
+  /** The base-sample read it was built from: reads are numbered in the order they began, so a later one is newer. */
+  readonly takeId: number;
+  readonly at: number;
+  readonly base: Sample;
+  readonly start: number | undefined;
+  readonly point: Point | undefined;
+}
+
+/** One read of the base sample (`HostMetrics.take`), begun at `begunAt` by the monotonic clock (R7, R8). */
+interface Take {
+  readonly id: number;
+  readonly begunAt: number;
+  readonly sample: Promise<Sample | undefined>;
+}
+
+/** What a session's frame may carry now: the reading, its point, and the grant it was read under. */
+interface Readout {
+  readonly reading: UsageReading;
+  readonly point: Point | undefined;
+  readonly grant: UsageGrant | null;
+  readonly report: boolean;
+  readonly held: boolean;
+}
+
+/** Whether two grants as read are the same in every part (R5). */
+function sameGrant(a: UsageGrant | null, b: UsageGrant | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.hostId === b.hostId && a.report === b.report && a.held === b.held;
 }
 
 /** A session's publishes: the requests taken and their frames, those refused, the frames lost, and the slowest. */
@@ -595,22 +707,32 @@ function granted(own: { readonly grants: readonly Grant[]; readonly ocal: string
   return cal !== own.ocal && own.grants.some((each) => each.cal === cal && each.role === 'operator');
 }
 
-/**
- * A sample as a session's page takes it (cloud-relay.md, Telemetry): `others` only where its page named them in a
- * `reads`; to any other page the sample a harness before `others` sent, which the website then read.
- */
-function forPage(sample: Sample, readsOthers: boolean): Sample {
-  if (readsOthers) return sample;
-  const older: { -readonly [K in keyof Sample]: Sample[K] } = { ...sample };
-  delete older.others;
-  return older;
-}
-
 /** A host frame's registered kind: every kind `HostFrame` names is registered, so a missing one is a defect. */
 function hostKind(name: HostFrame['kind']): FrameKind {
   const kind = kindOf(name);
   if (kind === undefined) throw new Error(`the frame kind ${name} is not registered`);
   return kind;
+}
+
+/**
+ * R19, R22, R25: what the open console sessions need of a window's memory reading. An owner's or an operator's session
+ * that named `pressure` needs the managed reading; only an owner's session that named `programs` whose grant now holds
+ * `report` and `held` needs the external program rows and names.
+ */
+export function wantedBy(
+  readouts: readonly {
+    readonly session: { readonly role: UsageRole; readonly reads: Reads };
+    readonly readout: { readonly report: boolean; readonly held: boolean };
+  }[],
+): MemoryWanted {
+  const owners = readouts.filter(({ session }) => session.role === 'owner');
+  const programs = owners.filter(
+    ({ session, readout }) => session.reads.has('programs') && readout.report && readout.held,
+  );
+  return {
+    managedWanted: readouts.some(({ session }) => session.reads.has('pressure')) || programs.length > 0,
+    programsWanted: programs.length > 0,
+  };
 }
 
 /** Every session the host holds, on the doorbell's connection. */
@@ -629,6 +751,16 @@ export class HostSessions {
   /** CC5's R44: each ended `cal` and the time of its end; and the `iat` of the last end acted on for each. */
   private readonly marks = new Map<string, number>();
   private readonly lastEnd = new Map<string, number>();
+  /** Fleet-readings R9: one strictly rising `at` for the host's observations. */
+  private readonly observations = new Observations();
+  /** R7, R8: the newest base sample's read, which a session's first frame shares where R7 lets it, and how many began. */
+  private latest: Take | undefined;
+  private takes = 0;
+  /** What stops the sampler's window closes reaching here: set while a console session is open. */
+  private unlisten: (() => void) | undefined;
+  /** R23: the grant and the telemetry switch as the kept frames were last judged under. */
+  private keptGrant: UsageGrant | null = null;
+  private keptOn = false;
 
   constructor(private readonly deps: SessionsDeps) {}
 
@@ -925,11 +1057,14 @@ export class HostSessions {
       tokenRefusedLoggedAt: undefined,
       tokenRefusedSkipped: 0,
       opened: false,
-      readsOthers: false,
+      reads: new Set(),
+      framed: false,
+      last: undefined,
+      againSent: false,
+      recentSent: false,
       subscribed: false,
       purpose: purposeOf,
       hooked: false,
-      heldAt: undefined,
       startedAt: this.deps.clock.elapsed(),
       openedAt: undefined,
       lastFrameAt: undefined,
@@ -962,10 +1097,6 @@ export class HostSessions {
     const event = JSON.stringify(hello.event);
     current.hello = event;
     lane.enqueue(HELLO_KIND, event);
-    if (current.purpose === 'console') {
-      current.heldAt = this.deps.clock.elapsed();
-      this.deps.usage?.held(current.sid);
-    }
     this.timer(current, 'open', OPEN_WAIT_MS, () => {
       this.close(current, 'no-open');
     });
@@ -1271,13 +1402,14 @@ export class HostSessions {
       kind: 'caps',
       caps: { telemetry: this.deps.telemetry(), ...this.deps.caps() },
     });
-    this.scheduleSample(session, this.firstSampleIn(session));
+    this.openTelemetry(session);
     this.deps.channels?.opened({
       sid: session.sid,
       cal: session.cal,
       role: session.role,
       send: (sent) => this.sessions.get(session.sid) === session && this.send(session, sent),
       waiting: (kind) => session.lane.waiting(kind),
+      reads: () => session.reads,
     });
   }
 
@@ -1428,16 +1560,35 @@ export class HostSessions {
    * read); the newest word stands.
    */
   private actReads(session: Session, sample: readonly string[]): void {
-    const before = session.readsOthers;
-    session.readsOthers = sample.includes('others');
+    const before = session.reads;
+    session.reads = readsOf(sample, session.role);
+    // R23: a session that stops naming `programs` or `pressure` loses what it kept of them, so its frames are let go.
+    if (
+      (before.has('programs') && !session.reads.has('programs')) ||
+      (before.has('pressure') && !session.reads.has('pressure'))
+    )
+      session.kept.letGo(READING_FRAMES);
+    // Fleet-readings R8: how long the page took, which FIRST_FRAME_WAIT_MS is to cover (A29).
+    const afterOpenMs = since(this.deps.clock.elapsed(), session.openedAt);
     this.deps.logger.info('cloud.session_reads', {
       sample: [...sample],
       cal: session.cal,
       session: sessionTag(session.sid),
+      afterOpenMs,
     });
-    // A page that now reads others is sent them at once, not a sample later (review M1): the next sample is taken
-    // now, or when the first is due if it has not gone yet; telemetry's burst of 3 holds it.
-    if (!before && session.readsOthers) this.scheduleSample(session, this.firstSampleIn(session));
+    if (session.purpose !== 'console' || !this.deps.telemetry()) return;
+    if (!session.framed) {
+      this.firstFrame(session);
+      return;
+    }
+    // R10: the recent minutes, where the page names them after its first frame. R8's one exception (review M1): a name
+    // that adds to the frame is sent at once, one more frame of the same window, at most once.
+    if (session.reads.has('recent')) this.whenDone(this.sendRecent(session));
+    const added = [...session.reads].some((name) => NAMES_AGAIN.includes(name) && !before.has(name));
+    if (added && !session.againSent) {
+      session.againSent = true;
+      this.whenDone(this.sendAgain(session));
+    }
   }
 
   /** Read only in an inference session (CC6's R36); acted on only once its `open` was accepted with inference on. */
@@ -1543,32 +1694,291 @@ export class HostSessions {
       this.close(replaced, 'replaced', session);
   }
 
-  /** At once, unless the `hello` was less than FIRST_SAMPLE_AFTER_HELLO_MS ago: then at that mark. */
-  private firstSampleIn(session: Session): number {
-    if (session.heldAt === undefined) throw new Error('a console session was opened without its hello being queued');
-    return Math.max(0, session.heldAt + FIRST_SAMPLE_AFTER_HELLO_MS - this.deps.clock.elapsed());
-  }
-
-  private scheduleSample(session: Session, ms = SAMPLE_EVERY_MS): void {
-    if (!this.deps.telemetry()) return;
-    this.timer(session, 'sample', ms, () => {
-      // A sample the frame writer refuses is a defect: logged, never an unhandled rejection, and the next one taken.
-      this.sampleOnce(session).catch((error: unknown) => {
-        this.deps.logger.error('cloud.sample_send_failed', { error });
-        if (this.sessions.get(session.sid) === session) this.scheduleSample(session);
+  /**
+   * Fleet-readings R7, R8: a console session's `open` accepted. The sampler is told, its window closes are listened to,
+   * and with telemetry on its first frame waits FIRST_FRAME_WAIT_MS for its page's `reads`.
+   */
+  private openTelemetry(session: Session): void {
+    const { usage } = this.deps;
+    usage?.opened(session.sid, session.role);
+    if (usage !== undefined && this.unlisten === undefined) {
+      const windows = usage.onWindow(() => {
+        this.windowClosed();
       });
+      const releases = usage.onRelease((cause) => {
+        this.released(cause);
+      });
+      // What the kept frames are judged against from here on: the grant and the switch as they are now.
+      this.keptGrant = usage.lastGrant();
+      this.keptOn = this.deps.telemetry();
+      this.unlisten = () => {
+        windows();
+        releases();
+      };
+    }
+    if (!this.deps.telemetry()) return;
+    this.timer(session, 'first', FIRST_FRAME_WAIT_MS, () => {
+      this.firstFrame(session);
     });
   }
 
-  private async sampleOnce(session: Session): Promise<void> {
-    const [sample, usage] = await Promise.all([
-      this.deps.sample(),
-      this.deps.usage?.take(session.sid) ?? Promise.resolve({}),
+  /** A frame the writer refuses is a defect: logged, never an unhandled rejection, and the next window's still sent. */
+  private whenDone(sending: Promise<void>): void {
+    sending.catch((error: unknown) => {
+      this.deps.logger.error('cloud.sample_send_failed', { error });
+    });
+  }
+
+  /** R8: the session's first frame, at the first of its `reads`, its wait and a window's close; once. */
+  private firstFrame(session: Session): void {
+    if (session.framed || !this.deps.telemetry()) return;
+    session.framed = true;
+    this.cancel(session, 'first');
+    this.whenDone(this.sendFirst(session));
+  }
+
+  private async sendFirst(session: Session): Promise<void> {
+    const readout = await this.readout(session);
+    const { take, base } = await this.shared(session, readout.held);
+    if (this.sessions.get(session.sid) !== session || base === undefined || !this.deps.telemetry()) return;
+    // A window's close sent its frame meanwhile: this one, read earlier, would follow it with an older window.
+    if (session.last !== undefined) return;
+    const now = this.fresh(readout);
+    this.sendRecentWith(session, now, base);
+    this.sendTelemetry(session, base, take, now, this.deps.usage?.lastMemory());
+  }
+
+  /**
+   * R23: every kept `telemetry` and `recent` frame of every session is let go at a grant change (a grant read that
+   * differs from the one the kept frames were judged under), at telemetry turned off, and at the state leaving pressured,
+   * so an `again` naming one republishes nothing.
+   */
+  private released(cause: ReleaseCause): void {
+    const grant = this.deps.usage?.lastGrant() ?? null;
+    const on = this.deps.telemetry();
+    const changed = cause === 'recovered' || !sameGrant(grant, this.keptGrant) || (this.keptOn && !on);
+    this.keptGrant = grant;
+    this.keptOn = on;
+    if (changed) for (const each of this.sessions.values()) each.kept.letGo(READING_FRAMES);
+  }
+
+  /**
+   * R7: the newest read of the base sample where this session may share it (any under text 5; under text 3 or 4 only one
+   * begun at or after its `open`), begun at most one window before its open and read whole; else a fresh one, which
+   * later first frames may share in turn. No session's frame carries a base sample older than the windows it is sent.
+   */
+  private async shared(session: Session, held: boolean): Promise<{ take: Take; base: Sample | undefined }> {
+    const { latest } = this;
+    const opened = session.openedAt;
+    if (opened === undefined) throw new Error('a console session was sent a frame before its open');
+    const shareHeld = held && session.role === 'owner';
+    if (
+      latest !== undefined &&
+      opened - latest.begunAt <= WINDOW_MS &&
+      mayShareTake(shareHeld, latest.begunAt, opened)
+    ) {
+      const base = await latest.sample;
+      if (base !== undefined) return { take: latest, base };
+    }
+    const take = this.take();
+    return { take, base: await take.sample };
+  }
+
+  private take(): Take {
+    this.takes += 1;
+    const take: Take = { id: this.takes, begunAt: this.deps.clock.elapsed(), sample: this.deps.sample() };
+    this.latest = take;
+    return take;
+  }
+
+  /** R8: a window closed. With telemetry on, every open console session is sent its frame, from one read for all. */
+  private windowClosed(): void {
+    if (!this.deps.telemetry()) return;
+    const due = [...this.sessions.values()].filter((each) => each.purpose === 'console' && each.opened);
+    if (due.length === 0) return;
+    due.forEach((each) => {
+      each.framed = true;
+      this.cancel(each, 'first');
+    });
+    this.whenDone(this.sendWindow(due, this.take()));
+  }
+
+  private async sendWindow(due: readonly Session[], take: Take): Promise<void> {
+    const [base, readouts] = await Promise.all([
+      take.sample,
+      Promise.all(due.map(async (session) => ({ session, readout: await this.readout(session) }))),
     ]);
-    if (this.sessions.get(session.sid) !== session) return;
-    if (sample !== undefined && this.deps.telemetry())
-      this.send(session, { kind: 'telemetry', sample: { ...forPage(sample, session.readsOthers), ...usage } });
-    this.scheduleSample(session);
+    if (base === undefined || !this.deps.telemetry()) return;
+    // One memory reading for the window, taken only where an eligible session needs it (R19, R22).
+    const memory = await this.deps.usage?.memory(wantedBy(readouts));
+    // The reading took time: telemetry may have been turned off meanwhile, and then nothing is sent or kept.
+    if (!this.deps.telemetry()) return;
+    // Those of one observation together, so each is given the one `at` (R9).
+    const ordered = [...readouts].sort((a, b) => (a.readout.point?.start ?? -1) - (b.readout.point?.start ?? -1));
+    for (const { session, readout } of ordered) {
+      if (this.sessions.get(session.sid) !== session) continue;
+      // The memory reading took time and a later window's frame went meanwhile: this older one would follow it, with a
+      // fresh `at` (R8, R9).
+      if ((session.last?.takeId ?? 0) > take.id) continue;
+      // Each session alone: one whose frame the writer refuses is logged, and the others are still sent theirs.
+      try {
+        const now = this.fresh(readout);
+        if (session.last === undefined) this.sendRecentWith(session, now, base);
+        this.sendTelemetry(session, base, take, now, memory);
+      } catch (error) {
+        this.deps.logger.error('cloud.sample_send_failed', { error, session: sessionTag(session.sid) });
+      }
+    }
+  }
+
+  /**
+   * R5, R6: the grant read again just before the send. Where it changed while the base sample was read, the figures and
+   * the point read under the earlier one are not sent.
+   */
+  private fresh(readout: Readout): Readout {
+    const { usage } = this.deps;
+    if (usage === undefined) return readout;
+    const grant = usage.lastGrant();
+    if (sameGrant(grant, readout.grant)) return readout;
+    return { reading: NO_USAGE, point: undefined, grant, report: grant?.report === true, held: grant?.held === true };
+  }
+
+  /** R6, R7: the grant read again, then what this session's frame may carry; nothing with no usage hook. */
+  private async readout(session: Session): Promise<Readout> {
+    const { usage } = this.deps;
+    if (usage === undefined) return { reading: NO_USAGE, point: undefined, grant: null, report: false, held: false };
+    const reading = await usage.reading(session.sid);
+    const grant = usage.lastGrant();
+    const point = reading.start === undefined ? undefined : usage.recent().find((each) => each.start === reading.start);
+    return { reading, point, grant, report: grant?.report === true, held: grant?.held === true };
+  }
+
+  /**
+   * R7, D-0004 (a): under text 5 only the owner is sent what was read before its open; an operator's session and every
+   * session under text 3 or 4 are sent only what was read at or after its `open` was accepted, so a memory view read
+   * before it is not passed to its frame.
+   */
+  private visible(session: Session, held: boolean, memory: MemoryView | undefined): MemoryView | undefined {
+    if (memory === undefined) return undefined;
+    if (held && session.role === 'owner') return memory;
+    const opened = session.openedAt;
+    if (opened === undefined || memory.readAt < opened) return undefined;
+    // A hold whose only warning was read before the open is history the session was not there for: the reading is fresh,
+    // the summary of who held the memory under it is not sent. A warning read after the open, and the hold after it, are
+    // its own (N3).
+    if (memory.pressure.state === 'pressured' && (memory.warnedAt ?? 0) < opened)
+      return { pressure: memory.pressure, readAt: memory.readAt };
+    return memory;
+  }
+
+  /** The names that shape a session's frame: `window` only where a sampler has windows to say. */
+  private shaping(session: Session): Reads {
+    if (this.deps.usage !== undefined) return session.reads;
+    return new Set([...session.reads].filter((name) => name !== 'window'));
+  }
+
+  /**
+   * R7, R9: one `telemetry` frame of the window `readout` names (keyed by its start), or of the take where it names
+   * none; never two of one window to one session (R8).
+   */
+  private sendTelemetry(
+    session: Session,
+    base: Sample,
+    take: Take,
+    readout: Readout,
+    memory: MemoryView | undefined,
+  ): void {
+    const { point, reading } = readout;
+    const key = point === undefined ? `take ${String(take.id)}` : `window ${String(point.start)}`;
+    if (session.last?.key === key) return;
+    const at = this.observations.at(key, point?.at ?? this.deps.clock.now());
+    session.last = { key, takeId: take.id, at, base, start: reading.start, point };
+    this.send(session, {
+      kind: 'telemetry',
+      sample: this.sampleOf(session, base, reading, point, at, readout, memory),
+    });
+  }
+
+  private sampleOf(
+    session: Session,
+    base: Sample,
+    reading: UsageReading,
+    point: Point | undefined,
+    at: number,
+    readout: Readout,
+    memory: MemoryView | undefined,
+  ): Sample {
+    const seen = this.visible(session, readout.held, memory);
+    return sessionSample({
+      role: session.role,
+      reads: this.shaping(session),
+      base,
+      reading,
+      ...(point === undefined ? {} : { point }),
+      at,
+      now: this.deps.clock.now(),
+      nextCloseIn: this.deps.usage?.nextCloseIn() ?? 0,
+      ...(seen === undefined ? {} : { memory: seen }),
+      report: readout.report,
+      held: readout.held,
+    });
+  }
+
+  /**
+   * R8's one exception: the last frame's window again, with the same `at`, as the page's newest `reads` shapes it. Its
+   * figures only where the grant read now still gives them (R6).
+   */
+  private async sendAgain(session: Session): Promise<void> {
+    const { last } = session;
+    if (last === undefined) return;
+    const readout = await this.readout(session);
+    if (this.sessions.get(session.sid) !== session || !this.deps.telemetry()) return;
+    // A window's close sent a newer frame meanwhile: the last one's window is no longer the session's to send again.
+    if (session.last !== last) return;
+    const same = readout.reading.start === last.start;
+    const reading = same ? readout.reading : NO_USAGE;
+    const point = same ? last.point : undefined;
+    const sample = this.sampleOf(session, last.base, reading, point, last.at, readout, this.deps.usage?.lastMemory());
+    this.send(session, { kind: 'telemetry', sample });
+  }
+
+  /** R10: a page that names `recent` after its first frame is sent them when that `reads` is acted on. */
+  private async sendRecent(session: Session): Promise<void> {
+    const last = session.last;
+    if (session.recentSent || last === undefined) return;
+    const readout = await this.readout(session);
+    if (this.sessions.get(session.sid) !== session || !this.deps.telemetry()) return;
+    this.sendRecentWith(session, readout, last.base);
+  }
+
+  /**
+   * R10: one `recent` frame, at most once a session, to an owner's page that named `recent` while its grant holds
+   * `report` and `held` and the newest kept point is at most POINT_FRESH_MS old; `base` gives `memTotal` where no point
+   * read memory. Its role is held to by the names its role may have (session-telemetry.ts).
+   */
+  private sendRecentWith(session: Session, readout: Readout, base: Sample): void {
+    const { usage } = this.deps;
+    if (usage === undefined || session.recentSent || !session.reads.has('recent')) return;
+    if (!readout.report || !readout.held) return;
+    const points = usage.recent();
+    const newest = points.at(-1);
+    if (newest === undefined || this.deps.clock.elapsed() - newest.end > POINT_FRESH_MS) return;
+    session.recentSent = true;
+    const key = `window ${String(newest.start)}`;
+    const at = session.last?.key === key ? session.last.at : this.observations.at(key, newest.at);
+    const memTotal = points.findLast((each) => each.memTotal !== undefined)?.memTotal ?? base.memTotal;
+    const recent: RecentFrame = {
+      at,
+      age: Math.min(AGE_MOST, Math.max(0, this.deps.clock.now() - at)),
+      memTotal,
+      points: points.map((each) => [
+        newest.end - each.end,
+        each.cpuPercent ?? null,
+        each.gpuPercent ?? null,
+        each.memUsed !== undefined && each.memUsed <= memTotal ? each.memUsed : null,
+      ]),
+    };
+    this.send(session, { kind: 'recent', recent });
   }
 
   private send(session: Session, frame: HostFrame): boolean {
@@ -1712,7 +2122,10 @@ export class HostSessions {
     if (session.hooked) this.tell(session, 'inference', () => this.deps.inference?.closed(session.sid));
     else if (session.opened && session.purpose === 'console')
       this.tell(session, 'channels', () => this.deps.channels?.closed(session.sid));
-    if (session.heldAt !== undefined) this.tell(session, 'usage', () => this.deps.usage?.closed(session.sid));
+    if (session.opened && session.purpose === 'console') {
+      this.tell(session, 'usage', () => this.deps.usage?.closed(session.sid));
+      this.stopListening();
+    }
     const now = this.deps.clock.elapsed();
     const openMs = since(now, session.openedAt);
     const lastFrameAgoMs = since(now, session.lastFrameAt);
@@ -1747,5 +2160,14 @@ export class HostSessions {
     this.deps.changed(this.sessions.size);
     // Last, with the session's own lane, subscription and state already gone: a fault here leaves nothing of it open.
     this.sayBye(session, reason);
+  }
+
+  /** The window closes are let go once no console session is open (a new connection's sessions listen anew). */
+  private stopListening(): void {
+    if ([...this.sessions.values()].some((each) => each.purpose === 'console' && each.opened)) return;
+    this.unlisten?.();
+    this.unlisten = undefined;
+    this.keptGrant = null;
+    this.keptOn = false;
   }
 }

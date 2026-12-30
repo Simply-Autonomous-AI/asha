@@ -99,6 +99,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.kinds);
+    // The whole order, once: every other test finds a kind by its name.
     expect(FRAME_KINDS.map((each) => each.kind)).toEqual([
       'open',
       'heartbeat',
@@ -125,6 +126,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       // upload-10mb-failure instrumentation: the page's trace, logged by the host.
       'trace',
       'again',
+      'recent',
     ]);
     expect(registryProblems(FRAME_KINDS)).toEqual([]);
   });
@@ -142,7 +144,6 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.appRequestKinds);
-    expect(FRAME_KINDS.slice(-7, -4).map((each) => each.kind)).toEqual(['app_req', 'app_res', 'up_s3']);
     // direct-uploads R3: app_res's burst rises from 3 to 5 for a direct upload's two answers, its rate unchanged.
     expect(FRAME_KINDS.find((each) => each.kind === 'app_res')).toEqual({
       kind: 'app_res',
@@ -168,7 +169,6 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.uploadKinds);
-    expect(FRAME_KINDS.slice(-5, -4).map((each) => each.kind)).toEqual(['up_s3']);
     expect(readTabFrame(Buffer.from(JSON.stringify({ k: 'up_part', uid: 'u1', seq: 0, data: 'AAAA' })))).toEqual({
       ok: false,
       why: 'unknown-kind',
@@ -197,7 +197,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.traceKinds);
-    expect(FRAME_KINDS.at(-2)).toEqual({
+    expect(kindOf('trace')).toEqual({
       kind: 'trace',
       direction: 'tab>host',
       burst: 2,
@@ -210,7 +210,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
     expect(readTabFrame(Buffer.from(JSON.stringify({ k: 'trace', about: 'left', lines })))).toEqual({
       ok: true,
       frame: { kind: 'trace', about: 'left', lines },
-      kind: FRAME_KINDS.at(-2),
+      kind: kindOf('trace'),
     });
     // Sixteen full lines are 2,008 bytes, inside the kind's 2,048; an inference session does not know it (CC6's R36).
     const full = JSON.stringify({ k: 'trace', about: 'upload', lines: Array<string>(16).fill('a'.repeat(120)) });
@@ -223,7 +223,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
   });
 
   it("holds the shared file's again kind exactly, last, in a console session alone (the web plan live-resilience R18)", () => {
-    const again = FRAME_KINDS.at(-1);
+    const again = kindOf('again');
     expect([again]).toEqual(VECTORS.againKinds);
     const asked = { k: 'again', missing: [0, 5], after: 9 };
     expect(readTabFrame(Buffer.from(JSON.stringify(asked)))).toEqual({
@@ -247,7 +247,7 @@ describe('the registry with Cloud Connect 3 (R4, R32, R33, A2)', () => {
       }),
     );
     expect(added).toEqual(VECTORS.readsKinds);
-    expect(FRAME_KINDS.at(-3)).toEqual({
+    expect(kindOf('reads')).toEqual({
       kind: 'reads',
       direction: 'tab>host',
       burst: 1,
@@ -569,11 +569,12 @@ describe("the registry with an application's own API (the Part 2 list S1, S-a, S
   const inGroup = (name: string): string => entry(name).group ?? name;
 
   it("holds the old kinds' entries as they were, but the roles of app_req and the group of ch_action and ch_event", () => {
-    const now = FRAME_KINDS.filter((each) => !API_KINDS.includes(each.kind));
+    const now = FRAME_KINDS.filter((each) => !API_KINDS.includes(each.kind) && each.kind !== 'recent');
     const expected = BEFORE_API.map((each) => {
       if (each.kind === 'app_req') return { ...each, roles: ['owner', 'operator'] };
       if (each.kind === 'ch_action') return { ...each, group: 'act' };
       if (each.kind === 'ch_event') return { ...each, group: 'ev' };
+      if (each.kind === 'telemetry') return { ...each, group: 'sample' };
       return each;
     });
     expect(BEFORE_API).toHaveLength(24);
@@ -605,7 +606,8 @@ describe("the registry with an application's own API (the Part 2 list S1, S-a, S
       (all, each) => ({ ...all, [each.group as string]: [...(all[each.group as string] ?? []), each.kind] }),
       {},
     );
-    expect(grouped).toEqual(VECTORS.groups);
+    // The shared file's two groups, and the host's own `sample` (fleet-readings: `telemetry` with `recent`).
+    expect(grouped).toEqual({ ...VECTORS.groups, sample: ['telemetry', 'recent'] });
     expect(Object.keys(VECTORS.groups)).toEqual(['act', 'ev']);
   });
 

@@ -3160,8 +3160,8 @@ describe('the runner (R16, R17, R19, R20, R22, R23; A14, A15)', () => {
         ],
       });
     return new Scheduler({
-      reader: { read },
-      vmProcesses: { pids: () => Promise.resolve(new Set()) },
+      reader: { read, readManaged: read },
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
       vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
       tenants: () => Promise.resolve([]),
       tenantMatcher: new TenantMatcher(new FakeRunner(), logger),

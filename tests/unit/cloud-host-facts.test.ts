@@ -24,6 +24,7 @@ import {
   UsageAgreement,
   type HostHardware,
 } from '../../src/daemon/cloud/host-facts.js';
+import { RelayFileCorrupt } from '../../src/daemon/cloud/relay-settings.js';
 import { CommandTimedOut, type CommandResult } from '../../src/daemon/process/index.js';
 import { byCodeUnit } from '../../src/shared/order.js';
 import { FakeRunner, RecordingLogger } from '../helpers/fakes.js';
@@ -100,9 +101,90 @@ describe('host-facts.json (R8, R11)', () => {
   });
 });
 
-// The texts the 0.2.16 line reads, as numbers of their own: a stored 5 is read, a stored 6 is not.
+// The texts this line reads, as numbers of their own: a stored 5 and 6 are read (6 at text 5's scope, FM-E06-S01-T07),
+// and a stored 7 is not.
 const TEXT_5 = 5;
 const TEXT_6 = 6;
+const TEXT_7 = 7;
+
+describe('the answer to the login offer, `offered` (FM-E02-S01-T02, D-0008 (a))', () => {
+  const file = (): string => join(dir, 'cloud', 'host-facts.json');
+  const BASE = '{\n  "hostId": "host-1",\n  "notice": 1,\n  "usageText": 4';
+  const WITH = `${BASE},\n  "offered": 5\n}\n`;
+  const WITHOUT = `${BASE}\n}\n`;
+  const facts = { hostId: HOST_ID, notice: 1, usageText: storedAgreement(4) };
+
+  it('is written last, only once set, and read back with its value, mode 0600', async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    await files.write({ ...facts, offered: 5 });
+    expect(await readFile(file(), 'utf8')).toBe(WITH);
+    expect((await stat(file())).mode & 0o777).toBe(0o600);
+    expect(await files.stored(HOST_ID)).toEqual({ ...facts, offered: 5 });
+    await files.write(facts);
+    expect(await readFile(file(), 'utf8')).toBe(WITHOUT);
+    expect(await files.stored(HOST_ID)).toEqual(facts);
+  });
+
+  it('is gone when the file is written without it: a new bind does not inherit the old answer', async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    await files.write({ ...facts, offered: 5 });
+    await files.write(facts);
+    expect(await readFile(file(), 'utf8')).toBe(WITHOUT);
+    expect((await files.stored(HOST_ID))?.offered).toBeUndefined();
+  });
+
+  it.each([
+    ['null', 'null'],
+    ['0', '0'],
+    ['1.5', '1.5'],
+    ['-1', '-1'],
+    ['a string', '"5"'],
+    ['a boolean', 'true'],
+  ])('an offered of %s is a corrupt file, which stays as it is', async (_name, value) => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    await mkdir(join(dir, 'cloud'), { recursive: true });
+    const text = `${BASE},\n  "offered": ${value}\n}\n`;
+    await writeFile(file(), text);
+    await expect(files.stored(HOST_ID)).rejects.toThrow(RelayFileCorrupt);
+    await expect(files.recordOffer(HOST_ID, 5)).rejects.toThrow(RelayFileCorrupt);
+    expect(await readFile(file(), 'utf8')).toBe(text);
+  });
+
+  it('a key it does not know, with or without offered, is a corrupt file', async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    await mkdir(join(dir, 'cloud'), { recursive: true });
+    await writeFile(file(), `${BASE},\n  "offered": 5,\n  "extra": 1\n}\n`);
+    await expect(files.stored(HOST_ID)).rejects.toThrow(RelayFileCorrupt);
+    await writeFile(file(), `${BASE},\n  "extra": 1\n}\n`);
+    await expect(files.stored(HOST_ID)).rejects.toThrow(RelayFileCorrupt);
+  });
+
+  it('recordNotice keeps it, on and off', async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    await files.write({ ...facts, notice: null, offered: 5 });
+    await files.recordNotice(HOST_ID, true);
+    expect(await readFile(file(), 'utf8')).toBe(WITH);
+    await files.recordNotice(HOST_ID, false);
+    expect(await readFile(file(), 'utf8')).toBe(WITH.replace('"notice": 1', '"notice": null'));
+  });
+
+  it('recordOffer sets it and keeps every other field', async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    await files.write(facts);
+    await files.recordOffer(HOST_ID, 5);
+    expect(await readFile(file(), 'utf8')).toBe(WITH);
+  });
+
+  it("recordOffer throws where no record is stored, or only another binding's, and writes nothing", async () => {
+    const files = new HostFactsFile(join(dir, 'cloud'));
+    const message = 'host-facts.json holds no record for this binding to record the offer in';
+    await expect(files.recordOffer(HOST_ID, 5)).rejects.toThrow(message);
+    await expect(stat(file())).rejects.toThrow('ENOENT');
+    await files.write({ ...facts, hostId: 'host-2' });
+    await expect(files.recordOffer(HOST_ID, 5)).rejects.toThrow(message);
+    expect(await readFile(file(), 'utf8')).toBe(WITHOUT.replace('host-1', 'host-2'));
+  });
+});
 
 describe('the usage agreement (R13)', () => {
   function agreement(): {
@@ -184,11 +266,13 @@ describe('the usage agreement (R13)', () => {
     expect(await usage.agreed(HOST_ID)).toBe(false);
   });
 
-  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10): 0.2.16 reads a stored 5 as it reads a 4, a 6 as none.
+  // FM-E02-S01-T02 (docs/plans/server.md#fleet-readings, R1, A10) and FM-E06-S01-T07: a stored 5 and a stored 6 are read
+  // as agreed, text 6 at text 5's scope, and a stored 7 as none.
   it.each([
     [AGREEMENT_NUMBER, true],
     [TEXT_5, true],
-    [TEXT_6, false],
+    [TEXT_6, true],
+    [TEXT_7, false],
   ])('reads a usageText of %s in host-facts.json as agreed: %s', async (number, agreed) => {
     const { files, usage, logger } = agreement();
     await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(number) });
@@ -198,7 +282,8 @@ describe('the usage agreement (R13)', () => {
 
   it.each([
     [TEXT_5, true],
-    [TEXT_6, false],
+    [TEXT_6, true],
+    [TEXT_7, false],
   ])('reads a channels agreement to text %s, channels on, as agreed: %s', async (number, agreed) => {
     const { channels, usage, logger } = agreement();
     await channels.write({ hostId: HOST_ID, mode: 'on', agreement: agreedAt(number), user: 'olga' });
@@ -218,6 +303,61 @@ describe('the usage agreement (R13)', () => {
     expect(logger.events('error')).toEqual(['cloud.host_facts_corrupt', 'cloud.host_facts_corrupt']);
     // The file's text never reaches the log.
     expect(JSON.stringify(logger.entries)).not.toContain('Apple M4 Pro');
+  });
+
+  // Fleet-readings R5, R7: the text in force, which the grant reads.
+  it('is the channels agreement where channels.json holds this binding, host-facts.json whatever it says apart', async () => {
+    const { files, channels, usage } = agreement();
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(TEXT_5) });
+    await channels.write({ hostId: HOST_ID, mode: 'on', agreement: agreedAt(AGREEMENT_NUMBER), user: 'olga' });
+    expect(await usage.text(HOST_ID)).toBe(storedAgreement(AGREEMENT_NUMBER));
+    await channels.write({ hostId: HOST_ID, mode: 'watch', agreement: agreedAt(TEXT_5), user: 'olga' });
+    expect(await usage.text(HOST_ID)).toBe(storedAgreement(TEXT_5));
+  });
+
+  it('is none for channels off or with no agreement, and for another binding with none stored', async () => {
+    const { files, channels, usage } = agreement();
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(TEXT_5) });
+    await channels.write({ hostId: HOST_ID, mode: 'off', agreement: agreedAt(TEXT_5), user: 'olga' });
+    expect(await usage.text(HOST_ID)).toBeNull();
+    await channels.write({ hostId: HOST_ID, mode: 'on', agreement: null, user: 'olga' });
+    expect(await usage.text(HOST_ID)).toBeNull();
+    expect(await usage.text('host-2')).toBeNull();
+  });
+
+  it("is host-facts.json's usageText with no channels.json for the binding, or none there", async () => {
+    const { files, usage } = agreement();
+    expect(await usage.text(HOST_ID)).toBeNull();
+    await files.write({ hostId: HOST_ID, notice: null, usageText: storedAgreement(4) });
+    expect(await usage.text(HOST_ID)).toBe(storedAgreement(4));
+    await files.write({ hostId: HOST_ID, notice: null, usageText: null });
+    expect(await usage.text(HOST_ID)).toBeNull();
+  });
+
+  it('is none for a corrupt file, logged once an hour with the corrupt-file error', async () => {
+    const { logger, clock, usage } = agreement();
+    await writeFile(join(dir, 'host-facts.json'), '{"hostId":"host-1","usageText":3,"cpu":"Apple M4 Pro"}');
+    expect(await usage.text(HOST_ID)).toBeNull();
+    expect(logger.events('error')).toEqual(['cloud.host_facts_corrupt']);
+    expect(logger.entries[0]?.fields['error']).toBeInstanceOf(RelayFileCorrupt);
+    expect(await usage.text(HOST_ID)).toBeNull();
+    clock.at = HOUR_MS - 1;
+    expect(await usage.text(HOST_ID)).toBeNull();
+    expect(logger.events('error')).toEqual(['cloud.host_facts_corrupt']);
+    clock.at = HOUR_MS;
+    expect(await usage.text(HOST_ID)).toBeNull();
+    expect(logger.events('error')).toEqual(['cloud.host_facts_corrupt', 'cloud.host_facts_corrupt']);
+  });
+
+  it('throws what is not a corrupt file, and logs nothing of it', async () => {
+    const logger = new RecordingLogger();
+    const denied = new Error('EACCES: permission denied, open host-facts.json');
+    const usage = new UsageAgreement({ stored: () => Promise.reject(denied) }, new ChannelFiles(dir), logger, {
+      elapsed: () => 0,
+    });
+    await expect(usage.text(HOST_ID)).rejects.toBe(denied);
+    await expect(usage.agreed(HOST_ID)).rejects.toBe(denied);
+    expect(logger.entries).toEqual([]);
   });
 });
 

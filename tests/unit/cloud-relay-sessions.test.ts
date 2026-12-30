@@ -45,9 +45,8 @@ import {
   OPEN_WAIT_MS,
   restoreWaiting,
   RINGS_PER_MINUTE,
-  FIRST_SAMPLE_AFTER_HELLO_MS,
+  FIRST_FRAME_WAIT_MS,
   HELLO_AGAIN_MS,
-  SAMPLE_EVERY_MS,
   type ChannelHook,
   type ChannelSession,
   INFERENCE_OFF_CLOSE_MS,
@@ -59,8 +58,10 @@ import {
   type UsageHook,
 } from '../../src/daemon/cloud/relay-sessions.js';
 import { PublishScheduler, type Lane, type Outcome } from '../../src/daemon/cloud/relay-socket.js';
+import { HostUsage } from '../../src/daemon/cloud/host-usage.js';
 import { present } from '../../src/shared/assert-present.js';
 import { RecordingLogger } from '../helpers/fakes.js';
+import { NO_MEMORY } from '../helpers/fake-memory.js';
 
 class FakeClock {
   at = Date.parse('2026-11-28T12:00:00.000Z');
@@ -197,8 +198,35 @@ const SAMPLE: Sample = {
   models: ['qwen3-8b'],
 };
 
-function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageHook, api?: ApiSink): World {
+/** The one sampler on a world's clock (fleet-readings R2), unbound: its windows close every 15 s and carry no figure. */
+function sampler(clock: FakeClock): HostUsage {
+  return new HostUsage({
+    ...NO_MEMORY,
+    cpus: () => [{ user: 1, nice: 0, sys: 0, idle: 3, irq: 0 }],
+    poller: { acquire: () => undefined, release: () => undefined, meanBetween: () => undefined },
+    memory: () => Promise.resolve({ usedBytes: 6, totalBytes: 8 }),
+    grant: () => Promise.resolve(null),
+    clock,
+    logger: new RecordingLogger(),
+  });
+}
+
+/** A world whose sessions are sent one frame a window by the one sampler, started now. */
+async function sampled(): Promise<World> {
+  const w = world(undefined, undefined, sampler);
+  await w.started;
+  return w;
+}
+
+function world(
+  channels?: ChannelHook,
+  inference?: InferenceHook,
+  usageOf?: UsageHook | ((clock: FakeClock) => HostUsage),
+  api?: ApiSink,
+): World & { readonly started: Promise<void> } {
   const clock = new FakeClock();
+  const made = typeof usageOf === 'function' ? usageOf(clock) : usageOf;
+  const usage: UsageHook | undefined = made;
   const logger = new RecordingLogger();
   const w = {
     clock,
@@ -297,7 +325,8 @@ function world(channels?: ChannelHook, inference?: InferenceHook, usage?: UsageH
     ...(api === undefined ? {} : { api }),
   };
   const sessions = new HostSessions(deps);
-  return Object.assign(w, { sessions });
+  const started = made instanceof HostUsage ? made.start() : Promise.resolve();
+  return Object.assign(w, { sessions, started });
 }
 
 let seq = 0;
@@ -819,17 +848,16 @@ describe('an open session (R12, R19, R20, R28)', () => {
     ).toEqual(['replaced']);
   });
 
-  it('samples every 15 s while telemetry is on and a session is open, and never with none open', async () => {
-    const w = world();
+  it('samples at each window while telemetry is on and a session is open, and never with none open (fleet-readings R8)', async () => {
+    const w = await sampled();
     w.telemetry = true;
     await w.clock.advance(60_000);
     expect(w.calls).toEqual([]);
     const tab = await started(w);
     tab.open();
     w.samples = [SAMPLE, undefined, SAMPLE];
-    await w.clock.advance(SAMPLE_EVERY_MS);
-    await w.clock.advance(SAMPLE_EVERY_MS);
-    await w.clock.advance(SAMPLE_EVERY_MS);
+    // The first at the wait's end, then one at each close: 75 s (its sample failed, so no frame) and 90 s.
+    await w.clock.advance(30_000);
     expect(w.calls).toEqual(['sample', 'sample', 'sample']);
     expect(tab.frames()).toEqual([
       { k: 'caps', telemetry: true, memory: 'vm_stat', unified: true },
@@ -837,18 +865,18 @@ describe('an open session (R12, R19, R20, R28)', () => {
       { k: 'telemetry', ...SAMPLE },
     ]);
     tab.send({ k: 'bye' });
-    await w.clock.advance(SAMPLE_EVERY_MS * 4);
+    await w.clock.advance(60_000);
     expect(w.calls).toEqual(['sample', 'sample', 'sample', `remove ${tab.outChannel}`]);
   });
 
-  it('sends the first sample 1 s after the hello when open came sooner, then every 15 s (R28 as amended 2026-12-02)', async () => {
-    const w = world();
+  it('sends the first frame FIRST_FRAME_WAIT_MS after the open with no reads, then one at each window close (fleet-readings R8)', async () => {
+    const w = await sampled();
     w.telemetry = true;
     w.samples = [SAMPLE, SAMPLE, SAMPLE];
     const tab = await started(w);
     await w.clock.advance(400);
     tab.open();
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS - 400 - 1);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS - 1);
     expect(w.calls).toEqual([]);
     await w.clock.advance(1);
     expect(w.calls).toEqual(['sample']);
@@ -856,21 +884,24 @@ describe('an open session (R12, R19, R20, R28)', () => {
       { k: 'caps', telemetry: true, memory: 'vm_stat', unified: true },
       { k: 'telemetry', ...SAMPLE },
     ]);
-    await w.clock.advance(SAMPLE_EVERY_MS - 1);
+    await w.clock.advance(15_000 - 400 - FIRST_FRAME_WAIT_MS - 1);
     expect(w.calls).toEqual(['sample']);
     await w.clock.advance(1);
     expect(w.calls).toEqual(['sample', 'sample']);
-    await w.clock.advance(SAMPLE_EVERY_MS);
+    await w.clock.advance(15_000);
     expect(w.calls).toEqual(['sample', 'sample', 'sample']);
   });
 
-  it('sends the first sample at once when open came 1 s or more after the hello', async () => {
+  it("sends the first frame at once at the page's reads, before the wait is over, and none at the wait's end (fleet-readings R8)", async () => {
     const w = world();
     w.telemetry = true;
     const tab = await started(w);
-    await w.clock.advance(3_000);
     tab.open();
+    await w.clock.advance(400);
+    tab.send({ k: 'reads', sample: ['later'] });
     await w.clock.advance(0);
+    expect(w.calls).toEqual(['sample']);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(w.calls).toEqual(['sample']);
     expect(tab.frames()).toEqual([
       { k: 'caps', telemetry: true, memory: 'vm_stat', unified: true },
@@ -879,10 +910,10 @@ describe('an open session (R12, R19, R20, R28)', () => {
   });
 
   it('takes no sample, first or later, with telemetry off', async () => {
-    const w = world();
+    const w = await sampled();
     const tab = await started(w);
     tab.open();
-    await w.clock.advance(SAMPLE_EVERY_MS * 4);
+    await w.clock.advance(60_000);
     expect(w.calls).toEqual([]);
     expect(tab.frames()).toEqual([{ k: 'caps', telemetry: false, memory: 'vm_stat', unified: true }]);
   });
@@ -897,44 +928,75 @@ describe('an open session (R12, R19, R20, R28)', () => {
     second.open();
     const third = await started(w);
     third.open({ replaces: second.notice.sid });
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(w.calls.filter((call) => call === 'sample')).toEqual(['sample']);
     expect(third.frames().map((frame) => frame['k'])).toEqual(['caps', 'telemetry']);
   });
 
-  it('tells the usage hook of a console session at its hello, its samples, and its closing, opened or not (host-facts R15, R18)', async () => {
+  it("tells the usage hook of a console session's open with its role, reads it for each frame and tells its close; never one unopened (fleet-readings R7)", async () => {
     const told: string[] = [];
+    let closeWindow: (() => void) | undefined;
     const usage: UsageHook = {
-      held: (sid) => told.push(`held ${sid}`),
-      take: (sid) => {
-        told.push(`take ${sid}`);
-        return Promise.resolve({ cpuCores: 2, cpuPercent: 25, gpuPercent: 63 });
+      opened: (sid, role) => told.push(`opened ${sid} ${role}`),
+      reading: (sid) => {
+        told.push(`reading ${sid}`);
+        return Promise.resolve({ figures: { cpuCores: 2, cpuPercent: 25, gpuPercent: 63 }, start: 0, pending: false });
+      },
+      lastGrant: () => {
+        told.push('lastGrant');
+        return null;
+      },
+      recent: () => {
+        told.push('recent');
+        return [];
+      },
+      nextCloseIn: () => {
+        told.push('nextCloseIn');
+        return 0;
+      },
+      onWindow: (listener) => {
+        told.push('listening');
+        closeWindow = () => {
+          listener({ start: 0, end: 15_000, point: undefined, kept: false });
+        };
+        return () => told.push('let go');
       },
       closed: (sid) => told.push(`closed ${sid}`),
+      memory: () => Promise.resolve({ pressure: { state: 'unknown' }, readAt: 0 }),
+      lastMemory: () => ({ pressure: { state: 'unknown' }, readAt: 0 }),
+      onRelease: () => () => undefined,
     };
     const w = world(undefined, undefined, usage);
     w.telemetry = true;
+    w.samples = [SAMPLE, SAMPLE];
     const tab = await started(w);
-    expect(told).toEqual([`held ${tab.notice.sid}`]);
+    expect(told).toEqual([]);
     tab.open();
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
-    expect(tab.frames()).toEqual([
-      { k: 'caps', telemetry: true, memory: 'vm_stat', unified: true },
-      { k: 'telemetry', ...SAMPLE, cpuCores: 2, cpuPercent: 25, gpuPercent: 63 },
-    ]);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
+    closeWindow?.();
+    await w.clock.advance(0);
+    const frame = { k: 'telemetry', ...SAMPLE, cpuCores: 2, cpuPercent: 25, gpuPercent: 63 };
+    expect(tab.frames()).toEqual([{ k: 'caps', telemetry: true, memory: 'vm_stat', unified: true }, frame, frame]);
     tab.send({ k: 'bye' });
-    // One that never opens is let go at its no-open close; an inference session is never held.
-    const silent = await started(w);
+    // One that never opens is never told; an inference session is never told.
+    await started(w);
     await w.clock.advance(OPEN_WAIT_MS);
     const inference = await started(w, CAL, 'inference');
     inference.open();
-    await w.clock.advance(SAMPLE_EVERY_MS);
+    await w.clock.advance(15_000);
+    const sid = tab.notice.sid;
+    // Each frame: the reading and the grant it was read under, its point looked up, the grant again before the send,
+    // and the next close.
+    const frameCalls = [`reading ${sid}`, 'lastGrant', 'recent', 'lastGrant', 'nextCloseIn'];
+    // `lastGrant` once at the listening: what the kept frames are judged against from there on (R23).
     expect(told).toEqual([
-      `held ${tab.notice.sid}`,
-      `take ${tab.notice.sid}`,
-      `closed ${tab.notice.sid}`,
-      `held ${silent.notice.sid}`,
-      `closed ${silent.notice.sid}`,
+      `opened ${sid} owner`,
+      'listening',
+      'lastGrant',
+      ...frameCalls,
+      ...frameCalls,
+      `closed ${sid}`,
+      'let go',
     ]);
   });
 
@@ -987,7 +1049,7 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
     w.samples = [STAGE_SAMPLE];
     const tab = await started(w);
     tab.open();
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     const sent = tab.frames().filter((frame) => frame['k'] === 'telemetry');
     expect(sent).toEqual([{ k: 'telemetry', ...STAGE_WITHOUT_OTHERS }]);
     expect(Object.keys(sent[0] ?? {}).filter((key) => !OLDER_PAGE_KEYS.includes(key))).toEqual([]);
@@ -996,19 +1058,20 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
     );
   });
 
-  it("sends others in a sample at once when the page's reads names them, an unknown name beside it ignored, then every 15 s", async () => {
-    const w = world();
+  it("sends others at once, in one more frame of the first frame's sample, when the page's reads names them late, an unknown name beside it ignored, then at each window (fleet-readings R8)", async () => {
+    const w = await sampled();
     w.telemetry = true;
     w.samples = [STAGE_SAMPLE, STAGE_SAMPLE, STAGE_SAMPLE];
     const tab = await started(w);
     tab.open();
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(w.calls.filter((call) => call === 'sample')).toHaveLength(1);
     tab.send({ k: 'reads', sample: ['others', 'later'] });
     await w.clock.advance(0);
-    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(2);
-    await w.clock.advance(SAMPLE_EVERY_MS - 1);
-    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(2);
+    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(1);
+    expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toHaveLength(2);
+    await w.clock.advance(15_000 - FIRST_FRAME_WAIT_MS - 1);
+    expect(w.calls.filter((call) => call === 'sample')).toHaveLength(1);
     await w.clock.advance(1);
     expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
       { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
@@ -1020,36 +1083,50 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
       {
         level: 'info',
         event: 'cloud.session_reads',
-        fields: { sample: ['others', 'later'], cal: CAL, session: sessionTag(tab.notice.sid) },
+        fields: {
+          sample: ['others', 'later'],
+          cal: CAL,
+          session: sessionTag(tab.notice.sid),
+          afterOpenMs: FIRST_FRAME_WAIT_MS,
+        },
       },
     ]);
   });
 
-  it('sends a reads before the first sample no extra one: the first, when due, carries others', async () => {
+  it('sends a reads before the first frame no extra one: the first goes at it, carrying others (fleet-readings R8)', async () => {
     const w = world();
     w.telemetry = true;
     w.samples = [STAGE_SAMPLE];
     const tab = await started(w);
     tab.open();
     tab.send({ k: 'reads', sample: ['others'] });
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS - 1);
-    expect(w.calls.filter((call) => call === 'sample')).toEqual([]);
-    await w.clock.advance(1);
+    await w.clock.advance(0);
+    expect(w.calls.filter((call) => call === 'sample')).toEqual(['sample']);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
+    expect(w.calls.filter((call) => call === 'sample')).toEqual(['sample']);
     expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([{ k: 'telemetry', ...STAGE_SAMPLE }]);
   });
 
   it('lets the newest reads stand: one without others a minute later stops them', async () => {
-    const w = world();
+    const w = await sampled();
     w.telemetry = true;
-    w.samples = [STAGE_SAMPLE, STAGE_SAMPLE];
+    w.samples = Array.from({ length: 5 }, () => STAGE_SAMPLE);
     const tab = await started(w);
     tab.open();
     tab.send({ k: 'reads', sample: ['others'] });
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
-    await w.clock.advance(60_000 - FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(60_000);
+    expect(
+      tab
+        .frames()
+        .filter((frame) => frame['k'] === 'telemetry')
+        .at(-1),
+    ).toEqual({
+      k: 'telemetry',
+      ...STAGE_SAMPLE,
+    });
     w.samples = [STAGE_SAMPLE];
     tab.send({ k: 'reads', sample: ['later'] });
-    await w.clock.advance(SAMPLE_EVERY_MS);
+    await w.clock.advance(15_000);
     expect(
       tab
         .frames()
@@ -1071,7 +1148,7 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
     const tab = await started(w);
     tab.open();
     tab.send({ k: 'reads', sample: ['later'] });
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
       { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
     ]);
@@ -1093,11 +1170,34 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
     if (frame === undefined) tab.send({ k: 'reads', sample: ['others'] });
     tab.open();
     if (frame !== undefined) tab.send(frame);
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(w.sessions.counts.get(reason)).toBe(1);
     expect(tab.frames().filter((each) => each['k'] === 'telemetry')).toEqual([
       { k: 'telemetry', ...STAGE_WITHOUT_OTHERS },
     ]);
+  });
+
+  it("gives the channel relay each session's reads as its role may have them, the newest standing (fleet-readings R15, R16)", async () => {
+    const sessions: ChannelSession[] = [];
+    const channels: ChannelHook = {
+      opened: (session) => sessions.push(session),
+      heard: () => undefined,
+      frame: () => undefined,
+      closed: () => undefined,
+    };
+    const w = world(channels);
+    const owner = await started(w);
+    owner.open();
+    const operator = await started(w, CAL2);
+    operator.open();
+    const [ownerSession, operatorSession] = sessions;
+    expect([...(ownerSession?.reads() ?? ['none'])]).toEqual([]);
+    owner.send({ k: 'reads', sample: ['others', 'window', 'later'] });
+    expect([...(ownerSession?.reads() ?? [])]).toEqual(['others', 'window']);
+    owner.send({ k: 'reads', sample: ['recent'] });
+    expect([...(ownerSession?.reads() ?? [])]).toEqual(['recent']);
+    operator.send({ k: 'reads', sample: ['recent', 'pressure', 'others', 'settings'] });
+    expect([...(operatorSession?.reads() ?? [])]).toEqual(['others', 'pressure']);
   });
 
   it("keeps one session's reads to that session: another page that sent none gets no others", async () => {
@@ -1109,7 +1209,7 @@ describe("a sample's others, only to a page that said it reads them (cloud-relay
     reader.send({ k: 'reads', sample: ['others'] });
     const older = await started(w);
     older.open();
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(reader.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
       { k: 'telemetry', ...STAGE_SAMPLE },
     ]);
@@ -1893,7 +1993,7 @@ describe("Cloud Connect 6's inference sessions (R34, R36, R38, R39; A18)", () =>
     tab.open();
     expect(tab.frames()).toEqual([{ k: 'inf_state', on: true, models: ['m-1', 'm-2'], max: 2 }]);
     expect(h.events).toEqual([`opened ${tab.notice.sid}`]);
-    await w.clock.advance(SAMPLE_EVERY_MS * 2);
+    await w.clock.advance(30_000);
     expect(w.calls).not.toContain('sample');
     tab.send({ k: 'inf_cancel', id: ID });
     expect(h.events.at(-1)).toBe(`frame ${tab.notice.sid} inf_cancel`);
@@ -2066,7 +2166,7 @@ describe('each telemetry, ch_list, apps and app_job frame a session is sent is l
     const tab = await started(w);
     tab.open();
     tab.send({ k: 'heartbeat', token: tabToken(w.clock, tab.notice.sid, CAL) });
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS);
+    await w.clock.advance(FIRST_FRAME_WAIT_MS);
     expect(tab.frames().map((frame) => frame['k'])).toEqual(['caps', 'heartbeat_ack', 'telemetry']);
     expect(sentEvents(w)).toEqual([
       [
@@ -3565,11 +3665,18 @@ describe("an application's own API frames on a session (the Part 2 list S1, S-a)
     };
     const api: ApiSink = { request: () => undefined, cancel: () => undefined, closed: fails('api') };
     const usage: UsageHook = {
-      held: () => undefined,
-      take: () => Promise.resolve({}),
+      opened: () => undefined,
+      reading: () => Promise.resolve({ figures: {}, pending: false }),
+      lastGrant: () => null,
+      recent: () => [],
+      nextCloseIn: () => 0,
+      onWindow: () => () => undefined,
       closed: () => {
         told.push('usage');
       },
+      memory: () => Promise.resolve({ pressure: { state: 'unknown' }, readAt: 0 }),
+      lastMemory: () => ({ pressure: { state: 'unknown' }, readAt: 0 }),
+      onRelease: () => () => undefined,
     };
     const w = world(channels, undefined, usage, api);
     const tab = await started(w, CAL2);

@@ -54,8 +54,8 @@ function scheduler(
   logger = new RecordingLogger(),
 ): Scheduler {
   return new Scheduler({
-    reader: { read: () => Promise.resolve(reading(processes)) },
-    vmProcesses: { pids: () => Promise.resolve(new Set()) },
+    reader: { read: () => Promise.resolve(reading(processes)), readManaged: () => Promise.resolve(reading(processes)) },
+    vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
     vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
     tenants: () => Promise.resolve(tenants),
     tenantMatcher: new TenantMatcher(runner, logger),
@@ -255,8 +255,8 @@ describe('the tenants file (R4, A4)', () => {
     writeFileSync(join(home, 'tenants.json'), 'not json');
     const logger = new RecordingLogger();
     const s = new Scheduler({
-      reader: { read: () => Promise.resolve(reading([])) },
-      vmProcesses: { pids: () => Promise.resolve(new Set()) },
+      reader: { read: () => Promise.resolve(reading([])), readManaged: () => Promise.resolve(reading([])) },
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
       vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
       tenants: () => readTenants(join(home, 'tenants.json')),
       tenantMatcher: new TenantMatcher(new FakeRunner(), logger),

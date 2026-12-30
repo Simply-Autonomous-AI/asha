@@ -24,6 +24,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AGREEMENT_NUMBER,
+  HELD_TEXT,
   OLDEST_ACCEPTED_AGREEMENT,
   READABLE_AGREEMENT,
   agreementAccepted,
@@ -38,6 +39,9 @@ type Agreement = NonNullable<ChannelSettings['agreement']>;
 
 const TEXT_3 = 3;
 const TEXT_4 = 4;
+const TEXT_5 = 5;
+const TEXT_6 = 6;
+const TEXT_7 = 7;
 const STEP = 1;
 const COMPILE_MS = 30_000;
 const NOT_COMPARABLE = 2678;
@@ -167,12 +171,13 @@ const SETTINGS_MODULES = ['channel-settings.js', 'host-facts.js', 'agreement-num
 
 /**
  * The files (under `src`) that may read the settings' `agreement`: the two readers, `ChannelFiles` and `HostFactsFile`
- * (channel-settings.ts, host-facts.ts), and the commands that store one (login.ts, cloud-channels.ts). The last two are
+ * (channel-settings.ts, host-facts.ts), and the commands that store one (login.ts, cloud-channels.ts, cloud-usage.ts). The last two are
  * the files notice's own record, which is also called `agreement` and is read in artifacts-settings.ts and by the
  * daemon's `files` switch in cloud/index.ts: other words, same name.
  */
 const MAY_READ: readonly string[] = [
   'cli/cloud-channels.ts',
+  'cli/cloud-usage.ts',
   'cli/login.ts',
   'daemon/cloud/artifacts-settings.ts',
   'daemon/cloud/channel-settings.ts',
@@ -184,7 +189,7 @@ const MAY_READ: readonly string[] = [
 const RAW_NAMES: readonly (readonly [string, readonly string[]])[] = [
   ['channels.json', ['daemon/cloud/channel-settings.ts']],
   ['host-facts.json', ['daemon/cloud/host-facts.ts']],
-  [ONLY_IN, ['cli/login.ts', 'daemon/cloud/host-facts.ts']],
+  [ONLY_IN, ['cli/cloud-usage.ts', 'cli/login.ts', 'daemon/cloud/host-facts.ts']],
 ];
 
 /** The nodes under this one, itself first. */
@@ -309,6 +314,24 @@ describe('what the type refuses', () => {
       agreementAccepted(storedAgreement(READABLE_AGREEMENT)),
       agreementAccepted(storedAgreement(READABLE_AGREEMENT + STEP)),
     ]).toEqual([true, true, false, false, true, false, true, false]);
+  });
+
+  // FM-E06-S01-T07: before any release stores 6, a stored 6 is read at text 5's scope, while a login still stores 5.
+  it('reads a stored 6 at text 5 scope and refuses 7 (FM-E06-S01-T07)', () => {
+    expect([AGREEMENT_NUMBER, OLDEST_ACCEPTED_AGREEMENT, READABLE_AGREEMENT, HELD_TEXT]).toEqual([
+      TEXT_5,
+      TEXT_3,
+      TEXT_6,
+      TEXT_5,
+    ]);
+    expect([
+      agreementAccepted(storedAgreement(TEXT_5)),
+      agreementAccepted(storedAgreement(TEXT_6)),
+      agreementAccepted(storedAgreement(TEXT_5), HELD_TEXT),
+      agreementAccepted(storedAgreement(TEXT_6), HELD_TEXT),
+      agreementAccepted(storedAgreement(TEXT_7)),
+      agreementAccepted(storedAgreement(TEXT_7), HELD_TEXT),
+    ]).toEqual([true, true, true, true, false, false]);
   });
 
   it('is shown as the text it is for, and is stored as the number it is', () => {

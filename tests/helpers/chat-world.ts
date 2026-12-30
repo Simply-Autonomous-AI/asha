@@ -343,11 +343,16 @@ class ScriptedSearch {
       ? searchResult(String(call.arguments['query']), ['https://one.example/a'])
       : extractResult(call.arguments['urls'] as string[], (url) => `The page at ${url}.`);
   /** What answers each call `answer` held, in the order held: a held call is in progress until the case lets it go. */
-  private readonly held: ((result: unknown) => void)[] = [];
+  private readonly holds: ((result: unknown) => void)[] = [];
+
+  /** Waits until the search has held `count` calls (from 0), so that a case answers a call the agent has reached. */
+  async held(count: number, what = `${String(count)} held search calls`): Promise<void> {
+    await until(what, () => (this.holds.length >= count ? true : undefined));
+  }
 
   /** Answers the `n`-th held call (from 0) with `result`, as the module would have: a held call left so stops no team. */
   release(n: number, result: unknown): void {
-    present(this.held[n], `held search call ${String(n)}`)(result);
+    present(this.holds[n], `held search call ${String(n)}`)(result);
   }
 
   /** Answers `container`'s request lines when it is one of the search module's. */
@@ -362,7 +367,7 @@ class ScriptedSearch {
       this.calls.push(call);
       const result = this.answer(call);
       if (result === 'hold') {
-        this.held.push((later) => {
+        this.holds.push((later) => {
           container.respond({ id: request['id'], ok: true, result: later });
         });
         return;

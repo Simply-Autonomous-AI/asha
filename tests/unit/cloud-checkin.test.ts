@@ -5,6 +5,7 @@
 // stop it and keep nothing that could be replayed; failures back off, then 4 hours after a day; an unbound home makes
 // no call and arms nothing.
 
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -672,6 +673,43 @@ describe('a failure inside a tick backs off and is recorded (quality 1, 3)', () 
     await w.scheduler.idle();
     expect(w.logger.entries[0]?.fields).toEqual({ interval: 3600, renewed: false });
     expect((await w.store.read())?.token).toBe('host.token.rebound');
+  });
+});
+
+describe('the usage sampler with the daemon (FM-E02-S01-T02 R2, A1)', () => {
+  it('startCloud starts and stops the sampler with no relay and no binding, and the wired daemon path does the same', async () => {
+    const w = await world({ bound: false });
+    const calls = { started: 0, stopped: 0 };
+    const usage = {
+      start: () => {
+        calls.started += 1;
+        return Promise.resolve();
+      },
+      stop: () => {
+        calls.stopped += 1;
+      },
+      grantChanged: () => Promise.resolve(),
+    };
+    const cloud = startCloud({
+      paths: w.paths,
+      logger: w.logger,
+      pid: 4242,
+      isAlive: () => false,
+      insideGitTree: () => Promise.resolve(false),
+      version: '0.2.7',
+      build: 'build-01',
+      lastActivity: () => START,
+      usage,
+    });
+    await Promise.resolve();
+    expect(calls.started).toBe(1);
+    expect(w.cloud.calls).toEqual([]);
+    await cloud.stop();
+    expect(calls.stopped).toBe(1);
+    // The daemon composition starts its own HostUsage through the same helper, before the relay's own start.
+    const source = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'daemon', 'cloud', 'index.ts'), 'utf8');
+    expect(source).toContain('startUsage(made.usage, props.logger);');
+    await rm(w.home, { recursive: true, force: true });
   });
 });
 

@@ -128,6 +128,7 @@ beforeEach(async () => {
     cal: 'cal-s1',
     role: 'owner',
     waiting: () => 0,
+    reads: () => new Set(),
     send: (frame: HostFrame) => {
       if (!('body' in frame)) throw new Error('not a channel frame');
       sent.push({ k: frame.kind, ...frame.body });

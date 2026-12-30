@@ -85,6 +85,7 @@ describe('the inference kinds (R37)', () => {
       'reads',
       'trace',
       'again',
+      'recent',
     ]);
   });
 

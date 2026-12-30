@@ -4,7 +4,8 @@
 // `notice` is the hardware notice's number (R7, HARDWARE_NOTICE_NUMBER), stored by the `--login` that printed it, or
 // by `asha --cloud hardware on` once its owner agreed to the same notice, and `null` once `hardware off` or an answer of
 // no (FM-E01-S01-T01, FM-E01-S01-T02); `usageText` is the agreement text whose words name CPU use and GPU use
-// (AGREEMENT_NUMBER: 3 since 2026-12-02, and 4 since 2026-12-16, which names them too; 3 to 5 are read as agreed), stored
+// (AGREEMENT_NUMBER: 3 since 2026-12-02, and 4 since 2026-12-16, which names them too; 3 to 6 are read as agreed, 6 at
+// text 5's scope, FM-E06-S01-T07), stored
 // when the login turned telemetry on, and `null` otherwise. Written by `--login` and `asha --cloud hardware`, removed
 // by `--logout`, read by the daemon at each check-in and each sample, so a change takes effect with no restart; it
 // names the host id it was set for, as relay.json does, so an earlier binding's is read as none.
@@ -36,6 +37,7 @@ const DIR_MODE = 0o700;
 const JSON_INDENT = 2;
 const HOUR_MS = 3_600_000;
 const KEYS = 'hostId,notice,usageText';
+const KEYS_OFFERED = 'hostId,notice,offered,usageText';
 
 /** The binding's numbered texts, as `--login` stored them (R8). */
 export interface HostFacts {
@@ -44,6 +46,12 @@ export interface HostFacts {
   readonly notice: number | null;
   /** The agreement text naming CPU use and GPU use that telemetry was turned on under (R11), or null. */
   readonly usageText: StoredAgreement | null;
+  /**
+   * The text `asha --login` offered this binding's owner to renew to (FM-E02-S01-T02, D-0008 (a): "asks once and never
+   * repeats after an answer"): present once the offer was answered, yes or no, so no later login asks; absent
+   * (and the key not written) until then. A new binding has its own file, so it is asked once.
+   */
+  readonly offered?: number;
 }
 
 function textNumber(value: unknown): value is number | null {
@@ -52,17 +60,24 @@ function textNumber(value: unknown): value is number | null {
 
 function factsOf(file: string, text: string): HostFacts {
   const fields = objectOf(text);
-  const { hostId, notice, usageText } = fields ?? {};
+  const { hostId, notice, usageText, offered } = fields ?? {};
+  const keys = fields === undefined ? '' : Object.keys(fields).sort(byCodeUnit).join(',');
   if (
     fields === undefined ||
-    Object.keys(fields).sort(byCodeUnit).join(',') !== KEYS ||
+    (keys !== KEYS && keys !== KEYS_OFFERED) ||
+    (keys === KEYS_OFFERED && (typeof offered !== 'number' || !textNumber(offered))) ||
     typeof hostId !== 'string' ||
     shown(hostId) === undefined ||
     !textNumber(notice) ||
     !textNumber(usageText)
   )
     throw new RelayFileCorrupt(file);
-  return { hostId, notice, usageText: usageText === null ? null : storedAgreement(usageText) };
+  return {
+    hostId,
+    notice,
+    usageText: usageText === null ? null : storedAgreement(usageText),
+    ...(typeof offered === 'number' ? { offered } : {}),
+  };
 }
 
 /** host-facts.json under `ASHA_HOME/cloud`. */
@@ -87,7 +102,12 @@ export class HostFactsFile {
 
   async write(facts: HostFacts): Promise<void> {
     await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    const ordered: HostFacts = { hostId: facts.hostId, notice: facts.notice, usageText: facts.usageText };
+    const ordered: HostFacts = {
+      hostId: facts.hostId,
+      notice: facts.notice,
+      usageText: facts.usageText,
+      ...(facts.offered === undefined ? {} : { offered: facts.offered }),
+    };
     await writePrivateFile(this.file, `${JSON.stringify(ordered, null, JSON_INDENT)}\n`);
   }
 
@@ -102,7 +122,21 @@ export class HostFactsFile {
       hostId,
       notice: agreed ? HARDWARE_NOTICE_NUMBER : null,
       usageText: stored?.usageText ?? null,
+      ...(stored?.offered === undefined ? {} : { offered: stored.offered }),
     });
+  }
+
+  /**
+   * FM-E02-S01-T02, D-0008 (a): records that `asha --login` offered this binding the renewal to `text` and the owner
+   * answered, so no later login asks. Every other field is kept. Throws where no record is stored for this binding (none,
+   * or another binding's): the offer is asked after the hardware question, which records one at any answer, so a
+   * missing record is not a state to go on from (PRINCIPLES §9). A corrupt file throws and is not overwritten.
+   */
+  async recordOffer(hostId: string, text: number): Promise<void> {
+    const stored = await this.stored(hostId);
+    if (stored === undefined)
+      throw new Error('host-facts.json holds no record for this binding to record the offer in');
+    await this.write({ ...stored, offered: text });
   }
 
   async remove(): Promise<void> {
@@ -129,10 +163,27 @@ export class UsageAgreement {
   ) {}
 
   async agreed(hostId: string): Promise<boolean> {
+    return agreementAccepted(await this.text(hostId));
+  }
+
+  /**
+   * {@link UsageAgreement.text} where a corrupt file throws {@link RelayFileCorrupt} instead of reading as none: the
+   * settings' `usage` source (FM-E04-S01-T01, R14) tells a page the figure could not be read.
+   */
+  async strictText(hostId: string): Promise<StoredAgreement | null> {
+    const channels = await this.channels.stored(hostId);
+    if (channels !== undefined) return channels.mode === 'off' ? null : (channels.agreement?.number ?? null);
+    return (await this.files.stored(hostId))?.usageText ?? null;
+  }
+
+  /**
+   * The stored text this binding's agreement is in force as (fleet-readings R5, R7): `channels.json`'s where it holds
+   * this binding's channels and they are not `off` (off withdraws it), else `host-facts.json`'s `usageText`; `null`
+   * where there is none or the file is corrupt (logged as for {@link UsageAgreement.agreed}).
+   */
+  async text(hostId: string): Promise<StoredAgreement | null> {
     try {
-      const channels = await this.channels.stored(hostId);
-      if (channels !== undefined) return channels.mode !== 'off' && agreementAccepted(channels.agreement?.number);
-      return agreementAccepted((await this.files.stored(hostId))?.usageText);
+      return await this.strictText(hostId);
     } catch (error) {
       if (!(error instanceof RelayFileCorrupt)) throw error;
       const now = this.clock.elapsed();
@@ -140,7 +191,7 @@ export class UsageAgreement {
         this.loggedAt = now;
         this.logger.error('cloud.host_facts_corrupt', { error });
       }
-      return false;
+      return null;
     }
   }
 }

@@ -25,7 +25,6 @@ import { newHostKey } from '../../src/daemon/cloud/signature.js';
 import type * as Process from '../../src/daemon/process/index.js';
 import type { CommandRunner } from '../../src/daemon/process/index.js';
 import { ReadFailed } from '../../src/daemon/resources/reader.js';
-import { byCodeUnit } from '../../src/shared/order.js';
 import { harnessPaths } from '../../src/shared/paths.js';
 import { Routes } from '../../src/shared/protocol.js';
 import { BOUND, FakeCloud } from '../helpers/fake-cloud.js';
@@ -585,7 +584,7 @@ describe('the models in use, asked of the running daemon (R28; GET /v1/models-in
 describe('the memory, read as the telemetry sampler reads it (machineMemory)', () => {
   const OS = { totalmem: () => MACHINE_BYTES, freemem: () => OS_FREE_BYTES };
 
-  it('reads macOS memory from vm_stat and ps: wired, anonymous and compressed pages used, the machine total', async () => {
+  it('reads macOS memory from vm_stat alone, never ps: wired, anonymous and compressed pages used, the machine total', async () => {
     const runner = macRunner();
     const memory = machineMemory({
       platform: 'darwin',
@@ -596,7 +595,7 @@ describe('the memory, read as the telemetry sampler reads it (machineMemory)', (
     });
     expect(memory.source).toBe('vm_stat');
     await expect(memory.read()).resolves.toEqual({ usedBytes: USED_BYTES, totalBytes: MACHINE_BYTES });
-    expect(runner.lines().sort(byCodeUnit)).toEqual(['ps -axww -o pid=,ppid=,rss=,lstart=,ucomm=', 'vm_stat']);
+    expect(runner.lines()).toEqual(['vm_stat']);
   });
 
   it("reads every other platform's from Node's os: total less free, and runs no command", async () => {
@@ -695,9 +694,7 @@ describe('asha --cloud status as the CLI composes it', () => {
     ]);
     expect(fetches.requests).toEqual([]);
     expect(err).toEqual([]);
-    // A Mac reads vm_stat and ps, through the scripted runner; any other platform reads Node's os and runs nothing.
-    expect(runner.lines().sort(byCodeUnit)).toEqual(
-      platform() === 'darwin' ? ['ps -axww -o pid=,ppid=,rss=,lstart=,ucomm=', 'vm_stat'] : [],
-    );
+    // A Mac reads vm_stat alone, through the scripted runner; any other platform reads Node's os and runs nothing.
+    expect(runner.lines()).toEqual(platform() === 'darwin' ? ['vm_stat'] : []);
   });
 });

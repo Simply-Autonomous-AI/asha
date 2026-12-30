@@ -25,8 +25,10 @@ import {
   transcript,
   type DirectionKeys,
 } from '../../src/daemon/cloud/relay-crypto.js';
-import type { Sample, UsageFigures } from '../../src/daemon/cloud/relay-frames.js';
-import { FIRST_SAMPLE_AFTER_HELLO_MS, type UsageHook } from '../../src/daemon/cloud/relay-sessions.js';
+import type { Sample } from '../../src/daemon/cloud/relay-frames.js';
+import { HostUsage } from '../../src/daemon/cloud/host-usage.js';
+import type { Grant as UsageGrant } from '../../src/daemon/cloud/recent-points.js';
+import { FIRST_FRAME_WAIT_MS } from '../../src/daemon/cloud/relay-sessions.js';
 import { RelayFiles, type RelaySettings, type RelayStatus } from '../../src/daemon/cloud/relay-settings.js';
 import type { SocketLike } from '../../src/daemon/cloud/relay-socket.js';
 import { FIRST_RECONNECT_MS, Relay, SESSION_RENEW_MS, type RelayInference } from '../../src/daemon/cloud/relay.js';
@@ -40,6 +42,7 @@ import { taken } from '../helpers/publish-taken.js';
 import { FakeModelServer } from '../helpers/daemon-fakes.js';
 import { servedEntry } from '../helpers/licence-fixtures.js';
 import { FakeHostHoldings } from '../helpers/modules.js';
+import { NO_MEMORY } from '../helpers/fake-memory.js';
 
 const T0 = Date.parse('2026-11-28T12:00:00.000Z');
 const NEAR_MIDNIGHT = Date.parse('2026-11-28T23:50:00.000Z');
@@ -293,8 +296,11 @@ interface WorldOptions {
   readonly caps?: () => { readonly memory: 'vm_stat' | 'os'; readonly unified: boolean };
   /** CC6: the relay's remote inference, made from the world's clock and logger. */
   readonly inference?: (clock: FakeClock, logger: RecordingLogger) => RelayInference;
-  /** host-facts R13: the usage figures each console session's samples add. */
-  readonly usage?: UsageHook;
+  /**
+   * Fleet-readings R2 to R7: the one sampler on the world's clock, whose window closes send each session its frames;
+   * by default unbound, so its windows add no figure.
+   */
+  readonly usage?: (clock: FakeClock, logger: RecordingLogger) => HostUsage;
   /** The relay's calls in (chat part 2, T8b): handed each console session's API calls and its close. */
   readonly api?: ApiSink;
 }
@@ -364,10 +370,46 @@ function relayWorld(options: WorldOptions = {}): World {
     caps: options.caps ?? (() => ({ memory: 'os', unified: false })),
     sample: options.sample === undefined ? () => Promise.resolve(undefined) : options.sample(clock, logger),
     ...(options.inference === undefined ? {} : { inference: options.inference(clock, logger) }),
-    ...(options.usage === undefined ? {} : { usage: options.usage }),
+    usage: (options.usage ?? ((at, log) => sampler(at, log, null)))(clock, logger),
     ...(options.api === undefined ? {} : { api: options.api }),
   });
   return Object.assign(w, { relay });
+}
+
+/**
+ * The one sampler (fleet-readings R2) on `clock` under `grant`: one core 25% busy and a GPU at 63 in each window, so a
+ * window's point is `{cpuCores: 1, cpuPercent: 25, gpuPercent: 63}` where the grant lets it be sent; `told` records
+ * each session's open, its readings and its close.
+ */
+function sampler(clock: FakeClock, logger: RecordingLogger, grant: UsageGrant | null, told?: string[]): HostUsage {
+  let ticks = 0;
+  const usage = new HostUsage({
+    ...NO_MEMORY,
+    cpus: () => {
+      ticks += 1;
+      return [{ user: ticks, nice: 0, sys: 0, idle: 3 * ticks, irq: 0 }];
+    },
+    poller: { acquire: () => undefined, release: () => undefined, meanBetween: () => ({ count: 15, mean: 63 }) },
+    memory: () => Promise.resolve({ usedBytes: 6, totalBytes: 8 }),
+    grant: () => Promise.resolve(grant),
+    clock,
+    logger,
+  });
+  if (told === undefined) return usage;
+  return Object.assign(usage, {
+    opened: (sid: string, role: 'owner' | 'operator') => {
+      told.push(`opened ${sid} ${role}`);
+      HostUsage.prototype.opened.call(usage, sid, role);
+    },
+    reading: (sid: string) => {
+      told.push(`reading ${sid}`);
+      return HostUsage.prototype.reading.call(usage, sid);
+    },
+    closed: (sid: string) => {
+      told.push(`closed ${sid}`);
+      HostUsage.prototype.closed.call(usage, sid);
+    },
+  });
 }
 
 /** The tab's end of one session. */
@@ -880,7 +922,6 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
     wiredGiB: 4,
     anonymousGiB: 10,
     compressorGiB: 2,
-    processes: [],
   };
   const KEYS = ['agents', 'cpuLoad', 'diskFree', 'k', 'loaded', 'memTotal', 'memUsed', 'models', 'others'];
   const CHAT: LoadedModel = { id: 'qwen3-8b-q4_k_m', name: 'Qwen3-8B', kind: 'chat', gib: 6.5, module: null };
@@ -904,7 +945,7 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
           ...common,
           memorySource: 'vm_stat',
           memory: readerMemory({
-            read: () => {
+            readPages: () => {
               reads.push('memory');
               return Promise.resolve(MAC_READING);
             },
@@ -944,8 +985,9 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
       expect(tab.frames()).toEqual([{ k: 'caps', telemetry: true, memory, unified: platform === 'macos' }]);
       expect(reads).toEqual([]);
       // As the website does after the caps: it reads others, so every sample carries them (cloud-relay.md, Telemetry).
+      // The first frame at the reads, then one at each window's close (fleet-readings R8).
       tab.send({ k: 'reads', sample: ['others'] });
-      await keepAlive(w, [tab], 45_000);
+      await keepAlive(w, [tab], 30_000);
       const samples = tab.frames().filter((frame) => frame['k'] === 'telemetry');
       expect(samples).toHaveLength(3);
       samples.forEach((frame) => {
@@ -1047,36 +1089,35 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
     expect(w.logger.events('error')).toEqual([]);
   });
 
-  /** A usage hook that records what it is told and answers each take with `figures`. */
-  function usageHook(figures: UsageFigures): { hook: UsageHook; told: string[] } {
-    const told: string[] = [];
-    return {
-      told,
-      hook: {
-        held: (sid) => told.push(`held ${sid}`),
-        take: (sid) => {
-          told.push(`take ${sid}`);
-          return Promise.resolve(figures);
-        },
-        closed: (sid) => told.push(`closed ${sid}`),
-      },
-    };
-  }
+  const TEXT_4: UsageGrant = { hostId: HOST_ID, report: true, held: false };
+  const FIGURES = { cpuCores: 1, cpuPercent: 25, gpuPercent: 63 };
 
-  it("adds each session's usage figures to its samples, and tells the hook of its hello and closing (host-facts R13, R15)", async () => {
-    const usage = usageHook({ cpuCores: 14, cpuPercent: 25, gpuPercent: 63 });
-    const w = relayWorld({ telemetry: true, sample: () => () => Promise.resolve(SAMPLE), usage: usage.hook });
+  it("adds each window's usage figures to its session's frames, and tells the sampler of its open, readings and close (fleet-readings R7)", async () => {
+    const told: string[] = [];
+    const w = relayWorld({
+      telemetry: true,
+      sample: () => () => Promise.resolve(SAMPLE),
+      usage: (clock, logger) => sampler(clock, logger, TEXT_4, told),
+    });
     await w.relay.start();
     await settle();
     const tab = await opened(w, 1);
     await keepAlive(w, [tab], 30_000);
+    // Under text 4: none until a window begun at or after the open closes (the one the relay's start began, as the
+    // session opened in the same moment), then each window's figures and its memory in place of the sample's (R9).
     expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([
-      { k: 'telemetry', ...SAMPLE, cpuCores: 14, cpuPercent: 25, gpuPercent: 63 },
-      { k: 'telemetry', ...SAMPLE, cpuCores: 14, cpuPercent: 25, gpuPercent: 63 },
+      { k: 'telemetry', ...SAMPLE },
+      { k: 'telemetry', ...SAMPLE, ...FIGURES, memUsed: 6, memTotal: 8 },
+      { k: 'telemetry', ...SAMPLE, ...FIGURES, memUsed: 6, memTotal: 8 },
     ]);
     tab.bye();
     await settle();
-    expect(usage.told).toEqual([`held ${sidOf(1)}`, `take ${sidOf(1)}`, `take ${sidOf(1)}`, `closed ${sidOf(1)}`]);
+    const sid = sidOf(1);
+    expect(told).toEqual([
+      `opened ${sid} owner`,
+      ...Array.from({ length: 3 }, () => `reading ${sid}`),
+      `closed ${sid}`,
+    ]);
   });
 
   it('logs a sample the frame writer refuses, never leaving it an unhandled rejection, and keeps sampling (review L1 of 00b42c194)', async () => {
@@ -1084,7 +1125,7 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
     await w.relay.start();
     await settle();
     const tab = await opened(w, 1);
-    await keepAlive(w, [tab], 30_000);
+    await keepAlive(w, [tab], 15_000);
     expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([]);
     const failed = w.logger.entries.filter((entry) => entry.event === 'cloud.sample_send_failed');
     expect(failed.map((entry) => [entry.level, String(entry.fields['error'])])).toEqual([
@@ -1093,23 +1134,26 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
     ]);
   });
 
-  it('sends exactly the six where the hook gives no figure, and takes none with telemetry off', async () => {
-    const none = usageHook({});
-    const w = relayWorld({ telemetry: true, sample: () => () => Promise.resolve(SAMPLE), usage: none.hook });
+  it('sends exactly the six where the sampler gives no figure, and reads none with telemetry off', async () => {
+    const w = relayWorld({ telemetry: true, sample: () => () => Promise.resolve(SAMPLE) });
     await w.relay.start();
     await settle();
     const tab = await opened(w, 1);
-    await keepAlive(w, [tab], 15_000);
+    await keepAlive(w, [tab], 10_000);
     expect(tab.frames().filter((frame) => frame['k'] === 'telemetry')).toEqual([{ k: 'telemetry', ...SAMPLE }]);
-    const off = usageHook({ cpuPercent: 25 });
-    const quiet = relayWorld({ telemetry: false, sample: () => () => Promise.resolve(SAMPLE), usage: off.hook });
+    const told: string[] = [];
+    const quiet = relayWorld({
+      telemetry: false,
+      sample: () => () => Promise.resolve(SAMPLE),
+      usage: (clock, logger) => sampler(clock, logger, TEXT_4, told),
+    });
     await quiet.relay.start();
     await settle();
     const other = await opened(quiet, 2);
     await keepAlive(quiet, [other], 60_000);
     other.bye();
     await settle();
-    expect(off.told).toEqual([`held ${sidOf(2)}`, `closed ${sidOf(2)}`]);
+    expect(told).toEqual([`opened ${sidOf(2)} owner`, `closed ${sidOf(2)}`]);
   });
 
   it('takes no sample at all with telemetry off, a session open or not', async () => {
@@ -1203,8 +1247,8 @@ describe("the live session's telemetry (R27, R28, R29, A11)", () => {
     await w.relay.start();
     await settle();
     const first = await opened(w, 1);
-    // The first sample is due at open, but not sooner than 1 second after the hello, and its reader never answers.
-    await w.clock.advance(FIRST_SAMPLE_AFTER_HELLO_MS - 1);
+    // The first sample is due FIRST_FRAME_WAIT_MS after the open (fleet-readings R8), and its reader never answers.
+    await w.clock.advance(FIRST_FRAME_WAIT_MS - 1);
     expect(readerCalls).toEqual([]);
     await w.clock.advance(1);
     expect(readerCalls).toEqual(['memory']);

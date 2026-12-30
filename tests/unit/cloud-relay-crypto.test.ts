@@ -303,8 +303,18 @@ describe('the frame registry (R20, R41)', () => {
   });
 
   it('fails a kind over 3 KB once padded, a direction over 12 frames a second, a repeat and roles on the wrong side', () => {
-    const base = kindOf('telemetry');
-    if (base === undefined) throw new Error('no telemetry kind');
+    const grouped = kindOf('telemetry');
+    if (grouped === undefined) throw new Error('no telemetry kind');
+    // The test's own kinds are each a bucket of their own: the group is the registry's (`sample`, with `recent`).
+    const base: FrameKind = {
+      kind: grouped.kind,
+      direction: grouped.direction,
+      burst: grouped.burst,
+      everySeconds: grouped.everySeconds,
+      maxBytes: grouped.maxBytes,
+      whenFull: grouped.whenFull,
+      roles: grouped.roles,
+    };
     // Once an hour, so that only its size is over: the host's direction holds 11.98 a second (Cloud Connect 3's 10.5,
     // Cloud Connect 4's file_info 1, project 2's own 0.16…, Cloud Connect 5's host_bye 0.016…; the web plan
     // cloud-connect-artifacts.md, What a session carries; console-live-fields R5's apps 0.016… and app_job 0.25; the

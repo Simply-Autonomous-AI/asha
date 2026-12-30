@@ -1912,6 +1912,7 @@ export async function startDaemon(props: StartDaemonProps): Promise<RunningDaemo
       begin: () => lifetime.begin(),
       agents: () => supervisor.list().length,
       models: () => loadedModels(dependencies.modelServer.loaded(), pythonServers.held()),
+      memory: { parts: (wanted) => scheduler.memoryParts(wanted), loginName: userInfo().username },
       // R28 as amended 2026-12-07: a model server this daemon does not own is named by the catalogue entry its alias
       // names; an id the catalogue has no entry for, or one that does not parse, names nothing.
       catalogueEntry: async (id) => {

@@ -55,8 +55,13 @@ export function machineScheduler(
         reads += 1;
         return options.read?.(index) ?? Promise.resolve(emptyReading());
       },
+      readManaged: () => {
+        const index = reads;
+        reads += 1;
+        return options.read?.(index) ?? Promise.resolve(emptyReading());
+      },
     },
-    vmProcesses: { pids: () => Promise.resolve(new Set<number>()) },
+    vmProcesses: { pids: () => Promise.resolve(new Set<number>()), ownPids: () => Promise.resolve(new Set<number>()) },
     vmAllocations: () => Promise.resolve({ allocatedGiB: COLIMA_GIB, otherVmsGiB: 0 }),
     tenants: () => Promise.resolve([]),
     tenantMatcher: new TenantMatcher(new FakeRunner(), logger),

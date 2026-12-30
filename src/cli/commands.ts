@@ -420,8 +420,10 @@ usage:
                    asking nothing
   asha --cloud live on|off
                    let the website open live sessions with this server, or not
-  asha --cloud telemetry on|off
-                   let a live session see this server's load, or not
+  asha --cloud telemetry on [agree]|off
+                   let a live session see this server's load, or not; on a
+                   server approved for text 3 or 4, on shows text 5 first and
+                   takes Enter, or off a terminal agree
   asha --cloud channels off|watch|on [user=<id>] [agree[=<user name>]]
                    let the account's browser read and write this server's
                    channels (on), only read them (watch), or neither (off);

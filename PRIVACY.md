@@ -10,17 +10,17 @@ Policy at https://simplyautonomous.ai/privacy.
 ## In short
 
 All the data asha uses stays on your machine, unless a tool call sends it somewhere. asha has no analytics or crash
-reporting. Unless you turn on Cloud Connect, it has no telemetry or usage tracking and sends nothing to the Company.
-Cloud Connect is off until you run `asha --login`; when it is on, asha sends the Company a short status report about
-once an hour and keeps a listening connection that carries no content. While a signed-in browser has the server's
-page open, asha sends it the server's load figures and, if you agreed when you bound the server, your conversations,
-encrypted between that browser and your server; the Company's systems deliver them and keep none. If you also agree to
-file storage, asha uploads the files your agents return in those conversations to the Company over HTTPS, where they
-are stored readable for 7 days (below). The Company does not yet offer remote inference: when it does, if you pair
-another computer with your server (`asha --connector pair` on that computer, which sends no status report and keeps no
-listening connection) and turn remote inference on at the server, the requests that computer's programs send to your
-server's models, and the answers, will pass through the Company's systems encrypted between that computer and your
-server, and the Company will keep none of them (below).
+reporting. Unless you turn on Cloud Connect, it has no usage tracking, measures its own load only in its memory, and
+sends nothing to the Company. Cloud Connect is off until you run `asha --login`; when it is on, asha sends the Company a
+short status report about once an hour and keeps a listening connection that carries no content. While a signed-in
+browser has the server's page open, asha sends it the server's load figures, and to the owner's own page while memory is low the short names of up to five programs using the most memory, and, if you agreed when you bound the
+server, your conversations, encrypted between that browser and your server; the Company's systems deliver them and keep
+none. If you also agree to file storage, asha uploads the files your agents return in those conversations to the Company
+over HTTPS, where they are stored readable for 7 days (below). The Company does not yet offer remote inference: when it
+does, if you pair another computer with your server (`asha --connector pair` on that computer, which sends no status
+report and keeps no listening connection) and turn remote inference on at the server, the requests that computer's
+programs send to your server's models, and the answers, will pass through the Company's systems encrypted between that
+computer and your server, and the Company will keep none of them (below).
 
 ## What stays on your machine
 
@@ -89,22 +89,29 @@ Company, and only if you turn them on:
   unbinding the machine on the website, turns it off. What the Company keeps, why and for how long is in the
   SimplyAutonomous.AI Privacy Policy.
 - **Live sessions and load figures.** Where the Company offers them, a bound server keeps one listening connection to
-  the Company, which carries no content, so that its account's signed-in browser can open a session with it;
-  `asha --cloud live off` turns it off. While a session is open, and only then, asha sends that browser every 15
-  seconds its load: CPU load, memory used and total, free disk, the number of running agents and the models in use,
-  each by its catalogue id; up to four model servers of other programs on the same computer (another asha, llama.cpp,
-  Ollama or MLX), each by that kind of program, its memory and, only where asha's own catalogue names its model, that
-  model's name or the asha pack's id, read from the computer's process list and nothing of the program's memory or
-  files; and, where you agreed to the text that names them, its CPU core count, CPU use and GPU use; never a channel name, a message, a prompt, a file name, a path, a user name or an agent's
-  name. It is on when you agree at `asha --login`'s last question, or give the word `agree`; `asha --cloud telemetry
-  off` turns it off. The Company counts how many live messages each server, each account's servers and each account's
-  browser sessions send in a day, a number and nothing of their content, with how many times a server connected that
-  day and an empty marker, named by a hash, for each session connected; its storage deletes them within about two
-  days after the 14th day since each was last written, and it pauses live sessions until the next 00:00 UTC when a
-  day's limit is reached. When a limit is applied, the Company writes a line to its server logs, at most one a
-  minute for each server, account or browser session at its limit, holding the limit, the count, how many requests
-  it refused since the last line, and hashes of the account and the server; it is kept with those logs, no longer than
-  30 days. A server bound before these were offered opens its listening connection once asha is updated, and keeps the load figures off until you run `asha --cloud telemetry on`.
+  the Company, which carries no content, so that its account's signed-in browser can open a session with it; `asha
+  --cloud live off` turns it off. asha measures its computer's load every 15 seconds while it runs and keeps the last 15
+  minutes in its memory, never on disk. While a session is open, and only then, it sends that browser the load: CPU
+  load, memory used and total, free disk, the number of running agents and the models in use, each by its catalogue id,
+  starting with the measurements it already holds; up to four model servers of other programs on the same computer
+  (another asha, llama.cpp, Ollama or MLX), each by that kind of program, its memory and, only where asha's own
+  catalogue names its model, that model's name or the asha pack's id, read from the computer's process list and nothing
+  of the program's memory or files; and, where you agreed to the text that names them, its CPU core count, CPU use and
+  GPU use; never a channel name, a message, a prompt, a file name, a path, a user name or an agent's name. While the
+  memory is low, the owner's own session also receives the short names of up to five programs using the most memory,
+  with the memory each uses, never an argument, a file name, a path or a user name; a person the server is shared with
+  never receives them. A server whose owner agreed to an earlier text keeps to that text. We never see a sample and
+  store none. A server whose owner agreed to an earlier text keeps to that text: it sends only measurements taken after
+  the session opened, and no program names. It is on when you agree at `asha --login`'s last question, or give the word
+  `agree`; `asha --cloud telemetry off` turns it off. The Company counts how many live messages each server, each account's servers and each account's
+  browser sessions send in a day, a number and nothing of their content, with how many times a server connected that day
+  and an empty marker, named by a hash, for each session connected; its storage deletes them within about two days after
+  the 14th day since each was last written, and it pauses live sessions until the next 00:00 UTC when a day's limit is
+  reached. When a limit is applied, the Company writes a line to its server logs, at most one a minute for each server,
+  account or browser session at its limit, holding the limit, the count, how many requests it refused since the last
+  line, and hashes of the account and the server; it is kept with those logs, no longer than 30 days. A server bound
+  before these were offered opens its listening connection once asha is updated, and keeps the load figures off until
+  you run `asha --cloud telemetry on`.
 - **Live channels, if you agree when you bind.** Where the Company offers it, `asha --login` shows what the account's
   signed-in browser will be able to read and write and asks you to agree. If you do, while that browser has the
   server's page open, asha sends it what the local portal shows of a channel: the agents on it, every message, each
@@ -121,13 +128,13 @@ Company, and only if you turn them on:
   website open sessions on this server as operators: asha sends each of them, in the same way, the conversations they
   started and takes back their messages, and the requests of the applications with an API of their own that they use,
   which the agents act on with every tool their recipes give them. Each of them also receives what belongs to no
-  conversation, as you do: this server's load figures where telemetry is on, its channels' names, its agents and which
-  of them are working, and agents joining and leaving. Each person sees on the website only the conversations they
-  started; you can read every one at this machine. `asha --cloud sharing off` ends their sessions within 5 seconds. The
-  website's Privacy Policy says what the Company keeps of an invitation.
-  Where file storage is on, an invited account's files are uploaded only after that person has accepted the
-  website's files text for an invited person; the website does not show you their choice, but this server learns
-  it, from the uploads the Company refuses for that reason.
+  conversation, as you do: this server's load figures where telemetry is on (not the names of programs), its channels'
+  names, its agents and which of them are working, and agents joining and leaving. Each person sees on the website only
+  the conversations they started; you can read every one at this machine. `asha --cloud sharing off` ends their sessions
+  within 5 seconds. The website's Privacy Policy says what the Company keeps of an invitation. Where file storage is on,
+  an invited account's files are uploaded only after that person has accepted the website's files text for an invited
+  person; the website does not show you their choice, but this server learns it, from the uploads the Company refuses
+  for that reason.
 - **Applications that start their own teams.** An application you open in the website, such as Image Generation,
   may ask your server to start the team it needs. `asha --login` says so with its other notices and leaves this on for
   the binding it makes; `asha --cloud apps off` stops it, `asha --cloud apps on` allows it again, and `asha --cloud

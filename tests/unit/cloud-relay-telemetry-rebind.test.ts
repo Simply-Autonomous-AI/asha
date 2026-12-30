@@ -20,9 +20,11 @@ import { NO_PORTAL, RecordingLogger } from '../helpers/fakes.js';
 const START = Date.parse('2026-11-28T12:00:00.000Z');
 const HOST_ID = BOUND.hostId;
 const LINES = [
-  "While you have this server's page open, the account you bind can also see its load:",
-  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models,',
-  'every 15 seconds, encrypted between your browser and your server and stored nowhere.',
+  'This server measures its load every 15 seconds while it runs and keeps the last 15 minutes in memory only.',
+  "While this server's page is open, the account you bind can see it, starting with the minutes it holds:",
+  'CPU use, GPU use, memory, free disk, the number of running agents and the ids of the loaded models.',
+  'While memory is low, you alone also see the short names of the programs using the most memory.',
+  'It travels encrypted between your browser and your server and is stored nowhere.',
   'Turn it off at any time on this machine:  asha --cloud telemetry off',
 ].join('\n');
 const LIVE_PID = 111;

@@ -5,6 +5,7 @@
 
 import { join } from 'node:path';
 
+import { parkedLine, parkedStepReason, type ParkedApps } from '../parked-apps.mjs';
 import type { GateProgress } from './reporter.mjs';
 import type { GateStep } from './steps.mjs';
 
@@ -28,7 +29,7 @@ const DIGEST_FAILURE_BUDGET = 148;
 type Mode = 'normal' | 'quiet';
 export type GateSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
 export type KillSignal = GateSignal | 'SIGKILL';
-type Outcome = 'passed' | 'failed' | 'bound' | 'interrupted' | 'not-run';
+type Outcome = 'passed' | 'failed' | 'bound' | 'interrupted' | 'parked' | 'not-run';
 type Status = Outcome | 'running';
 type RunResult = 'passed' | 'failed' | 'interrupted';
 
@@ -74,6 +75,9 @@ export interface GateDeps {
   // The repository root: every file path below is joined to it; what is printed is relative to it.
   readonly root: string;
   readonly steps: readonly GateStep[];
+  // The parked applications' record (tools/parked-apps.json) and ASHA_ALL_APPS=1's environment.
+  readonly parked: ParkedApps;
+  readonly env: Readonly<Record<string, string | undefined>>;
   readonly now: () => number;
   readonly setTimeout: (fn: () => void, ms: number) => unknown;
   readonly clearTimeout: (handle: unknown) => void;
@@ -405,7 +409,7 @@ export function renderPage(model: PageModel): string {
     '<html lang="en"><head><meta charset="utf-8">',
     refresh,
     `<title>gate ${escapeHtml(model.id)}</title>`,
-    '<style>body{font-family:system-ui,sans-serif;margin:1rem}table{border-collapse:collapse}td,th{padding:.2rem .6rem;text-align:left}pre{background:#eee;padding:.5rem;overflow:auto}tr.passed{color:#060}tr.failed,tr.bound,tr.interrupted{color:#a00}tr.running{font-weight:bold}tr.not-run{color:#777}</style>',
+    '<style>body{font-family:system-ui,sans-serif;margin:1rem}table{border-collapse:collapse}td,th{padding:.2rem .6rem;text-align:left}pre{background:#eee;padding:.5rem;overflow:auto}tr.passed{color:#060}tr.failed,tr.bound,tr.interrupted{color:#a00}tr.parked{color:#777}tr.running{font-weight:bold}tr.not-run{color:#777}</style>',
     '</head><body>',
     `<h1>gate ${escapeHtml(model.id)}</h1>`,
     `<p data-state="${model.state}">${model.state}: progress ${String(Math.round(progress.fraction * 100))}%${left}, elapsed ${formatDuration(model.elapsedMs)}</p>`,
@@ -430,6 +434,7 @@ function stepLine(name: string, outcome: Outcome, ms: number, boundMs: number): 
     failed: '',
     bound: ` bound ${formatBound(boundMs)} reached`,
     interrupted: ' interrupted',
+    parked: ' parked',
     'not-run': '',
   }[outcome];
   return `✗ ${name} ${formatDuration(ms)}${why}`;
@@ -463,6 +468,7 @@ interface StepRecord {
   output: string;
   proc: StepProcess | null;
   boundHit: boolean;
+  parkedReason: string | null;
   boundTimer: unknown;
   killTimer: unknown;
   digest: string[] | null;
@@ -499,6 +505,7 @@ class GateRun {
       output: '',
       proc: null,
       boundHit: false,
+      parkedReason: null,
       boundTimer: null,
       killTimer: null,
       digest: null,
@@ -541,7 +548,7 @@ class GateRun {
 
   private result(): RunResult {
     if (this.firstSignal !== null) return 'interrupted';
-    return this.records.every((r) => r.status === 'passed') ? 'passed' : 'failed';
+    return this.records.every((r) => r.status === 'passed' || r.status === 'parked') ? 'passed' : 'failed';
   }
 
   private writePage(): void {
@@ -607,6 +614,15 @@ class GateRun {
     }, KILL_GRACE_MS);
   }
 
+  private markParked(record: StepRecord, reason: string): void {
+    record.status = 'parked';
+    record.parkedReason = reason;
+    if (this.ctx.mode === 'normal' && !record.step.group) this.header(record);
+    this.writePage();
+    if (record.step.group) this.flushGroup();
+    else this.report(record);
+  }
+
   private outcomeOf(record: StepRecord, code: number): Outcome {
     if (record.boundHit) return 'bound';
     if (this.firstSignal !== null) return 'interrupted';
@@ -627,6 +643,7 @@ class GateRun {
   }
 
   private line(record: StepRecord): string {
+    if (record.status === 'parked') return `⊘ ${record.step.name} ${record.parkedReason ?? 'parked'}`;
     const ms = (record.endedAt ?? 0) - (record.startedAt ?? 0);
     return stepLine(record.step.name, record.status as Outcome, ms, record.step.boundMs);
   }
@@ -709,7 +726,7 @@ class GateRun {
       const rows = this.records.map((r) => ({ ...this.view(r), name: r.step.name }));
       for (const row of timesTable(rows, totalMs)) this.print(row);
     }
-    const failed = this.records.find((r) => r.status !== 'passed');
+    const failed = this.records.find((r) => r.status !== 'passed' && r.status !== 'parked');
     this.print(
       failed === undefined
         ? `gate: passed in ${formatDuration(totalMs)}`
@@ -721,6 +738,9 @@ class GateRun {
 
   async run(): Promise<number> {
     this.print(`gate: run ${this.runDir}, page ${this.runDir}/index.html`);
+    if (this.deps.parked.rulings.length > 0 || this.deps.parked.apps.length > 0) {
+      this.print(parkedLine(this.deps.parked, this.deps.env));
+    }
     this.writePage();
     if (this.ctx.open) await this.openPage();
     const timer = this.deps.setInterval(() => {
@@ -731,7 +751,16 @@ class GateRun {
     });
     for (const phase of phasesOf(this.records.map((r) => ({ group: r.step.group, record: r })))) {
       if (this.firstSignal !== null) break;
-      if (!(await this.runPhase(phase.map((p) => p.record)))) break;
+      const runnable: StepRecord[] = [];
+      for (const { record } of phase) {
+        const reason = parkedStepReason(this.deps.parked, this.deps.env, record.step.suites);
+        if (reason === null) {
+          runnable.push(record);
+          continue;
+        }
+        this.markParked(record, reason);
+      }
+      if (runnable.length > 0 && !(await this.runPhase(runnable))) break;
     }
     unsubscribe();
     this.deps.clearInterval(timer);

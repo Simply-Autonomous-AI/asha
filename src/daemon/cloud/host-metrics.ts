@@ -11,7 +11,7 @@
 
 import type { Logger } from '../log.js';
 import type { CommandRunner } from '../process/index.js';
-import { BYTES_PER_GIB, measuredFreeGiB, SystemMemoryReader, type MemoryReader } from '../resources/reader.js';
+import { BYTES_PER_GIB, measuredFreeGiB, SystemMemoryReader, type PagesReader } from '../resources/reader.js';
 import { loadedListOk, wireLoaded, type LoadedChange, type LoadedModel } from './loaded-models.js';
 import { othersListOk, type OtherModel } from './other-models.js';
 import { sampleFits, TELEMETRY_BYTES, type Sample } from './relay-frames.js';
@@ -51,9 +51,9 @@ export interface MetricSources {
  * macOS memory from the harness's reader: what is used is the total less the reader's one definition of free memory
  * (`measuredFreeGiB`: wired, anonymous and compressed pages are what is used; host-facts R19).
  */
-export function readerMemory(reader: MemoryReader): () => Promise<MemoryFigures> {
+export function readerMemory(reader: PagesReader): () => Promise<MemoryFigures> {
   return async () => {
-    const reading = await reader.read();
+    const reading = await reader.readPages();
     return {
       usedBytes: Math.round((reading.totalGiB - measuredFreeGiB(reading)) * BYTES_PER_GIB),
       totalBytes: Math.round(reading.totalGiB * BYTES_PER_GIB),

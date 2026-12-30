@@ -10,9 +10,11 @@ import type { CommandResult, CommandRunner, RunOptions } from '../../src/daemon/
 import {
   LsofVmProcesses,
   PS_ARGS,
+  PS_MANAGED_ARGS,
   ReadFailed,
   SystemMemoryReader,
   parsePs,
+  parsePsManaged,
   parseVmStat,
   type MemoryReading,
   measuredFreeGiB,
@@ -130,7 +132,7 @@ describe('the reader (R1, A1)', () => {
     [
       'ps prints a line that does not parse',
       new FakeRunner().on('vm_stat', ok(VM_STAT)).on('ps', ok('12 1 300 yesterday sleep\n')),
-      `ps ${PS_ARGS.join(' ')}: a line does not read as pid, ppid, rss, lstart, ucomm: "12 1 300 yesterday sleep"`,
+      `ps ${PS_ARGS.join(' ')}: line 1 does not read as pid, ppid, rss, lstart, ucomm: its lstart column`,
     ],
     [
       'ps throws',
@@ -160,7 +162,7 @@ describe('the reader (R1, A1)', () => {
     const logger = new RecordingLogger();
     const scheduler = new Scheduler({
       reader: reader(new SilentVmStat(), logger),
-      vmProcesses: { pids: () => Promise.resolve(new Set()) },
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set()) },
       vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
       tenants: () => Promise.resolve([]),
       tenantMatcher: new TenantMatcher(new FakeRunner(), logger),
@@ -252,6 +254,38 @@ describe("the VM processes, found by their disk files (R3, A3's finder)", () => 
   });
 });
 
+describe("the VM processes by profile (fleet-readings R19; A18's finder)", () => {
+  const finderOf = (runner: FakeRunner, profiles: readonly string[]): LsofVmProcesses =>
+    new LsofVmProcesses({
+      runner,
+      colimaHome: '/c',
+      runningProfiles: () => Promise.resolve(profiles),
+      logger: new RecordingLogger(),
+    });
+
+  it("gives asha's own profile's pids alone from ownPids, the first profile named, and every profile's from pids", async () => {
+    const runner = new FakeRunner()
+      .on('lsof -Fp -- /c/_lima/colima-asha/disk', ok('p77505\nf5\np77506\n'))
+      .on('lsof -Fp -- /c/_lima/colima/disk', ok('p9001\nf7\n'));
+    const finder = finderOf(runner, ['asha', 'default']);
+    const reading = readingOf([77_505, 77_506, 9_001]);
+    expect([...(await finder.ownPids(reading))]).toEqual([77_505, 77_506]);
+    expect([...(await finder.pids(reading))]).toEqual([77_505, 77_506, 9_001]);
+    expect(runner.calls).toHaveLength(2);
+  });
+
+  it("finds the own profile's pids again when one it gave is gone, and none when no profile runs", async () => {
+    const runner = new FakeRunner()
+      .on('lsof -Fp -- /c/_lima/colima-asha/disk', ok('p1\n'), ok('p2\n'))
+      .on('lsof -Fp -- /c/_lima/colima/disk', ok('p9\n'));
+    const finder = finderOf(runner, ['asha', 'default']);
+    expect([...(await finder.ownPids(readingOf([1, 9])))]).toEqual([1]);
+    expect([...(await finder.ownPids(readingOf([2, 9])))]).toEqual([2]);
+    expect(runner.calls).toHaveLength(4);
+    expect([...(await finderOf(new FakeRunner(), []).ownPids(readingOf([])))]).toEqual([]);
+  });
+});
+
 describe("the profiles the VM finder looks for (R3): asha's own and every other Running", () => {
   const line = (name: string, status: string): string =>
     JSON.stringify({ name, status, cpus: 4, memory: 8 * 1024 ** 3, disk: 100 * 1024 ** 3 });
@@ -287,5 +321,136 @@ describe("the profiles the VM finder looks for (R3): asha's own and every other 
 describe("R1's measured free memory (measuredFreeGiB)", () => {
   it('is the total less wired, anonymous and the compressor, the file cache counted free', () => {
     expect(measuredFreeGiB({ totalGiB: 512, wiredGiB: 5.25, anonymousGiB: 18, compressorGiB: 54.75 })).toBe(434);
+  });
+});
+
+describe('no process text in an error or a log (fleet-readings R24, A22)', () => {
+  const MARKER = 'zzmarkerprog';
+  const LSTART = 'Wed Nov 25 17:06:02 2026';
+  const PS_COMMAND = `ps ${PS_ARGS.join(' ')}`;
+  const line = (...fields: string[]): string => fields.join(' ');
+
+  it('names line 3 and its lstart column, and not the marker, when the third line is malformed', async () => {
+    const text = [
+      line('1', '0', '100', LSTART, 'launchd'),
+      line('2', '1', '200', LSTART, 'node'),
+      line('3', '1', '300', 'Yesterday', MARKER),
+    ].join('\n');
+    expect(() => parsePs(text)).toThrow(
+      new Error('line 3 does not read as pid, ppid, rss, lstart, ucomm: its lstart column'),
+    );
+    const logger = new RecordingLogger();
+    const failure = await reader(new FakeRunner().on('vm_stat', ok(VM_STAT)).on('ps', ok(text)), logger)
+      .read()
+      .catch((error: unknown) => error as ReadFailed);
+    expect(failure).toBeInstanceOf(ReadFailed);
+    expect((failure as ReadFailed).message).toBe(
+      `${PS_COMMAND}: line 3 does not read as pid, ppid, rss, lstart, ucomm: its lstart column`,
+    );
+    expect(((failure as ReadFailed).cause as Error).message).not.toContain(MARKER);
+    expect(
+      JSON.stringify(logger.entries.map((e) => [e.event, e.fields.command, String(e.fields.error)])),
+    ).not.toContain(MARKER);
+  });
+
+  it.each([
+    ['pid', line('x', '1', '300', LSTART, MARKER)],
+    ['ppid', line('2', 'x', '300', LSTART, MARKER)],
+    ['rss', line('2', '1', 'x', LSTART, MARKER)],
+    ['lstart', line('2', '1', '300', 'Yesterday at noon today', MARKER)],
+    ['ucomm', line('2', '1', '300', LSTART)],
+    ['lstart', line('2', '1', '300')],
+  ])('names the %s column of a malformed third line and not the line', (column, text) => {
+    let message = '';
+    try {
+      parsePs(`${line('1', '0', '100', LSTART, 'launchd')}\n\n${text}\n`);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe(`line 3 does not read as pid, ppid, rss, lstart, ucomm: its ${column} column`);
+  });
+
+  it('gives a ps exit with the exit code alone, though its stderr holds the marker; the log holds none either', async () => {
+    const logger = new RecordingLogger();
+    const failure = await reader(
+      new FakeRunner().on('vm_stat', ok(VM_STAT)).on('ps', { code: 1, stdout: '', stderr: `ps: ${MARKER} denied` }),
+      logger,
+    )
+      .read()
+      .catch((error: unknown) => error as ReadFailed);
+    expect(failure).toBeInstanceOf(ReadFailed);
+    expect((failure as ReadFailed).message).toBe(`${PS_COMMAND}: exited 1`);
+    expect(logger.entries).toEqual([
+      { level: 'error', event: 'resources.read_failed', fields: { command: PS_COMMAND, error: failure } },
+    ]);
+  });
+
+  it("still quotes vm_stat's stderr, and a failed ps beside it does not change that", async () => {
+    const failure = await reader(
+      new FakeRunner()
+        .on('vm_stat', { code: 2, stdout: '', stderr: 'vm_stat: no host port' })
+        .on('ps', { code: 1, stdout: '', stderr: MARKER }),
+    )
+      .read()
+      .catch((error: unknown) => error as ReadFailed);
+    expect((failure as ReadFailed).message).toBe('vm_stat: exited 2: vm_stat: no host port');
+  });
+});
+
+describe('managed-only demand (fleet-readings R19, R22; FM-E05-S01-T02 A3)', () => {
+  const LSTART = 'Wed Nov 25 17:06:02 2026';
+
+  it('asks ps without ucomm, command or args for a managed-only memoryParts reading and leaves external rows absent', async () => {
+    const ps = [`100 1 1024 ${LSTART}`, `200 100 2048 ${LSTART}`, `300 1 4096 ${LSTART}`].join('\n');
+    const runner = new FakeRunner().on('vm_stat', ok(VM_STAT)).on('ps', ok(ps));
+    const logger = new RecordingLogger();
+    const scheduler = new Scheduler({
+      reader: reader(runner, logger),
+      vmProcesses: { pids: () => Promise.resolve(new Set()), ownPids: () => Promise.resolve(new Set([200])) },
+      vmAllocations: () => Promise.resolve({ allocatedGiB: 64, otherVmsGiB: 0 }),
+      tenants: () => Promise.resolve([]),
+      tenantMatcher: new TenantMatcher(new FakeRunner(), logger),
+      evictors: { model: { evict: () => Promise.resolve(true) }, environment: { evict: () => Promise.resolve(true) } },
+      daemonPid: 100,
+      now: () => 7,
+      logger,
+    });
+    const parts = await scheduler.memoryParts({ programs: false });
+    const psCall = runner.calls.find((call) => call.command === 'ps');
+    expect(psCall).toBeDefined();
+    expect(psCall?.args).toEqual(PS_MANAGED_ARGS);
+    const columns = PS_MANAGED_ARGS.join(' ').split(/[\s,=]+/);
+    expect(columns).not.toContain('ucomm');
+    expect(columns).not.toContain('comm');
+    expect(columns).not.toContain('command');
+    expect(columns).not.toContain('args');
+    expect(parts).not.toHaveProperty('others');
+    expect(parts.models).toEqual([]);
+    expect(parts.vm).toEqual([{ pid: 200, bytes: (2048 / 1_048_576) * GIB }]);
+    expect(parts.server).toEqual([{ pid: 100, bytes: (1024 / 1_048_576) * GIB }]);
+  });
+
+  it('parses managed ps lines with no name and names a failed column without the line (R24)', async () => {
+    expect(parsePsManaged([`100 1 1024 ${LSTART}`, `200 100 2048 ${LSTART}`].join('\n'))).toEqual([
+      { pid: 100, ppid: 1, rssGiB: 1024 / 1_048_576, startedAt: LSTART },
+      { pid: 200, ppid: 100, rssGiB: 2048 / 1_048_576, startedAt: LSTART },
+    ]);
+    expect(() => parsePsManaged([`100 1 1024 ${LSTART}`, `201 1 1024 Yesterday zzmarkerprog`].join('\n'))).toThrow(
+      'line 2 does not read as pid, ppid, rss, lstart: its lstart column',
+    );
+    const runner = new FakeRunner()
+      .on('vm_stat', ok(VM_STAT))
+      .on('ps', ok([`100 1 1024 ${LSTART}`, `201 1 1024 ${LSTART} zzmarkerprog`].join('\n')));
+    const logger = new RecordingLogger();
+    const reading = await reader(runner, logger)
+      .readManaged()
+      .catch((error: unknown) => error as ReadFailed);
+    expect(reading).toBeInstanceOf(ReadFailed);
+    expect((reading as ReadFailed).message).toBe(
+      `ps ${PS_MANAGED_ARGS.join(' ')}: line 2 does not read as pid, ppid, rss, lstart: its extra column`,
+    );
+    expect(JSON.stringify(logger.entries.map((entry) => [entry.event, String(entry.fields.error)]))).not.toContain(
+      'zzmarkerprog',
+    );
   });
 });

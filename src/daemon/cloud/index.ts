@@ -19,7 +19,11 @@ import type { CatalogueEntry } from '../definitions/index.js';
 import type { LoadedModel } from './loaded-models.js';
 import { OtherModels } from './other-models.js';
 import { CheckinHardware, HostFactsFile, HostFactsReader, UsageAgreement } from './host-facts.js';
-import { GpuPoller, HostUsage } from './host-usage.js';
+import { GpuPoller, HostUsage, type UsageLifecycle } from './host-usage.js';
+import { settingsSources } from './settings-state.js';
+import { usageGrant } from './usage-grant.js';
+import { MemoryPressure } from './memory-pressure.js';
+import type { MemoryParts, MemoryPartsWanted } from '../resources/scheduler.js';
 import { relayTokenRequest } from './relay-api.js';
 import { RelayFiles } from './relay-settings.js';
 import type { OpenSocket, RelayClock, SocketLike } from './relay-socket.js';
@@ -110,6 +114,12 @@ export interface StartCloudProps {
    */
   readonly openSocket?: OpenSocket;
   /**
+   * Test seam only: the usage sampler startCloud starts and stops without relay hooks. The daemon always gives relay
+   * hooks and builds its own sampler in newRelay; a unit test of the daemon's start through an unbound or live-off home
+   * gives this to observe that the sampler opens and closes with the daemon, not with a bound relay (FM-E02-S01-T02 A1).
+   */
+  readonly usage?: UsageLifecycle;
+  /**
    * What the relay (Cloud Connect 2) needs of the daemon: without it no relay runs, and a check-in reports `idle` as
    * Cloud Connect 1's does. With it, the relay still holds no doorbell unless the mint's answer and the stored `live`
    * switch both allow one.
@@ -161,6 +171,8 @@ interface RelayHooks {
      */
     readonly direct: Pick<HandOverDeps, 'codes' | 'proofs'> & { readonly site: { current: string | undefined } };
   };
+  /** Low memory (fleet-readings R19, R21): one reading of who holds the memory, and the login user's short name. */
+  readonly memory: { readonly parts: (wanted: MemoryPartsWanted) => Promise<MemoryParts>; readonly loginName: string };
   /** The console's applications (console-live-fields R1, R2, R4): the installed modules' manifests, and their jobs. */
   readonly apps: {
     readonly modules: () => Iterable<ModuleManifest>;
@@ -224,22 +236,41 @@ export function startCloud(props: StartCloudProps): CloudCheckin {
         }),
   });
   if (props.relay === undefined) {
+    if (props.usage === undefined) {
+      scheduler.start();
+      return scheduler;
+    }
+    startUsage(props.usage, props.logger);
     scheduler.start();
-    return scheduler;
+    return {
+      stop: async () => {
+        props.usage?.stop();
+        await scheduler.stop();
+      },
+    };
   }
   const made = newRelay(props, props.relay, store, () => {
     scheduler.checkNow();
   });
   box.relay = made.relay;
+  startUsage(made.usage, props.logger);
   void startRelay(made, props.logger);
   scheduler.start();
   return {
     stop: async () => {
+      made.usage.stop();
       made.channels.stop();
       made.uploader.stop();
       await Promise.all([scheduler.stop(), made.relay.stop()]);
     },
   };
+}
+
+/** R2: the sampler runs from the daemon's start to its stop, unbound or bound, live on or off (FM-E02-S01-T02 A1). */
+function startUsage(usage: UsageLifecycle, logger: Logger): void {
+  void usage.start().catch((error: unknown) => {
+    logger.error('cloud.usage_sampler_failed', { error });
+  });
 }
 
 /** The machine's own facts reader: its commands with no shell, Node's `os`, and the file system that holds ASHA_HOME. */
@@ -284,7 +315,7 @@ function newRelay(
   hooks: RelayHooks,
   store: ReturnType<typeof bindingStore>,
   checkinNow: () => void,
-): { readonly relay: Relay; readonly channels: ChannelRelay; readonly uploader: Uploader } {
+): { readonly relay: Relay; readonly channels: ChannelRelay; readonly uploader: Uploader; readonly usage: HostUsage } {
   const mac = platform() === 'darwin';
   const runner = new ExecCommandRunner();
   const memory = machineMemory({
@@ -331,13 +362,17 @@ function newRelay(
   const usage = new HostUsage({
     cpus: () => cpus().map((each) => each.times),
     poller: new GpuPoller({ runner, platform: platform(), clock: CLOCK, logger: props.logger }),
-    mayReport: async () => {
-      if (holder.relay?.telemetryOn !== true) return false;
-      const host = await store.read();
-      return host !== undefined && (await agreement.agreed(host.binding.hostId));
-    },
     clock: CLOCK,
     logger: props.logger,
+    memory: memory.read,
+    grant: usageGrant({
+      telemetryOn: () => holder.relay?.telemetryOn === true,
+      hostId: async () => (await store.read())?.binding.hostId,
+      text: (hostId) => agreement.text(hostId),
+    }),
+    pressure: new MemoryPressure({ runner, mac, clock: CLOCK, logger: props.logger }),
+    parts: hooks.memory.parts,
+    loginName: hooks.memory.loginName,
   });
   const { site } = hooks.channels.direct;
   // Each read of the binding, the channels' tick among them (every 2 s), sets the website origin it has: none once the
@@ -511,6 +546,13 @@ function newRelay(
               return settings === undefined ? 'off' : effectiveMode(settings).mode;
             },
           ),
+          // fleet-readings R14: the hardware notice agreed for this host id, and the usage text in force.
+          ...settingsSources({
+            telemetryOn: () => holder.relay?.telemetryOn === true,
+            hostId,
+            facts: new HostFactsFile(props.paths.cloudDir),
+            texts: agreement,
+          }),
         },
         props.logger,
       ),
@@ -520,7 +562,7 @@ function newRelay(
     inference,
   });
   holder.relay = relay;
-  return { relay, channels, uploader };
+  return { relay, channels, uploader, usage };
 }
 
 /**

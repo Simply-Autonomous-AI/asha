@@ -5,6 +5,9 @@
 // learns no more of the owner's settings than sharing's statements say. It wraps the channels' hook, so the sessions
 // know nothing of it; the frame is its own kind, and `caps` is unchanged.
 //
+// Beyond the eleven fields, the reader also reads `hardware` and `usage` and the `unread` bitmask of the sources that
+// rejected (settings-state.ts); each session is sent them, together, only where its page named `settings` (R15, R16).
+//
 // The switches are read every 5 seconds while an owner's session is open, from the files the commands write and from
 // what the relay already holds. One that cannot be read is sent as off, never guessed on, and logged
 // (`cloud.switches_unreadable`) once for each change in which of them cannot be read.
@@ -14,6 +17,7 @@ import type { Schedule } from '../refusal-log/index.js';
 import type { FilesHook } from './channel-relay.js';
 import type { Switches } from './relay-frames.js';
 import type { ChannelHook, ChannelSession } from './relay-sessions.js';
+import { shapeSwitches, unreadMask, type SettingSource } from './settings-state.js';
 
 /** How often the switches are read again while an owner's session is open (R12). */
 export const SWITCHES_READ_MS = 5_000;
@@ -37,6 +41,10 @@ export interface SwitchSources {
    * step 10): the mint's answer carried `uploads: true` and a `bucket`, and the channels' mode in force is `on`.
    */
   readonly s3put: () => boolean | Promise<boolean>;
+  /** FM-E04 R14: whether the hardware notice in force is agreed for the bound host id. */
+  readonly hardware: () => boolean | Promise<boolean>;
+  /** FM-E04 R14: the agreement text in force for the usage figures while they may be reported, else 0. */
+  readonly usage: () => number | Promise<number>;
 }
 
 const FLAGS = ['telemetry', 'sharing', 'files', 'apps', 'inference', 'thumbs', 'manage', 's3put'] as const;
@@ -90,9 +98,12 @@ export function switchesReader(sources: SwitchSources, logger: Logger): () => Pr
       readOne(sources.channels),
       Promise.all(FLAGS.map((name) => readFlag(sources, name))),
     ]);
-    const failed = [
-      ...('error' in mode ? [{ name: 'channels', error: mode.error }] : []),
+    const [hardware, usage] = await Promise.all([readOne(sources.hardware), readOne(sources.usage)]);
+    const failed: { readonly name: SettingSource; readonly error: unknown }[] = [
+      ...('error' in mode ? [{ name: 'channels' as const, error: mode.error }] : []),
       ...flags.flatMap((each) => ('error' in each ? [{ name: each.name, error: each.error }] : [])),
+      ...('error' in hardware ? [{ name: 'hardware' as const, error: hardware.error }] : []),
+      ...('error' in usage ? [{ name: 'usage' as const, error: usage.error }] : []),
     ];
     const names = failed.map((each) => each.name).join(',');
     const [first] = failed;
@@ -112,6 +123,9 @@ export function switchesReader(sources: SwitchSources, logger: Logger): () => Pr
       s3put: on('s3put'),
       reuse: true,
       channels: 'value' in mode ? mode.value : 'off',
+      hardware: 'value' in hardware && hardware.value,
+      usage: 'value' in usage ? usage.value : 0,
+      unread: unreadMask(failed.map((each) => each.name)),
     };
   };
 }
@@ -176,12 +190,14 @@ export class SwitchesHook implements ChannelHook {
     this.cancel = undefined;
     try {
       const switches = await this.deps.read();
-      const text = JSON.stringify(switches);
       [...this.sessions.values()]
-        .filter((each) => this.sent.get(each.sid) !== text)
+        .map((each) => ({ each, shaped: shapeSwitches(switches, each.reads()) }))
+        .map((one) => ({ ...one, text: JSON.stringify(one.shaped) }))
+        // R16: each session's last frame is compared as shaped for it.
+        .filter((one) => this.sent.get(one.each.sid) !== one.text)
         // False when the session closed meanwhile: its `closed` forgets it.
-        .filter((each) => each.send({ kind: 'switches', switches }))
-        .forEach((each) => this.sent.set(each.sid, text));
+        .filter((one) => one.each.send({ kind: 'switches', switches: one.shaped }))
+        .forEach((one) => this.sent.set(one.each.sid, one.text));
     } catch (error) {
       this.deps.logger.error('cloud.switches_send_failed', { error });
     } finally {

@@ -10,6 +10,7 @@ import { appendFileSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSy
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { readParked } from '../parked-apps.mjs';
 import { runGate, type GateDeps, type GateSignal } from './gate.mjs';
 import { readIfPresent, spawnStep } from './process.mjs';
 import type { GateStep } from './steps.mjs';
@@ -34,6 +35,8 @@ const deps = (steps: readonly GateStep[]): GateDeps => ({
   pid: process.pid,
   root: ROOT,
   steps,
+  parked: readParked(ROOT),
+  env: process.env,
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (handle) => {

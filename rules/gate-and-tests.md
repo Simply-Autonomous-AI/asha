@@ -61,7 +61,25 @@ held by neither. One that signs code is named off macOS; until 2026-12-11
 a changed integration test was passed over without a word (`0d2f0c807`). A plan's whole-gate step is met by the one
 shared gate run after the plans finished with it. The film crew team's step, `test:film-crew-team` after `test:agents`, runs its two
 fixture suites (`film-crew-fixture`, `video-generation-fixture`) under a 310 min bound, three times their 103 min in
-studio run 24, and `test:agents` leaves them out (the owner's answer of 2026-11-26, record `crew-suites-gate-bound`, option (a)). An agent runs it as `npm run -s check:quiet` (`-s` leaves out npm's banner): a line
+studio run 24, and `test:agents` leaves them out (the owner's answer of 2026-11-26, record `crew-suites-gate-bound`, option (a)).
+
+**The parked applications' agent suites** are left out of the deployment gate by one list, `tools/parked-apps.json`, read
+by `tools/parked-apps.mts`: the owner's ruling R297 of 2026-12-19 (*"The only application tests we should be running now
+are for Image Generation and Chat applications, because those are the only live applications. We will pick up the other
+application work much later."*) and the owner's ruling of 2026-12-29 (*"Model training, coding team, and video generation
+applications are all NOT yet active in production. We should exclude those from deployment gates, for now."*), each
+with the application's files and what brings it back. The list parks the film crew (`film-crew-fixture.test.ts`), video
+generation (`video-generation-fixture.test.ts`, `video-generation-workflow.test.ts`), model training
+(`model-training-twin.test.ts`) and the coding team (`coding-team.test.ts`, `coding-team-images.test.ts`), all in
+`tests/agents`. Nothing is deleted: the unit and integration tests of these applications stay in, and every other agent
+suite stays in too, including `coding-isolation.test.ts` (isolation of an agent is safety, not an application),
+`csg-checker` and both image-generation suites. `vitest.agents.config.mts` leaves the listed files out;
+`tools/gate/steps.mts` still lists `test:film-crew-team`, and when every suite of that step is parked the gate shows it
+as parked with the ruling, starts nothing for it and never calls it passed (its history outcome is `parked`). Every
+agent-suite run and every gate run prints one line naming the rulings and how many files it leaves out, and
+`ASHA_ALL_APPS=1` runs everything. `tests/unit/parked-apps.test.ts` asserts the list exactly, that every listed file
+exists, that no core, Chat or Image Generation file is on it, that the agent config leaves out exactly those files and
+that `ASHA_ALL_APPS=1` brings them back. An agent runs it as `npm run -s check:quiet` (`-s` leaves out npm's banner): a line
 per step and, for a failure, its digest and the path of its log. A person runs `npm run check`, which streams every
 step and times it, with a table of times at the end, or `npm run check:report`, which also opens a live page; all
 three are one runner, `tools/gate/` (docs/testing/index.html#gate). The film crew's default check is

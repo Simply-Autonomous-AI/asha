@@ -51,7 +51,7 @@ const INTERRUPTED_LINE = `\nHardware stays off: nothing is changed. ${TURN_ON}\n
 const NO_TERMINAL =
   'Hardware stays off: the notice above cannot be agreed to without a terminal. To agree without one: asha --cloud hardware on agree\n';
 const USAGE =
-  '--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off, hardware on [agree]|off\n';
+  '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off or sharing on|off, hardware on [agree]|off\n';
 const ALREADY_BOUND = '✓ already bound to testuser2. To bind another account: asha --logout, then asha --login.\n';
 /** `--login`'s question to a server that was never asked, and its three ways of leaving the answer unrecorded. */
 const LOGIN_QUESTION = 'Turn on hardware details for this server? [Y/n]\n';
@@ -728,7 +728,7 @@ describe('an error that is not a corrupt file is rethrown, nothing swallowed (PR
 });
 
 describe('where the harness stores no host facts there is no hardware verb, step or usage (R1-SEM-002)', () => {
-  const USAGE_NONE = '--cloud takes status, all on|off, live on|off, telemetry on|off or sharing on|off\n';
+  const USAGE_NONE = '--cloud takes status, all on|off, live on|off, telemetry on [agree]|off or sharing on|off\n';
 
   it.each([[['hardware']], [['hardware', 'on']], [['hardware', 'on', 'agree']], [['hardware', 'off']]])(
     '%j is a usage error whose usage line does not name the verb, and writes nothing',

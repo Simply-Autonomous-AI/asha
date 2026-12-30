@@ -12,7 +12,8 @@
 // number, change the constants, the words and their pins in tests/unit/cloud-channel-settings.test.ts together,
 // with the words of the number before kept under tests/fixtures/agreement-texts. `READABLE_AGREEMENT`, the newest
 // stored number a release accepts, moves ahead of the present number only to let a release read a text it does not yet
-// write (FM 0.2.16 reads 5 while storing 4), and never below it.
+// write (FM 0.2.16 read 5 while storing 4; 0.2.17 stores 5; FM-E06-S01-T07 reads 6 at text 5's scope while storing 5),
+// and never below it.
 
 /**
  * The number of the notice's text, stored with every yes given now (R36): raised whenever the words of `agreementText` or
@@ -23,9 +24,13 @@
  * 4 since 2026-12-16 (the owner's answer (a) to `chat-api-legal-sentences`): the `use` row names the applications that
  * have an API of their own, the sentence on outside services follows the one on files, `asha --cloud channels watch`
  * says the website sends applications nothing but reads, and `asha --cloud apps off` is named. A stored 3 stays good
- * ({@link OLDEST_ACCEPTED_AGREEMENT}).
+ * ({@link OLDEST_ACCEPTED_AGREEMENT}). 5 since 2026-12-21 (FM-E02-S01-T02, the owner's answers (a) to D-0004, D-0006 and
+ * D-0008, 2026-12-20): the `see` row says the server measures its load every 15 seconds while it runs, keeps the last
+ * 15 minutes in memory only, sends the minutes it holds first, and shows the owner alone the short names of the programs
+ * using the most memory while memory is low; the telemetry lines say the same. A stored 3 or 4 stays good and keeps
+ * its own limits ({@link HELD_TEXT}).
  */
-export const AGREEMENT_NUMBER = 4;
+export const AGREEMENT_NUMBER = 5;
 
 /**
  * The oldest number whose yes still counts: a text from this one to {@link READABLE_AGREEMENT} is agreed, and an
@@ -35,13 +40,20 @@ export const AGREEMENT_NUMBER = 4;
 export const OLDEST_ACCEPTED_AGREEMENT = 3;
 
 /**
- * The newest number this build reads as agreed (FM-E02-S01-T02, docs/plans/server.md#fleet-readings, R1): a stored 5,
- * written by a later build (0.2.17, text 5), counts as agreeing to everything texts 3 and 4 allow, so a server that goes
- * back to this build keeps its channels and its load figures. It is the upper bound of {@link agreementAccepted} and
- * nothing else: a login stores {@link AGREEMENT_NUMBER}, and there is no feature of text 5 here. Above it, a number is
- * refused as an unknown text is. Never below {@link AGREEMENT_NUMBER}.
+ * The newest number this build reads as agreed (FM-E02-S01-T02, docs/plans/server.md#fleet-readings, R1; FM-E06-S01-T07):
+ * a stored 5 counts as agreeing to everything texts 3, 4 and 5 allow, and a stored 6, written by a later release that
+ * stores 6, counts as agreeing to exactly what text 5 allows ({@link HELD_TEXT} stays 5), so a server that goes back to
+ * this build keeps its channels and its load figures. It is the upper bound of {@link agreementAccepted} and nothing
+ * else: a login stores {@link AGREEMENT_NUMBER}, never 6, and no feature needs text 6. Above it, a number is refused as
+ * an unknown text is. Never below {@link AGREEMENT_NUMBER}.
  */
-export const READABLE_AGREEMENT = 5;
+export const READABLE_AGREEMENT = 6;
+
+/**
+ * The oldest text that lets the server keep and send held history (fleet-readings R5, R7, R25): text 5 and later. A stored
+ * number reads as held through `agreementAccepted(stored, HELD_TEXT)` alone.
+ */
+export const HELD_TEXT = 5;
 
 /** The key no `number` has, which makes {@link StoredAgreement} a type of its own; there is no value behind it. */
 declare const storedNumber: unique symbol;
