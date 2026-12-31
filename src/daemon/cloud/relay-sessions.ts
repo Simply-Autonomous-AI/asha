@@ -1971,8 +1971,10 @@ export class HostSessions {
       at,
       age: Math.min(AGE_MOST, Math.max(0, this.deps.clock.now() - at)),
       memTotal,
+      // performance.now has a fractional origin, so two whole 15 s boundaries can differ fractionally in floating point;
+      // the wire contract takes whole milliseconds.
       points: points.map((each) => [
-        newest.end - each.end,
+        Math.round(newest.end - each.end),
         each.cpuPercent ?? null,
         each.gpuPercent ?? null,
         each.memUsed !== undefined && each.memUsed <= memTotal ? each.memUsed : null,

@@ -142,7 +142,9 @@ function checkoutProblems(workflow: string): string[] {
 /** Each property R26 requires that `workflow` lacks, named; and each checkout that keeps the job's token. */
 function workflowProblems(workflow: string): string[] {
   const problems: string[] = [];
-  if (!/^on:\n {2}push:\n {2}pull_request:$/m.test(workflow)) problems.push('not on push and pull_request');
+  // Not on a tag: a release pushes main and its tag at one commit, and the tag's run only repeated main's (2026-12-30).
+  if (!/^on:\n {2}push:\n {4}branches: \[main\]\n {2}pull_request:\n\n/m.test(workflow))
+    problems.push('not on push to main alone and pull_request');
   if (!/^permissions:\n {2}contents: read$/m.test(workflow)) problems.push('no permissions: contents: read');
   const jobs = [...workflow.matchAll(/^ {2}([\w-]+):\n((?: {4}.*\n?)*)/gm)].filter((m) =>
     (m[2] ?? '').includes('runs-on:'),
@@ -219,8 +221,15 @@ describe('the CI workflow (oss-release R26, A20)', () => {
 
   // The rest of R26's properties, each broken alone (the cleanup review's R2-SEM-118).
   it.each([
-    ['no pull_request trigger', 'on:\n  push:\n  pull_request:\n', 'on:\n  push:\n', ['not on push and pull_request']],
-    ['no push trigger', 'on:\n  push:\n  pull_request:\n', 'on:\n  pull_request:\n', ['not on push and pull_request']],
+    ['no pull_request trigger', '  pull_request:\n', '', ['not on push to main alone and pull_request']],
+    ['no push trigger', '  push:\n    branches: [main]\n', '', ['not on push to main alone and pull_request']],
+    ['a push of any branch or tag', '    branches: [main]\n', '', ['not on push to main alone and pull_request']],
+    [
+      'a push of a tag',
+      '    branches: [main]\n',
+      "    branches: [main]\n    tags: ['v*']\n",
+      ['not on push to main alone and pull_request'],
+    ],
     ['another runner', 'runs-on: macos-15\n', 'runs-on: macos-14\n', ['check: not on macos-15']],
     ['no job with a runner', '    runs-on: macos-15\n', '', ['no job']],
     ...CI_STEPS.filter((step) => step !== 'brew install gitleaks').map((step): [string, string, string, string[]] => [

@@ -20,7 +20,7 @@ npm install && npm run build
   launcher, with numpy and Pillow beside it (`brew install numpy pillow`), for the modeler_3d checker's and
   preparer's tests (`python3.14 -I` ignores the user site, so `pip install --user` does not count), and Playwright's pinned browsers (`npx playwright-core install --no-remove chromium-headless-shell firefox`),
   for the portal's tests.
-- **What continuous integration runs** on every push and pull request, on macOS, are the checks that do not depend on
+- **What continuous integration runs** on every push to `main` and every pull request, on macOS, are the checks that do not depend on
   the machine: `npm run lint`, `npm run lint:unused`, `npm run format:check`, `npm run typecheck` and
   `npm run scan:secrets`. The unit tests (`npm test`) and the integration tests (`npm run test:integration`) are not
   among them: their timings, memory figures and installed tools are a Mac's, so they run on yours, and in the full

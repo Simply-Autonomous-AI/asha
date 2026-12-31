@@ -3,11 +3,13 @@
 # where GitHub's standard runners cost nothing. The unit, integration, agent and eval suites do not run here: their
 # timings, memory figures, home folders and installed tools are those of the machine, and GitHub's runner (3 CPUs, 7 GiB)
 # is not the Mac they are written for. They run in the full gate, npm run check, before every publish (the owner,
-# 2026-11-29). Every action is pinned by its full commit sha.
+# 2026-11-29). This job runs on a push to main and on a pull request, never on a tag: a release pushes main and its tag
+# at one commit, so the tag's run only repeated main's (the owner, 2026-12-30). Every action is pinned by its full commit sha.
 name: check
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

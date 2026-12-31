@@ -96,9 +96,14 @@ interface World {
   source: (at: number) => { readonly sample: Sample | undefined; readonly ms: number };
 }
 
-/** The relay's sessions over the one sampler, on one fake clock; the sampler started at 0. */
-async function world(grant: Grant | null, fixture?: FirstReadingFixture): Promise<World> {
+/** The relay's sessions over the one sampler, on one fake clock; the sampler started at 0 unless the clock is set up first. */
+async function world(
+  grant: Grant | null,
+  fixture?: FirstReadingFixture,
+  setupClock?: (clock: FakeClock) => void,
+): Promise<World> {
   const clock = new FakeClock();
+  setupClock?.(clock);
   const logger = new RecordingLogger();
   let ticks = 0;
   let cpuReads = 0;
@@ -773,6 +778,45 @@ describe('the recent minutes (R10, A9)', () => {
     tab.reads('recent', 'others');
     await w.clock.advance(30_000);
     expect(tab.frames('recent')).toHaveLength(1);
+  });
+
+  it('fractional clock: sends the text-5 first frame at once with whole-ms recent point backs', async () => {
+    // performance.now has a fractional origin while Date.now stays whole: the window ends 15,000.4 and 30,000.4 ms have
+    // a fractional difference (15000.000000000002) in binary floating point, which the wire contract does not take.
+    const w = await world(TEXT_5, undefined, (clock) => {
+      clock.at = 0.4;
+      clock.wall = WALL - 0.4;
+    });
+    await w.clock.advance(30_000);
+    const tab = await opened(w);
+    tab.reads('recent', 'window');
+    await w.clock.advance(0);
+    expect(tab.kinds()).toEqual(['caps', 'recent', 'telemetry']);
+    expect(tab.frames('recent')).toEqual([
+      {
+        k: 'recent',
+        at: WALL + 30_000,
+        age: 0,
+        memTotal: MEM_TOTAL,
+        points: [
+          [15_000, 25, 42, MEM_USED],
+          [0, 25, 42, MEM_USED],
+        ],
+      },
+    ]);
+    expect(tab.frames('telemetry')).toEqual([
+      {
+        k: 'telemetry',
+        ...WITHOUT_OTHERS,
+        memUsed: MEM_USED,
+        memTotal: MEM_TOTAL,
+        ...FIGURES,
+        at: WALL + 30_000,
+        age: 0,
+        next: 15_000,
+      },
+    ]);
+    expect(w.logger.events('error')).toEqual([]);
   });
 
   it('sends the recent frame when the reads naming it comes after the first frame', async () => {

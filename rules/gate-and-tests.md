@@ -111,7 +111,9 @@ Python, a browser, a GPU or a model (oss-release R26). The unit and integration 
 failed 37 and 48 of 12,186 on GitHub's runner (3 CPUs, 7 GiB, a fresh home folder, Node 24) for its memory, its speed and
 its missing tools, run only here: in the gate before every publish, and in `oss:check`'s clone. A test that
 reads the machine's memory, home folder, load or installed tools is made hermetic (an injected figure or path), never
-tuned to a runner.
+tuned to a runner. **The job runs on a push to `main` and on a pull request, never on a tag** *(the owner, 2026-12-30)*:
+a release pushes `main` and its tag at one commit, so `main`'s run is the release's. A run that failed with "The job was
+not acquired by Runner of type hosted" ran no step: GitHub had no Mac free, so re-run it (`gh run rerun <id> -R Simply-Autonomous-AI/asha`).
 
 **A shipped test reads nothing the public export leaves out** (oss-release R12; PRINCIPLES §21, after the clone of
 `36f1385c1`'s export failed 13 unit files and that of `53a39eba3` the integration test cloud-relay-paths, each found
